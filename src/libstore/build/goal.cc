@@ -67,9 +67,12 @@ void Goal::finish(std::exception_ptr ex, BuildResult result)
        error. Top-level goals are not logged either: their failure is
        reported by whoever ran the worker. */
     if (const auto * failure = buildResult.tryGetFailure();
-        exitCode == ecFailed && failure && failure->status != BuildResult::Failure::NoSubstituters && !preserveFailure
-        && !worker.topGoals.count(shared_from_this()))
-        logError(failure->info());
+        exitCode == ecFailed && failure && failure->status != BuildResult::Failure::NoSubstituters) {
+        if (!preserveFailure && !worker.topGoals.count(shared_from_this()))
+            logError(failure->info());
+        else
+            logErrorInfo(lvlDebug, failure->info());
+    }
 
     for (auto && waiter : std::exchange(waiters, {}))
         /* Would be nicer to return pass a borrowed BuildResult (or nullopt if cancelled) to the handlers. */

@@ -10,21 +10,29 @@ namespace nix {
 class Worker;
 
 /**
- * Fetch a `Realisation` (drv ⨯ output name -> output path) from a
- * substituter.
+ * Try to obtain build trace key-value pairs for a concrete derivation output.
+ *
+ * This goal takes a concrete `DrvOutput` (StorePath + output name) and queries
+ * substituters for the realisation. For nested/dynamic derivations, use
+ * `BuildTraceTrampolineGoal` which resolves the path first.
  *
  * If the output store object itself should also be substituted, that is
  * the responsibility of the caller to do so.
  *
- * @todo rename this `BuildTraceEntryGoal`, which will make sense
- * especially once `Realisation` is renamed to `BuildTraceEntry`.
+ * It never falls back on building the output: `DerivationGoal` looks
+ * up its own outputs with this goal before building them, so building
+ * here would cause a cycle.
+ *
+ * @todo rename this `BuildTraceGoal` (hence `BuildTraceTrampolineGoal`'s
+ * name), which will make sense especially once `Realisation` is renamed
+ * to `BuildTraceEntry`.
  */
 class DrvOutputSubstitutionGoal : public Goal
 {
     friend class Worker;
 
     /**
-     * The drv output we're trying to substitute
+     * The concrete derivation output we're trying to find.
      */
     DrvOutput id;
 

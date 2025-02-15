@@ -54,6 +54,27 @@ typename DerivedPathMap<V>::ChildNode * DerivedPathMap<V>::findSlot(const Single
     return initIter(k);
 }
 
+/* Whether a node's value still holds a goal: a map of goals for the
+   derivation trampoline goals, a single goal for the others. */
+template<typename T>
+static bool valueNonEmpty(const T & value)
+{
+    return !value.empty();
+}
+
+template<typename T>
+static bool valueNonEmpty(const std::weak_ptr<T> & value)
+{
+    return !value.expired();
+}
+
+/* A node is still live if it holds a goal or has children. */
+template<typename ChildNode>
+static bool childNodeNonEmpty(const ChildNode & node)
+{
+    return valueNonEmpty(node.value) || !node.childMap.empty();
+}
+
 template<typename V>
 void DerivedPathMap<V>::removeSlot(const SingleDerivedPath & k, fun<bool(ChildNode &)> callback)
 {
@@ -72,10 +93,10 @@ void DerivedPathMap<V>::removeSlot(const SingleDerivedPath & k, fun<bool(ChildNo
                     self(*bfd.drvPath, [&](ChildNode & parent) -> bool {
                         auto it = parent.childMap.find(bfd.output);
                         if (it == parent.childMap.end())
-                            return !parent.value.empty() || !parent.childMap.empty();
+                            return childNodeNonEmpty(parent);
                         if (!onNode(it->second))
                             parent.childMap.erase(it);
-                        return !parent.value.empty() || !parent.childMap.empty();
+                        return childNodeNonEmpty(parent);
                     });
                 },
             },
@@ -90,6 +111,7 @@ void DerivedPathMap<V>::removeSlot(const SingleDerivedPath & k, fun<bool(ChildNo
 // instantiations
 
 #include "nix/store/build/derivation-trampoline-goal.hh"
+#include "nix/store/build/build-trace-trampoline-goal.hh"
 
 namespace nix {
 
@@ -108,5 +130,6 @@ template struct DerivedPathMap<StringSet>::ChildNode;
 template struct DerivedPathMap<StringSet>;
 
 template struct DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<DerivationTrampolineGoal>>>;
+template struct DerivedPathMap<std::weak_ptr<BuildTraceTrampolineGoal>>;
 
 }; // namespace nix

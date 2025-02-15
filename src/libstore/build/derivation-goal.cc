@@ -109,15 +109,14 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
                 co_await await(Goals{g});
 
                 if (nrFailed == 0) {
+                    assert(g->outputInfo);
                     auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath));
                     substGoals.insert(pathGoal);
                     co_await await(Goals{pathGoal});
 
                     trace("output path substituted");
 
-                    if (nrFailed == 0)
-                        worker.store.registerDrvOutput({*g->outputInfo, id}, CheckSigs);
-                    else
+                    if (nrFailed > 0)
                         debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
                 }
             } else {
