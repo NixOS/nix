@@ -42,7 +42,12 @@ Set the environment variable and install Nix
 
 ```console
 $ export NIX_SSL_CERT_FILE=/etc/ssl/my-certificate-bundle.crt
-$ curl -L https://channels.nixos.org/nix-latest/install | sh
+
+# For multi-user install
+$ bash <(curl -L https://channels.nixos.org/nix-latest/install) --daemon
+
+# For single-user install
+$ bash <(curl -L https://channels.nixos.org/nix-latest/install) --no-daemon
 ```
 
 In the shell profile and rc files (for example, `/etc/bashrc`,
