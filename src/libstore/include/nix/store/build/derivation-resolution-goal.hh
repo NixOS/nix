@@ -10,6 +10,7 @@
 namespace nix {
 
 struct BuilderFailureError;
+class DerivedOutputGoal;
 
 /**
  * A goal for resolving a derivation. Resolving a derivation (@see

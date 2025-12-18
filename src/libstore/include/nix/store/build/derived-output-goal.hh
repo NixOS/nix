@@ -1,0 +1,62 @@
+#pragma once
+///@file
+
+#include "nix/store/store-api.hh"
+#include "nix/store/build/goal.hh"
+
+namespace nix {
+
+class Worker;
+
+/**
+ * A goal for finding out which store object a single derived output is.
+ *
+ * This is used by `DerivationResolutionGoal` to find out the outputs of
+ * a derivation's inputs, for resolving CA derivations.
+ *
+ * `BuildTraceTrampolineGoal` and this goal are very similar. They both only
+ * aim to find what the output should be given the build trace, and not to
+ * actually download that output. The difference is what happens if our stores'
+ * build traces (both this store's and the substituters') don't have it:
+ *
+ * - `BuildTraceTrampolineGoal` will just give up.
+ *
+ * - This goal will fall back on building the derivation to create a new entry.
+ *
+ * This fallback is *the* way that transitive dependencies get built in
+ * the content-addressed case: resolving a derivation needs the outputs
+ * of its inputs, and for a floating content-addressed input with no
+ * build trace entry, building it is the only way to find out. It is
+ * safe because this goal is only used for a derivation's inputs.
+ *
+ * (In contrast, the goals that only look the build trace up must not build:
+ * `DerivationGoal` looks up its own outputs with `DrvOutputSubstitutionGoal`
+ * before building them, so building there would cause a cycle.)
+ */
+class DerivedOutputGoal : public Goal
+{
+public:
+    /**
+     * The output deriving path we're trying to realise.
+     * This can be nested (dynamic derivations).
+     */
+    const SingleDerivedPath::Built id;
+
+private:
+    BuildMode buildMode;
+
+public:
+    DerivedOutputGoal(const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode);
+
+    /**
+     * The output path. Will be set once the goal succeeds.
+     */
+    std::optional<StorePath> outputPath;
+
+    std::string key() override;
+
+private:
+    Co<BuildResult> init();
+};
+
+} // namespace nix

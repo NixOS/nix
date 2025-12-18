@@ -1,4 +1,5 @@
 #include "nix/store/build/derivation-resolution-goal.hh"
+#include "nix/store/build/derived-output-goal.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/util/util.hh"
 #include "nix/store/derivation/resolution.hh"
@@ -23,7 +24,11 @@ std::string DerivationResolutionGoal::key()
     return "dc$" + std::string(drvPath.name()) + "$" + worker.store.printStorePath(drvPath);
 }
 
-using ResolutionInputGoals = std::map<ref<const SingleDerivedPath>, GoalPtr, RefDeepComparator>;
+/**
+ * Map from output deriving path to the `DerivedOutputGoal` that gets
+ * its output path (from the build trace, or by building).
+ */
+using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<DerivedOutputGoal>>;
 
 /**
  * Resolve `drv` with the output paths of its inputs, as found by
@@ -41,23 +46,11 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
     auto attempt = tryResolve(
         drv,
         worker.store,
-        [&](ref<const SingleDerivedPath> inputDrvPath, const std::string & outputName) -> std::optional<StorePath> {
-            auto inputDrvRef = make_ref<SingleDerivedPath>(SingleDerivedPath::Built{inputDrvPath, outputName});
-            auto mEntry = get(inputGoals, inputDrvRef);
-            if (!mEntry)
+        [&](ref<const SingleDerivedPath> inputDrv, const std::string & outputName) -> std::optional<StorePath> {
+            auto mGoal = get(inputGoals, SingleDerivedPath::Built{inputDrv, outputName});
+            if (!mGoal)
                 return std::nullopt;
-            auto & buildResult = (*mEntry)->buildResult;
-            return std::visit(
-                overloaded{
-                    [](const BuildResult::Failure &) -> std::optional<StorePath> { return std::nullopt; },
-                    [&](const BuildResult::Success & success) -> std::optional<StorePath> {
-                        auto i = get(success.builtOutputs, outputName);
-                        if (i)
-                            return i->outPath;
-                        return std::nullopt;
-                    },
-                },
-                buildResult.inner);
+            return (*mGoal)->outputPath;
         });
 
     if (!attempt) {
@@ -103,15 +96,9 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
                         /* Source paths don't need to be waited on */
                     },
                     [&](const SingleDerivedPath::Built & built) {
-                        auto inputDrvRef = make_ref<SingleDerivedPath>(input);
-                        auto g = worker.makeGoal(
-                            DerivedPath::Built{
-                                .drvPath = built.drvPath,
-                                .outputs = OutputsSpec::Names{built.output},
-                            },
-                            buildMode == bmRepair ? bmRepair : bmNormal);
-                        inputGoals.insert_or_assign(inputDrvRef, g);
-                        waitees.insert(std::move(g));
+                        auto g = worker.makeDerivedOutputGoal(built, buildMode == bmRepair ? bmRepair : bmNormal);
+                        inputGoals.insert_or_assign(built, g);
+                        waitees.insert(upcast_goal(g));
                     }},
                 input.raw());
         }
