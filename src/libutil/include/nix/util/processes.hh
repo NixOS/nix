@@ -79,6 +79,12 @@ public:
     void setKillSignal(int signal);
     void setKillTimeout(std::chrono::milliseconds duration);
     pid_t release();
+#else
+    /**
+     * Stop managing the process without killing it: its handle, which
+     * closes without affecting the process if dropped.
+     */
+    AutoCloseFD release();
 #endif
 
     friend void swap(Pid & lhs, Pid & rhs) noexcept

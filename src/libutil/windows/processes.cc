@@ -50,6 +50,11 @@ Pid::~Pid()
         kill();
 }
 
+AutoCloseFD Pid::release()
+{
+    return std::move(pid);
+}
+
 void Pid::operator=(AutoCloseFD pid)
 {
     if (this->pid.get() != INVALID_DESCRIPTOR && this->pid.get() != pid.get())

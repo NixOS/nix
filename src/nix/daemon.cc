@@ -29,16 +29,23 @@
 #include <cstring>
 #include <variant>
 
-#include <unistd.h>
-#include <signal.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <sys/stat.h>
-#include <sys/select.h>
 #include <errno.h>
-#include <pwd.h>
-#include <grp.h>
 #include <fcntl.h>
+
+#ifdef _WIN32
+#  include <winsock2.h>
+#  include <ws2tcpip.h>
+#  include <afunix.h>
+#else
+#  include <unistd.h>
+#  include <signal.h>
+#  include <sys/wait.h>
+#  include <sys/select.h>
+#  include <pwd.h>
+#  include <grp.h>
+#endif
 
 #if defined(__APPLE__)
 #  include <membership.h>
@@ -67,7 +74,12 @@ struct AuthorizationSettings : Config
 
     Setting<Strings> trustedUsers{
         this,
+#ifdef _WIN32
+        /* Root's counterpart: an elevated administrator, or the system account services run as. */
+        {"@Administrators", "SYSTEM"},
+#else
         {"root"},
+#endif
         "trusted-users",
         R"(
           A list of user names, separated by whitespace.
@@ -107,26 +119,30 @@ AuthorizationSettings authorizationSettings;
 
 static GlobalConfig::Register rAuthorizationSettings(&authorizationSettings);
 
-#ifndef __linux__
-#  define SPLICE_F_MOVE 0
-
-static ssize_t splice(int fd_in, void * off_in, int fd_out, void * off_out, size_t len, unsigned int flags)
+/**
+ * Copy data from one file descriptor to another.
+ *
+ * @return bytes copied, 0 on EOF
+ * @throws SysError on read/write failure
+ */
+static size_t copyData(Descriptor from, Descriptor to)
 {
-    // We ignore most parameters, we just have them for conformance with the linux syscall
-    std::vector<char> buf(8192);
-    auto read_count = ::read(fd_in, buf.data(), buf.size());
-    if (read_count == -1)
-        return read_count;
-    auto write_count = decltype(read_count)(0);
-    while (write_count < read_count) {
-        auto res = ::write(fd_out, buf.data() + write_count, read_count - write_count);
-        if (res == -1)
-            return res;
-        write_count += res;
-    }
-    return read_count;
-}
+#ifdef __linux__
+    auto res = splice(from, nullptr, to, nullptr, SSIZE_MAX, SPLICE_F_MOVE);
+    if (res == -1)
+        throw SysError("copying data between file descriptors");
+    return res;
+#else
+    std::array<std::byte, 8192> buf;
+    auto res = nix::read(from, buf);
+    if (res == 0)
+        return 0;
+    writeFull(to, std::string_view(reinterpret_cast<char *>(buf.data()), res), false);
+    return res;
 #endif
+}
+
+#ifndef _WIN32
 
 // The signal handler can run during static destruction; keep the pipe alive.
 static unix::SelfPipe & sigChldPipe = *new unix::SelfPipe;
@@ -165,7 +181,7 @@ static void setSigChldAction(bool autoReap)
  * @param group Group the user might be a member of.
  */
 static bool
-matchUser(const std::string & user, [[maybe_unused]] const unix::PeerInfo & peer, const struct group & group)
+matchUser(const std::string & user, [[maybe_unused]] const PeerInfo & peer, const struct group & group)
 {
     for (char ** mem = group.gr_mem; *mem; mem++)
         if (user == *mem)
@@ -206,7 +222,7 @@ static bool matchUser(
     const std::optional<std::string> & user,
     const std::optional<std::string> & group,
     const Strings & users,
-    const unix::PeerInfo & peer)
+    const PeerInfo & peer)
 {
     if (find(users.begin(), users.end(), "*") != users.end())
         return true;
@@ -239,7 +255,7 @@ static bool matchUser(
  *
  * If the potential client is not allowed to talk to us, we throw an `Error`.
  */
-static std::pair<TrustedFlag, std::optional<std::string>> authPeer(const unix::PeerInfo & peer)
+static std::pair<TrustedFlag, std::optional<std::string>> authPeer(const PeerInfo & peer)
 {
     TrustedFlag trusted = NotTrusted;
 
@@ -265,6 +281,53 @@ static std::pair<TrustedFlag, std::optional<std::string>> authPeer(const unix::P
 
     return {trusted, std::move(user)};
 }
+#else
+/**
+ * Does the peer match the given user/group whitelist? Like Unix's
+ * `matchUser`: `*`, a user, or `@group` for one of its enabled groups.
+ * Names are case-insensitive, as accounts are, and match with or without
+ * their `DOMAIN\`.
+ */
+static bool matchUser(const PeerInfo & peer, const Strings & users)
+{
+    auto equal = [](std::string_view a, std::string_view b) {
+        return std::ranges::equal(a, b, [](char x, char y) {
+            return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+        });
+    };
+    auto matches = [&](std::string_view entry, std::string_view account) {
+        auto slash = account.rfind('\\');
+        return equal(entry, account) || (slash != account.npos && equal(entry, account.substr(slash + 1)));
+    };
+
+    for (auto & i : users) {
+        if (i == "*")
+            return true;
+        if (i.starts_with("@")) {
+            for (auto & group : peer.groups)
+                if (matches(std::string_view(i).substr(1), group))
+                    return true;
+        } else if (peer.user && matches(i, *peer.user))
+            return true;
+    }
+
+    return false;
+}
+
+/**
+ * Authenticate a potential client, as on Unix.
+ */
+static std::pair<TrustedFlag, std::optional<std::string>> authPeer(const PeerInfo & peer)
+{
+    TrustedFlag trusted = matchUser(peer, authorizationSettings.trustedUsers) ? Trusted : NotTrusted;
+
+    if (!trusted && !matchUser(peer, authorizationSettings.allowedUsers))
+        throw Error("user '%1%' is not allowed to connect to the Nix daemon", peer.user.value_or("<unknown>"));
+
+    return {trusted, peer.user};
+}
+
+#endif
 
 /**
  * Run a server. The loop opens a socket and accepts new connections from that
@@ -280,13 +343,17 @@ static void daemonLoop(
     std::optional<TrustedFlag> forceTrustClientOpt,
     std::filesystem::path socketPath)
 {
+#ifndef _WIN32
     using namespace nix::unix;
+#endif
     using namespace nix::daemon;
 
+#ifndef _WIN32
     sigChldPipe.create();
 
     // Get rid of children automatically; don't let them become zombies.
     setSigChldAction(true);
+#endif
 
 #ifdef __linux__
     if (settings.getLocalSettings().useCgroups) {
@@ -329,15 +396,17 @@ static void daemonLoop(
     }
 #endif
 
+#ifndef _WIN32
     /* Daemon workers are not supposed to crash, so this many crashes means
        something is badly wrong: stop serving. It is not an ASLR defence;
        each worker re-execs and gets its own address space layout. */
     unsigned crashCount = 0;
     static constexpr unsigned crashLimit = 64;
+#endif
 
     /* We only want overrides from the cli, the nix.conf state will get picked up
        immediately without needing to restart the daemon acceptor process (us). */
-    const OsString workerConfig = globalConfig.toKeyValue(/*overriddenOnly=*/true);
+    const OsString workerConfig = string_to_os_string(globalConfig.toKeyValue(/*overriddenOnly=*/true));
 
     /* Path to ourselves, for starting a daemon worker for handling each connection. */
     std::optional<std::filesystem::path> selfProgramPath;
@@ -382,6 +451,7 @@ static void daemonLoop(
             {
                 .socketPath = std::move(socketPath),
                 .socketMode = 0666,
+#ifndef _WIN32
                 .activationName = "nix-daemon.socket",
                 .auxiliaryFd = sigChldPipe.pipe.readSide.get(),
                 .onAuxiliaryFdPollin =
@@ -409,10 +479,13 @@ static void daemonLoop(
                                 throw AbortServeSocket("too many daemon worker crashes (%1%)", crashLimit);
                         }
                     },
+#endif
             },
             [&](AutoCloseFD remote) {
+#ifndef _WIN32
                 /* Listening sockets are already marked CLOEXEC by the accept loop in serveUnixSocket. */
                 closeOnExec(remote.get());
+#endif
 
                 PeerInfo peer;
                 TrustedFlag trusted;
@@ -457,10 +530,12 @@ static void daemonLoop(
                         .program = *selfProgramPath,
                         .lookupPath = false,
                         .args = std::move(args),
+#ifndef _WIN32
                         // For debugging, stuff the pid into argv[0]. The cli considers everything after the last
                         // dot to be the "extension". (Ab)use that feature.
                         .argv0 = fmt("nix-daemon.worker%s", peer.pid ? fmt("-%d", *peer.pid) : ""),
                         .chdir = OS_STR("/"),
+#endif
                         .environment = workerEnv,
                         // So that daemon sessions don't die if we (the acceptor) are restarted.
                         .dieWithParent = false,
@@ -489,8 +564,8 @@ static void daemonLoop(
 static void forwardStdioConnection(RemoteStore & store)
 {
     auto conn = store.openConnectionWrapper();
-    int from = conn->from.fd;
-    int to = conn->to.fd;
+    Descriptor from = conn->from.fd;
+    Descriptor to = conn->to.fd;
 
     Socket fromSock = toSocket(from), stdinSock = toSocket(getStandardInput());
     auto nfds = std::max(fromSock, stdinSock) + 1;
@@ -502,18 +577,22 @@ static void forwardStdioConnection(RemoteStore & store)
         if (select(nfds, &fds, nullptr, nullptr, nullptr) == -1)
             throw SysError("waiting for data from client or server");
         if (FD_ISSET(fromSock, &fds)) {
-            auto res = splice(from, nullptr, STDOUT_FILENO, nullptr, SSIZE_MAX, SPLICE_F_MOVE);
-            if (res == -1)
-                throw SysError("splicing data from daemon socket to stdout");
-            else if (res == 0)
-                throw EndOfFile("unexpected EOF from daemon socket");
+            try {
+                if (copyData(from, getStandardOutput()) == 0)
+                    throw EndOfFile("unexpected EOF from daemon socket");
+            } catch (SysError & e) {
+                e.addTrace({}, "splicing data from daemon socket to stdout");
+                throw;
+            }
         }
         if (FD_ISSET(stdinSock, &fds)) {
-            auto res = splice(STDIN_FILENO, nullptr, to, nullptr, SSIZE_MAX, SPLICE_F_MOVE);
-            if (res == -1)
-                throw SysError("splicing data from stdin to daemon socket");
-            else if (res == 0)
-                return;
+            try {
+                if (copyData(getStandardInput(), to) == 0)
+                    return;
+            } catch (SysError & e) {
+                e.addTrace({}, "splicing data from stdin to daemon socket");
+                throw;
+            }
         }
     }
 }
