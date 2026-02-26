@@ -905,6 +905,21 @@ struct ParseURLRelativeParam
 class ParseURLRelativeTestSuite : public ::testing::TestWithParam<ParseURLRelativeParam>
 {};
 
+TEST_P(ParseURLRelativeTestSuite, baseRoundTrips)
+{
+    auto & p = GetParam();
+    auto base = parseURL(p.base);
+    EXPECT_EQ(base.to_string(), p.base);
+}
+
+TEST_P(ParseURLRelativeTestSuite, relativeRoundTrips)
+{
+    auto & p = GetParam();
+    auto parsed = parsePossiblyRelativeURL(p.relative);
+    auto str = std::visit([](auto & url) { return url.to_string(); }, parsed);
+    EXPECT_EQ(str, p.relative);
+}
+
 TEST_P(ParseURLRelativeTestSuite, resolve)
 {
     auto & p = GetParam();
@@ -1214,6 +1229,16 @@ TEST_P(ParseURLRelativeResolve, resolves)
     EXPECT_EQ(resolved.to_string(), expected);
 }
 
+TEST_P(ParseURLRelativeResolve, resolvesParsed)
+{
+    auto & [base, relative, expected] = GetParam();
+    auto parsed = parsePossiblyRelativeURL(relative);
+    auto * ref = std::get_if<ParsedRelativeUrl>(&parsed);
+    if (!ref)
+        GTEST_SKIP() << "has a scheme, so is not a relative reference";
+    EXPECT_EQ(resolveParsedRelativeUrl(*ref, parseURL(base)), parseURL(expected));
+}
+
 /**
  * The examples of RFC 3986, section 5.4, which all resolve against the
  * same base, plus some with empty segments (`//`), which dot segment
@@ -1232,7 +1257,7 @@ INSTANTIATE_TEST_SUITE_P(
         static constexpr std::string_view base = "http://a/b/c/d;p?q";
         return std::vector<ResolveParam>{
             /* 5.4.1. Normal Examples */
-            /* `g:h` is in `schemeWithoutAuthority` below. */
+            {base, "g:h", "g:h"},
             {base, "g", "http://a/b/c/g"},
             {base, "./g", "http://a/b/c/g"},
             {base, "g/", "http://a/b/c/g/"},
@@ -1256,10 +1281,10 @@ INSTANTIATE_TEST_SUITE_P(
             {base, "../../", "http://a/"},
             {base, "../../g", "http://a/g"},
             /* 5.4.2. Abnormal Examples */
-            {base, "../../../g", "http://a/../g"},       // RFC: http://a/g
-            {base, "../../../../g", "http://a/../../g"}, // RFC: http://a/g
+            {base, "../../../g", "http://a/g"},
+            {base, "../../../../g", "http://a/g"},
             {base, "/./g", "http://a/g"},
-            {base, "/../g", "http://a/../g"}, // RFC: http://a/g
+            {base, "/../g", "http://a/g"},
             {base, "g.", "http://a/b/c/g."},
             {base, ".g", "http://a/b/c/.g"},
             {base, "g..", "http://a/b/c/g.."},
@@ -1274,9 +1299,7 @@ INSTANTIATE_TEST_SUITE_P(
             {base, "g?y/../x", "http://a/b/c/g"},            // RFC: http://a/b/c/g?y/../x
             {base, "g#s/./x", "http://a/b/c/g#s%2F.%2Fx"},   // RFC: http://a/b/c/g#s/./x
             {base, "g#s/../x", "http://a/b/c/g#s%2F..%2Fx"}, // RFC: http://a/b/c/g#s/../x
-            /* Read as relative, since it has the base's scheme, as section
-               5.4.2 allows for backward compatibility. */
-            {base, "http:g", "http://a/b/c/g"}, // RFC: http:g
+            {base, "http:g", "http:g"},
             /* Empty segments are kept, unlike by `CanonPath`. */
             {base, "g//h", "http://a/b/c/g//h"},
             {base, "g//h/../i", "http://a/b/c/g//i"},
@@ -1321,8 +1344,7 @@ INSTANTIATE_TEST_SUITE_P(
            (section 5.2.3). */
         ResolveParam{"http://example.org?z=3", "g", "http://example.org/g"},
         /* Going above the root of a cache without a path. */
-        ResolveParam{
-            "https://cache.example", "../nar/x", "https://cache.example/../nar/x"}), // RFC: https://cache.example/nar/x
+        ResolveParam{"https://cache.example", "../nar/x", "https://cache.example/nar/x"}),
     [](const auto & info) { return testName(info.index, info.param.relative); });
 
 /**
@@ -1333,36 +1355,18 @@ INSTANTIATE_TEST_SUITE_P(
     noAuthority,
     ParseURLRelativeResolve,
     ::testing::Values(
-        ResolveParam{"foo:a/b", "../c", "foo:c"},      // RFC: foo:/c
-        ResolveParam{"foo:a/b/c", "../../g", "foo:g"}, // RFC: foo:/g
+        ResolveParam{"foo:a/b", "../c", "foo:/c"},
+        ResolveParam{"foo:a/b/c", "../../g", "foo:/g"},
         /* A `.` is kept in front of a `//`, which would otherwise be read
            as an authority. */
         ResolveParam{"foo:/a", "/.//x", "foo:/.//x"},
         ResolveParam{"foo:/a", "/.///x", "foo:/.///x"}),
     [](const auto & info) { return testName(info.index, info.param.relative); });
 
-/**
- * A reference with another scheme but no authority gets the base's
- * authority, which is wrong, and makes a `ParsedURL` that `to_string`
- * cannot render, since its path does not start with `/`. So this
- * compares the structure only.
- */
-TEST(parseURLRelative, schemeWithoutAuthority)
+TEST(parseURLRelative, networkPathRefKeepsAuthority)
 {
-    auto base = parseURL("http://a/b/c/d;p?q");
-    auto authorityA = Authority{
-        .hostType = HostType::Name,
-        .host = "a",
-    };
-
-    /* RFC: g:h */
-    EXPECT_EQ(
-        parseURLRelative("g:h", base),
-        (ParsedURL{
-            .scheme = "g",
-            .authority = authorityA,
-            .path = {"h"},
-        }));
+    /* A network-path reference keeps its authority as a relative URL too. */
+    EXPECT_EQ(ParsedRelativeUrl::parse("//g/x").to_string(), "//g/x");
 }
 
 struct ResolveErrorParam
@@ -1416,23 +1420,21 @@ TEST_P(ParsedURLCanonicalise, canonicalises)
     EXPECT_EQ(parseURL(url).canonicalise().to_string(), expected);
 }
 
-/* Unlike RFC 3986's dot segment removal (section 5.2.4), which is given
-   in the comments where it differs, this is `CanonPath`'s: empty
-   segments and a trailing `/` are dropped too, and the result always
-   starts with `/`. */
+/* RFC 3986's dot segment removal (section 5.2.4): empty segments and a
+   trailing `/` are kept. */
 INSTANTIATE_TEST_SUITE_P(
     ParsedURL,
     ParsedURLCanonicalise,
     ::testing::Values(
         CanonicaliseParam{"http://a/b/./c/../d", "http://a/b/d"},
-        CanonicaliseParam{"http://a/b/c/..", "http://a/b"},  // RFC: http://a/b/
-        CanonicaliseParam{"http://a/b/c/.", "http://a/b/c"}, // RFC: http://a/b/c/
+        CanonicaliseParam{"http://a/b/c/..", "http://a/b/"},
+        CanonicaliseParam{"http://a/b/c/.", "http://a/b/c/"},
         CanonicaliseParam{"http://a/../../g", "http://a/g"},
-        CanonicaliseParam{"http://a/b//c/./d/", "http://a/b/c/d"}, // RFC: http://a/b//c/d/
-        CanonicaliseParam{"http://a/b//../c", "http://a/c"},       // RFC: http://a/b/c
-        CanonicaliseParam{"http://a/b/", "http://a/b"},            // RFC: http://a/b/
+        CanonicaliseParam{"http://a/b//c/./d/", "http://a/b//c/d/"},
+        CanonicaliseParam{"http://a/b//../c", "http://a/b/c"},
+        CanonicaliseParam{"http://a/b/", "http://a/b/"},
         CanonicaliseParam{"foo:a/../b", "foo:/b"},
-        CanonicaliseParam{"foo:/.///x", "foo:/x"}), // RFC: foo:/.///x
+        CanonicaliseParam{"foo:/.///x", "foo:/.///x"}),
     [](const auto & info) { return testName(info.index, info.param.url); });
 
 /* What Git LFS gets from a remote URL: `Fetch` canonicalises it, and the
@@ -1450,10 +1452,10 @@ INSTANTIATE_TEST_SUITE_P(
     ParsedURL,
     GitLfsRemotePath,
     ::testing::Values(
-        CanonicaliseParam{"git@host:owner/repo/", "/owner/repo"},
-        CanonicaliseParam{"ssh://git@host/owner/repo/", "/owner/repo"},
-        CanonicaliseParam{"git@host:owner//repo", "/owner/repo"},
-        CanonicaliseParam{"https://git-server.com//", "/"}),
+        CanonicaliseParam{"git@host:owner/repo/", "/owner/repo/"},
+        CanonicaliseParam{"ssh://git@host/owner/repo/", "/owner/repo/"},
+        CanonicaliseParam{"git@host:owner//repo", "/owner//repo"},
+        CanonicaliseParam{"https://git-server.com//", "//"}),
     [](const auto & info) { return testName(info.index, info.param.url); });
 
 /* ----------------------------------------------------------------------------

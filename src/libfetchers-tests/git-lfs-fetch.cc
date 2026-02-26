@@ -39,7 +39,7 @@ INSTANTIATE_TEST_SUITE_P(
     GitLFSTests,
     GitLFSCanonicalisedTestFixture,
     ::testing::Values(
-        std::pair{"https://git-server.com//", "https://git-server.com/.git/info/lfs"},
-        std::pair{"https://git-server.com/foo//bar/", "https://git-server.com/foo/bar.git/info/lfs"}));
+        std::pair{"https://git-server.com//", "https://git-server.com//.git/info/lfs"},
+        std::pair{"https://git-server.com/foo//bar/", "https://git-server.com/foo//bar.git/info/lfs"}));
 
 } // namespace nix::lfs
