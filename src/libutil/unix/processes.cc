@@ -173,50 +173,36 @@ pid_t Pid::release()
     return p;
 }
 
-void killUser(uid_t uid)
+void killUser(uid_t uid, gid_t gid)
 {
     debug("killing all processes running under uid '%1%'", uid);
 
     assert(uid != 0); /* just to be safe... */
+    assert(gid != 0);
 
-    /* The system call kill(-1, sig) sends the signal `sig' to all
-       users to which the current process can send signals.  So we
-       fork a process, switch to uid, and send a mass kill. */
+    /* Using a libexec helper via spawnProgram (vfork or posix_spawn under the hood)
+       for this because for the address space that the nix process usually has, plain fork() is much slower than
+       spawning a tiny executable (even if it's dynamically linked with libc).
+       The goal is to make building O(1) in the address space size and this function is called
+       twice per derivation build.
 
-    Pid pid = startProcess([&] {
-        if (setuid(uid) == -1)
-            throw SysError("setting uid");
+       TODO: Make waitpid asynchronous here once this function becomes a coroutine and
+       we have pidfd_open facilities and integration with the event loop.
+       Also we should improve error reporting facilities for exec helpers. */
 
-        while (true) {
-#ifdef __APPLE__
-            /* OSX's kill syscall takes a third parameter that, among
-               other things, determines if kill(-1, signo) affects the
-               calling process. In the OSX libc, it's set to true,
-               which means "follow POSIX", which we don't want here
-                 */
-            if (syscall(SYS_kill, -1, SIGKILL, false) == 0)
-                break;
-#else
-            if (kill(-1, SIGKILL) == 0)
-                break;
-#endif
-            if (errno == ESRCH || errno == EPERM)
-                break; /* no more processes */
-            if (errno != EINTR)
-                throw SysError("cannot kill processes for uid '%1%'", uid);
-        }
-
-        _exit(0);
-    });
-
+    Pid pid = spawnProgram(
+        {
+            .program = UTIL_LIBEXEC_DIR "/kill-current-user",
+            .lookupPath = false,
+            .uid = uid,
+            .gid = gid,
+            /* No environment at all. Nothing is affected by it in the child. */
+            .environment = OsStringMap{},
+        },
+        /*fdr=*/{});
     int status = pid.wait();
-    if (status != 0)
+    if (!statusOk(status))
         throw Error("cannot kill processes for uid '%1%': %2%", uid, statusToString(status));
-
-    /* !!! We should really do some check to make sure that there are
-       no processes left running under `uid', but there is no portable
-       way to do so (I think).  The most reliable way may be `ps -eo
-       uid | grep -q $uid'. */
 }
 
 //////////////////////////////////////////////////////////////////////

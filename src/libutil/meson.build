@@ -1,5 +1,6 @@
 project(
   'nix-util',
+  'c',
   'cpp',
   version : files('.version'),
   default_options : [
