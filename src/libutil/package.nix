@@ -40,14 +40,21 @@ mkMesonLibrary (finalAttrs: {
     ./freebsd/meson.build
     ./freebsd/include/nix/util/meson.build
     ./unix/meson.build
+    ./unix/libexec/meson.build
     ./unix/include/nix/util/meson.build
     ./darwin/meson.build
     ./windows/meson.build
     ./windows/include/nix/util/meson.build
     ./async/meson.build
+    (fileset.fileFilter (file: file.hasExt "c") ./.)
     (fileset.fileFilter (file: file.hasExt "cc") ./.)
     (fileset.fileFilter (file: file.hasExt "hh") ./.)
   ];
+
+  outputs = [
+    "out"
+  ]
+  ++ lib.optional (!stdenv.hostPlatform.isWindows) "exec";
 
   buildInputs = [
     brotli
@@ -65,7 +72,10 @@ mkMesonLibrary (finalAttrs: {
 
   mesonFlags = [
     (lib.mesonEnable "cpuid" stdenv.hostPlatform.isx86_64)
-  ];
+  ]
+  # Put the libexec helpers into a separate output to avoid pulling
+  # in the shared objects into the nix-cli closure.
+  ++ lib.optional (!stdenv.hostPlatform.isWindows) "--libexecdir=${placeholder "exec"}/libexec";
 
   meta = {
     platforms = lib.platforms.unix ++ lib.platforms.windows;
