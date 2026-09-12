@@ -7,6 +7,8 @@
 #  include "nix/store/build/hook-instance.hh"
 #  include "nix/store/build/derivation-builder.hh"
 #endif
+#include "nix/util/async/timeout.hh"
+#include "nix/util/finally.hh"
 #include "nix/util/fun.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/environment-variables.hh"
@@ -19,6 +21,7 @@
 #include "nix/store/local-store.hh" // TODO remove, along with remaining downcasts
 #include "nix/store/outputs-query.hh"
 #include "nix/store/globals.hh"
+#include "nix/store/machines.hh"
 
 #include <chrono>
 #include <algorithm>
@@ -29,6 +32,15 @@
 #include <unistd.h>
 
 #include <nlohmann/json.hpp>
+
+#include <boost/asio/as_tuple.hpp>
+#include <boost/asio/deferred.hpp>
+#include <boost/asio/experimental/parallel_group.hpp>
+#ifndef _WIN32
+#  include <boost/asio/posix/stream_descriptor.hpp>
+#else
+#  include <boost/asio/windows/stream_handle.hpp>
+#endif
 
 #include "nix/util/strings.hh"
 
@@ -145,7 +157,132 @@ struct PostBuildHookState
     }
 };
 
-static std::unique_ptr<PostBuildHookState> runPostBuildHook(
+namespace {
+
+/**
+ * One of a child process's pipes, registered for asynchronous reads.
+ * On Windows it must have been opened for overlapped I/O.
+ *
+ * The descriptor stays owned by whoever it was got from, so the stream
+ * has to `release()` it rather than be left to close it. Until then,
+ * closing the descriptor would leave a stale registration behind that
+ * could then deregister whoever reuses the descriptor number.
+ */
+#ifndef _WIN32
+using ChildStream = asio::posix::stream_descriptor;
+#else
+using ChildStream = asio::windows::stream_handle;
+#endif
+
+/**
+ * The timeouts to enforce while reading a child's output: every read
+ * done through @ref readChild is given the nearest deadline, and is
+ * cancelled when that passes. Zero means no limit.
+ */
+class ChildTimeouts
+{
+    using Clock = Timeout::Clock;
+
+    time_t maxSilentTime;
+    time_t buildTimeout;
+    Timeout timeout;
+    Clock::time_point timeStarted = Clock::now();
+    Clock::time_point lastOutput = timeStarted;
+
+    friend asio::awaitable<size_t> readChild(ChildStream &, asio::mutable_buffer, ChildTimeouts *);
+
+    /**
+     * The nearest timeout deadline, paired with the number of seconds
+     * of the limit that produced it.
+     */
+    std::optional<std::pair<Clock::time_point, time_t>> deadline() const
+    {
+        std::optional<std::pair<Clock::time_point, time_t>> res;
+        auto consider = [&](time_t seconds, Clock::time_point from) {
+            if (seconds == 0)
+                return;
+            auto at = from + std::chrono::seconds(seconds);
+            if (!res || at < res->first)
+                res = {at, seconds};
+        };
+        consider(maxSilentTime, lastOutput);
+        consider(buildTimeout, timeStarted);
+        return res;
+    }
+
+public:
+    ChildTimeouts(asio::any_io_executor ex, time_t maxSilentTime, time_t buildTimeout)
+        : maxSilentTime(maxSilentTime)
+        , buildTimeout(buildTimeout)
+        , timeout(ex)
+    {
+    }
+};
+
+/**
+ * Whether a read error means that the child has closed its end.
+ */
+bool isChildEOF(const boost::system::error_code & ec)
+{
+    if (ec == asio::error::eof)
+        return true;
+#ifndef _WIN32
+    /* Reading the master side of a pseudoterminal fails with EIO once
+       the child has closed the slave side. */
+    return ec == boost::system::error_code(EIO, boost::system::system_category());
+#else
+    return ec == boost::system::error_code(ERROR_BROKEN_PIPE, boost::system::system_category());
+#endif
+}
+
+/**
+ * Read some output from one of a child process's pipes into `buf`,
+ * returning its size, or zero if the child has closed its end. Throws
+ * @ref TimedOut if one of `timeouts` passes first; the timeout is part
+ * of the read's completion token, see @ref Timeout.
+ */
+asio::awaitable<size_t> readChild(ChildStream & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
+{
+    const auto token = asio::as_tuple(asio::use_awaitable);
+    auto deadline = timeouts ? timeouts->deadline() : std::nullopt;
+
+    boost::system::error_code ec;
+    size_t n = 0;
+    if (deadline) {
+        /* Check explicitly, since a child that never stops writing would
+           otherwise always win the race against the timer. */
+        if (Timeout::Clock::now() >= deadline->first)
+            throw TimedOut(deadline->second);
+        timeouts->timeout.expiresAt(deadline->first);
+        std::tie(ec, n) = co_await stream.async_read_some(buf, timeouts->timeout(token));
+    } else
+        std::tie(ec, n) = co_await stream.async_read_some(buf, token);
+
+    if (n) {
+        if (timeouts)
+            timeouts->lastOutput = Timeout::Clock::now();
+        co_return n;
+    }
+
+    if (ec == asio::error::operation_aborted) {
+        if (deadline && timeouts->timeout.expired())
+            throw TimedOut(deadline->second);
+        throw boost::system::system_error(ec);
+    }
+
+    if (isChildEOF(ec))
+        co_return 0;
+
+    throw boost::system::system_error(ec, "reading from child process");
+}
+
+} // namespace
+
+/**
+ * Run the post-build hook for `drvPath`, streaming its output to the
+ * logger, and wait for it to finish.
+ */
+static asio::awaitable<void> runPostBuildHook(
     const WorkerSettings & workerSettings,
     const StoreDirConfig & store,
     Logger & logger,
@@ -183,10 +320,15 @@ static std::unique_ptr<PostBuildHookState> runPostBuildHook(
 
     state->out->writeSide.close();
 
-    return state;
+    ChildStream out(co_await asio::this_coro::executor, state->out->readSide.get());
+    Finally release([&] { out.release(); });
+    std::array<char, 4096> buf;
+    while (auto n = co_await readChild(out, asio::buffer(buf)))
+        (*state->sink)(std::string_view(buf.data(), n));
+    state->complete();
 }
 
-Goal::Co<Goal::ExitCode> DerivationBuildingGoal::init()
+asio::awaitable<Goal::ExitCode> DerivationBuildingGoal::init()
 {
     auto result = co_await tryToBuild();
 
@@ -225,6 +367,34 @@ struct LogFile
     LogFile(Store & store, const StorePath & drvPath, const LogFileSettings & logSettings);
     ~LogFile();
 };
+
+/**
+ * Read a builder's log (its merged standard output and error) until it
+ * ends. Throws @ref TimedOut, or what `logLimitExceeded` makes if the
+ * log gets larger than `maxLogSize`.
+ */
+static asio::awaitable<void> readBuilderLog(
+    Descriptor fd,
+    ChildTimeouts * timeouts,
+    uint64_t maxLogSize,
+    BuildLog & buildLog,
+    LogFile & logFile,
+    fun<BuildError()> logLimitExceeded)
+{
+    ChildStream stream(co_await asio::this_coro::executor, fd);
+    Finally release([&] { stream.release(); });
+    std::array<char, 4096> buf;
+    uint64_t logSize = 0;
+    while (auto n = co_await readChild(stream, asio::buffer(buf), timeouts)) {
+        std::string_view data(buf.data(), n);
+        logSize += n;
+        if (maxLogSize && logSize > maxLogSize)
+            throw logLimitExceeded();
+        buildLog(data);
+        if (logFile.sink)
+            (*logFile.sink)(data);
+    }
+}
 
 struct LocalBuildRejection
 {
@@ -302,7 +472,7 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
     return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
 }
 
-Goal::Co<void> DerivationBuildingGoal::realiseInputs()
+asio::awaitable<void> DerivationBuildingGoal::realiseInputs()
 {
     Goals waitees;
 
@@ -337,7 +507,7 @@ Goal::Co<void> DerivationBuildingGoal::realiseInputs()
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
-Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
+asio::awaitable<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
 {
     co_await realiseInputs();
 
@@ -367,7 +537,6 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
     /* Okay, try to build.  Note that here we don't wait for a build
        slot to become available, since we don't need one if there is a
        build hook. */
-    co_await yield();
 
     auto drvOptions = [&] {
         try {
@@ -444,7 +613,11 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
         return LocalBuildCapability{*localStoreP, ext};
     }();
 
-    auto acquireResources = [&](PathLocks & outputLocks) -> Goal::Co<bool> {
+    /* A local build slot, kept across retries of the loop below so that
+       waiting for one does not turn into a livelock with other goals. */
+    std::optional<AsyncSemaphore::Handle> buildSlot;
+
+    auto acquireResources = [&](PathLocks & outputLocks) -> asio::awaitable<bool> {
         trace("trying to build");
 
         /**
@@ -523,7 +696,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
         co_return false;
     };
 
-    auto tryHookLoop = [&]() -> Goal::Co<std::optional<Result>> {
+    auto tryHookLoop = [&]() -> asio::awaitable<std::optional<Result>> {
         {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
@@ -532,10 +705,12 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
                     .builtOutputs = checkPathValidity(initialOutputs).second,
                 }};
 
-            switch (tryBuildHook(drvOptions)) {
+            switch (tryBuildHook(drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
             case rpAccept:
                 /* Yes, it has started doing so.  Wait until we get
-                   EOF from the hook. */
+                   EOF from the hook. The local build slot, if any, is
+                   not needed for a remote build. */
+                buildSlot.reset();
                 co_return co_await buildWithHook(inputPaths, initialOutputs, std::move(outputLocks));
             case rpDecline:
                 // We should do it ourselves.
@@ -564,10 +739,12 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
                 if (valid)
                     break;
 
-                switch (tryBuildHook(drvOptions)) {
+                switch (tryBuildHook(drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
                 case rpAccept:
                     /* Yes, it has started doing so.  Wait until we get
-                       EOF from the hook. */
+                       EOF from the hook. The local build slot, if any, is
+                       not needed for a remote build. */
+                    buildSlot.reset();
                     break;
                 case rpPostpone:
                     /* Not now; wait until at least one child finishes or
@@ -593,7 +770,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
         }
     };
 
-    auto tryBuildLocally = [&]() -> Goal::Co<std::optional<LocalBuildOutcome>> {
+    auto tryBuildLocally = [&]() -> asio::awaitable<std::optional<LocalBuildOutcome>> {
         if (auto * cap = std::get_if<LocalBuildCapability>(&localBuildResult)) {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
@@ -602,7 +779,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
                     .builtOutputs = checkPathValidity(initialOutputs).second,
                 }};
 
-            co_return co_await buildLocally(*cap, inputPaths, initialOutputs, drvOptions, std::move(outputLocks));
+            co_return co_await buildLocally(
+                *cap, inputPaths, initialOutputs, drvOptions, std::move(outputLocks), buildSlot);
         }
 
         co_return std::nullopt;
@@ -641,17 +819,13 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
     co_return reject(*rejection, storePath);
 }
 
-Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
+asio::awaitable<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     const StorePathSet & inputPaths, std::map<std::string, InitialOutput> & initialOutputs, PathLocks outputLocks)
 {
 #ifdef _WIN32 // TODO enable build hook on Windows
     unreachable();
 #else
     std::unique_ptr<HookInstance> hook = std::move(worker.hook);
-
-    /* Set up callback so childTerminated is called if the hook is
-       destroyed (e.g., during failure cascades). */
-    hook->onKillChild = [this]() { worker.childTerminated(this, JobCategory::Build); };
 
     std::string machineName = [&hook]() {
         try {
@@ -687,10 +861,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     /* Create the log file and pipe. */
     std::unique_ptr<LogFile> logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
 
-    std::set<MuxablePipePollState::CommChannel> fds;
-    fds.insert(hook->fromHook.readSide.get());
-    fds.insert(hook->builderOut.readSide.get());
-    worker.childStarted(shared_from_this(), fds, false, false);
+    auto ex = co_await asio::this_coro::executor;
 
     buildResult.startTime = time(nullptr); // inexact
 
@@ -712,67 +883,73 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     mcRunningBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.runningBuilds);
     worker.updateProgress();
 
-    std::string currentHookLine;
-    uint64_t logSize = 0;
-
-    while (true) {
-        auto event = co_await WaitForChildEvent{};
-        if (auto * output = std::get_if<ChildOutput>(&event)) {
-            auto & fd = output->fd;
-            auto & data = output->data;
-            if (fd == hook->builderOut.readSide.get()) {
-                logSize += data.size();
-                if (worker.settings.maxLogSize && logSize > worker.settings.maxLogSize) {
-                    hook.reset();
-                    co_return logLimitExceeded();
-                }
-                (*buildLog)(data);
-                if (logFile->sink)
-                    (*logFile->sink)(data);
-            } else if (fd == hook->fromHook.readSide.get()) {
-                for (auto c : data)
-                    if (c == '\n') {
-                        auto json = parseJSONMessage(currentHookLine, "the derivation builder");
-                        if (json) {
-                            auto s = handleJSONLogMessage(
-                                *json, worker.act, hook->activities, "the derivation builder", true);
-                            // ensure that logs from a builder using `ssh-ng://` as protocol
-                            // are also available to `nix log`.
-                            if (s && logFile->sink) {
-                                const auto type = (*json)["type"];
-                                const auto fields = (*json)["fields"];
-                                if (type == resBuildLogLine) {
-                                    (*logFile->sink)((fields.size() > 0 ? fields[0].get<std::string>() : "") + "\n");
-                                } else if (type == resSetPhase && !fields.is_null()) {
-                                    const auto phase = fields[0];
-                                    if (!phase.is_null()) {
-                                        // nixpkgs' stdenv produces lines in the log to signal
-                                        // phase changes.
-                                        // We want to get the same lines in case of remote builds.
-                                        // The format is:
-                                        //   @nix { "action": "setPhase", "phase": "$curPhase" }
-                                        const auto logLine =
-                                            nlohmann::json::object({{"action", "setPhase"}, {"phase", phase}});
-                                        (*logFile->sink)(
-                                            "@nix "
-                                            + logLine.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
-                                            + "\n");
-                                    }
+    /* The hook's own messages. */
+    auto readFromHook = [&]() -> asio::awaitable<void> {
+        ChildStream stream(ex, hook->fromHook.readSide.get());
+        Finally release([&] { stream.release(); });
+        std::array<char, 4096> buf;
+        std::string currentHookLine;
+        while (auto n = co_await readChild(stream, asio::buffer(buf)))
+            for (auto c : std::string_view(buf.data(), n))
+                if (c == '\n') {
+                    auto json = parseJSONMessage(currentHookLine, "the derivation builder");
+                    if (json) {
+                        auto s =
+                            handleJSONLogMessage(*json, worker.act, hook->activities, "the derivation builder", true);
+                        // ensure that logs from a builder using `ssh-ng://` as protocol
+                        // are also available to `nix log`.
+                        if (s && logFile->sink) {
+                            const auto type = (*json)["type"];
+                            const auto fields = (*json)["fields"];
+                            if (type == resBuildLogLine) {
+                                (*logFile->sink)((fields.size() > 0 ? fields[0].get<std::string>() : "") + "\n");
+                            } else if (type == resSetPhase && !fields.is_null()) {
+                                const auto phase = fields[0];
+                                if (!phase.is_null()) {
+                                    // nixpkgs' stdenv produces lines in the log to signal
+                                    // phase changes.
+                                    // We want to get the same lines in case of remote builds.
+                                    // The format is:
+                                    //   @nix { "action": "setPhase", "phase": "$curPhase" }
+                                    const auto logLine =
+                                        nlohmann::json::object({{"action", "setPhase"}, {"phase", phase}});
+                                    (*logFile->sink)(
+                                        "@nix " + logLine.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+                                        + "\n");
                                 }
                             }
                         }
-                        currentHookLine.clear();
-                    } else
-                        currentHookLine += c;
-            }
-        } else if (std::get_if<ChildEOF>(&event)) {
-            buildLog->flush();
-            break;
-        } else if (auto * timeout = std::get_if<std::unique_ptr<TimedOut>>(&event)) {
-            hook.reset();
-            co_return std::move(**timeout);
-        }
+                    }
+                    currentHookLine.clear();
+                } else
+                    currentHookLine += c;
+    };
+
+    /* One coroutine per pipe, until one of them ends, which cancels
+       the other. */
+    auto readBuilderOut =
+        readBuilderLog(hook->builderOut.readSide.get(), nullptr, worker.settings.maxLogSize, *buildLog, *logFile, [&] {
+            return logLimitExceeded();
+        });
+    auto [order, builderOutEx, fromHookEx] = co_await asio::experimental::make_parallel_group(
+                                                 asio::co_spawn(ex, std::move(readBuilderOut), asio::deferred),
+                                                 asio::co_spawn(ex, readFromHook(), asio::deferred))
+                                                 .async_wait(asio::experimental::wait_for_one(), asio::use_awaitable);
+
+    try {
+        auto & first = order[0] == 0 ? builderOutEx : fromHookEx;
+        auto & second = order[0] == 0 ? fromHookEx : builderOutEx;
+        if (first)
+            std::rethrow_exception(first);
+        /* The other one is expected to have been cancelled. */
+        if (second && !isCancellationException(second))
+            std::rethrow_exception(second);
+    } catch (BuildError & e) {
+        hook.reset();
+        co_return std::move(e);
     }
+
+    buildLog->flush();
 
     trace("hook build done");
 
@@ -786,9 +963,6 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 
     buildResult.timesBuilt++;
     buildResult.stopTime = time(nullptr);
-
-    /* So the child is gone now. */
-    worker.childTerminated(this);
 
     /* Close the read side of the logger pipe. */
     hook->builderOut.readSide.close();
@@ -832,20 +1006,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     for (auto & [_, output] : builtOutputs)
         outputPaths.insert(output.outPath);
 
-    if (worker.settings.postBuildHook.get() != "") {
-        auto hookState = runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
-        worker.childStarted(shared_from_this(), {hookState->out->readSide.get()}, false, false);
-        while (true) {
-            auto event = co_await WaitForChildEvent{};
-            if (auto * output = std::get_if<ChildOutput>(&event)) {
-                (*hookState->sink)(output->data);
-            } else if (std::get_if<ChildEOF>(&event)) {
-                hookState->complete();
-                worker.childTerminated(this);
-                break;
-            }
-        }
-    }
+    if (worker.settings.postBuildHook.get() != "")
+        co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
 
     /* It is now safe to delete the lock files, since all future
        lockers will see that the output paths are valid; they will
@@ -861,15 +1023,14 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 #endif
 }
 
-Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buildLocally(
+asio::awaitable<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buildLocally(
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
     const DerivationOptions<StorePath> & drvOptions,
-    PathLocks outputLocks)
+    PathLocks outputLocks,
+    std::optional<AsyncSemaphore::Handle> & buildSlot)
 {
-    co_await yield();
-
     std::unique_ptr<BuildLog> buildLog;
     std::unique_ptr<LogFile> logFile;
 
@@ -903,10 +1064,26 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
     // Will continue here while waiting for a build user below
     while (true) {
 
-        unsigned int curBuilds = worker.getNrLocalBuilds();
-        if (curBuilds >= worker.settings.maxBuildJobs) {
+        if (!buildSlot)
+            buildSlot = worker.buildSemaphore.tryAcquire();
+        if (!buildSlot) {
+            if (worker.settings.maxBuildJobs == 0U) {
+                if (Machine::parseConfig({nix::settings.thisSystem}, worker.settings.builders).empty())
+                    throw Error(
+                        "Unable to start any build; either increase '--max-jobs' or enable remote builds.\n"
+                        "\n"
+                        "For more information run 'man nix.conf' and search for '/machines'.");
+                else
+                    throw Error(
+                        "Unable to start any build; remote machines may not have all required system features.\n"
+                        "\n"
+                        "For more information run 'man nix.conf' and search for '/machines'.");
+            }
             outputLocks.unlock();
-            co_await waitForBuildSlot();
+            /* Wait for a slot to open up, then start over so that a build
+               hook gets another chance before we build locally. We keep
+               the slot while retrying. */
+            buildSlot = co_await worker.buildSemaphore.asyncAcquire();
             co_return NeedsSlot{};
         }
 
@@ -930,11 +1107,6 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                 }
 
                 ~DerivationBuildingGoalCallbacks() override = default;
-
-                void childTerminated() override
-                {
-                    goal.worker.childTerminated(&goal, JobCategory::Build);
-                }
 
                 void openLogFile() override
                 {
@@ -1025,13 +1197,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                           : makeDerivationBuilder(
                                 makeBuildingStoreFromLocalStore(localBuildCap.localStore),
                                 std::make_shared<DerivationBuildingGoalCallbacks>(*this, openLogFile, closeLogFile),
-                                std::move(params)
-#ifdef _WIN32
-                                    ,
-                                /* The Windows builder needs the worker's I/O completion port. */
-                                worker.ioport.get()
-#endif
-                            );
+                                std::move(params));
         }
 
         if (!builder->startBuild()) {
@@ -1050,33 +1216,22 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
 
     actLock.reset();
 
-    worker.childStarted(shared_from_this(), {builder->logChannel()}, true, true);
+    ChildTimeouts timeouts(
+        co_await asio::this_coro::executor, worker.settings.maxSilentTime, worker.settings.buildTimeout);
 
     started();
 
-    uint64_t logSize = 0;
-
-    while (true) {
-        auto event = co_await WaitForChildEvent{};
-        if (auto * output = std::get_if<ChildOutput>(&event)) {
-            if (output->fd == builder->logDescriptor()) {
-                logSize += output->data.size();
-                if (worker.settings.maxLogSize && logSize > worker.settings.maxLogSize) {
-                    builder->killChild();
-                    co_return logLimitExceeded();
-                }
-                (*buildLog)(output->data);
-                if (logFile->sink)
-                    (*logFile->sink)(output->data);
-            }
-        } else if (std::get_if<ChildEOF>(&event)) {
-            buildLog->flush();
-            break;
-        } else if (auto * timeout = std::get_if<std::unique_ptr<TimedOut>>(&event)) {
-            builder->killChild();
-            co_return std::move(**timeout);
-        }
+    try {
+        co_await readBuilderLog(
+            builder->logDescriptor(), &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, [&] {
+                return logLimitExceeded();
+            });
+    } catch (BuildError & e) {
+        builder->killChild();
+        co_return std::move(e);
     }
+
+    buildLog->flush();
 
     trace("build done");
 
@@ -1135,25 +1290,14 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
         if (worker.settings.postBuildHook.get() != "") {
 #ifdef _WIN32
             /* Nothing here needs `fork`: the child only sets the environment,
-               redirects stdout/stderr and execs, which `spawnProgram` already
-               does. What is missing is that `spawnProgram` is not exported,
-               and that the worker needs an `AsyncPipe` tied to the completion
-               port rather than the plain `Pipe` this produces. Throw rather
-               than silently skip the hook. */
+               redirects stdout/stderr and execs, which `spawnProgram` does.
+               What is missing is that reading its output through
+               `ChildStream` needs a pipe opened for overlapped I/O rather
+               than the plain `Pipe` this produces. Throw rather than
+               silently skip the hook. */
             throw UnimplementedError("the post-build hook is not yet supported on Windows");
 #else
-            auto hookState = runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
-            worker.childStarted(shared_from_this(), {hookState->out->readSide.get()}, false, false);
-            while (true) {
-                auto event = co_await WaitForChildEvent{};
-                if (auto * output = std::get_if<ChildOutput>(&event)) {
-                    (*hookState->sink)(output->data);
-                } else if (std::get_if<ChildEOF>(&event)) {
-                    hookState->complete();
-                    worker.childTerminated(this);
-                    break;
-                }
-            }
+            co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
 #endif
         }
 
@@ -1203,7 +1347,7 @@ BuildError DerivationBuildingGoal::fixupBuilderFailureErrorMessage(BuilderFailur
     return BuildError{e.status, msg};
 }
 
-HookReply DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOptions)
+HookReply DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool canBuildLocally)
 {
 #ifdef _WIN32 // TODO enable build hook on Windows
     return rpDecline;
@@ -1220,8 +1364,7 @@ HookReply DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath
     try {
 
         /* Send the request to the hook. */
-        worker.hook->sink << "try" << (worker.getNrLocalBuilds() < worker.settings.maxBuildJobs ? 1 : 0)
-                          << drv->platform << worker.store.printStorePath(drvPath)
+        worker.hook->sink << "try" << (canBuildLocally ? 1 : 0) << drv->platform << worker.store.printStorePath(drvPath)
                           << drvOptions.getRequiredSystemFeatures(*drv);
         worker.hook->sink.flush();
 
