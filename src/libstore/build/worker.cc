@@ -13,23 +13,27 @@
 #  include "nix/store/build/hook-instance.hh"
 #endif
 #include "nix/util/signals.hh"
+#include "nix/util/finally.hh"
 #include "nix/store/globals.hh"
 
 #include <boost/asio/bind_cancellation_slot.hpp>
 #include <boost/asio/detached.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <boost/asio/executor_work_guard.hpp>
 
 namespace nix {
 
-Worker::Worker(Store & store, Store & evalStore)
+Worker::Worker(ref<Store> store, ref<Store> evalStore)
     : settings(nix::settings.getWorkerSettings())
     , buildSemaphore(ex, settings.maxBuildJobs)
     , substitutionSemaphore(ex, std::max<std::size_t>(settings.maxSubstitutionJobs, 1))
     , act(*logger, actRealise)
     , actDerivations(*logger, actBuilds)
     , actSubstitutions(*logger, actCopyPaths)
-    , store(store)
-    , evalStore(evalStore)
+    , storeRef(std::move(store))
+    , evalStoreRef(std::move(evalStore))
+    , store(*storeRef)
+    , evalStore(*evalStoreRef)
     , getSubstituters{[]() -> const std::list<ref<Store>> & {
         static const std::list<ref<Store>> none;
         return nix::settings.getWorkerSettings().useSubstitutes ? getDefaultSubstituters() : none;
@@ -39,10 +43,15 @@ Worker::Worker(Store & store, Store & evalStore)
 
 Worker::~Worker()
 {
-    /* Explicitly get rid of all strong pointers now.  After this all
-       goals that refer to this worker should be gone. */
-    topGoals.clear();
+    /* Run whatever is left (e.g. goals still unwinding after a
+       cancellation) here, so that nothing runs once the members below
+       are destroyed. Nobody is driving the loop any more: every `run`
+       call has returned. */
+    ioContext.restart();
+    while (ioContext.poll() > 0)
+        ;
 
+    assert(topGoals.empty());
     assert(expectedSubstitutions == 0);
     assert(expectedDownloadSize == 0);
     assert(expectedNarSize == 0);
@@ -134,8 +143,9 @@ GoalPtr Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
 void Worker::removeGoal(GoalPtr goal)
 {
     /* Only remove the map entry if it is still this goal: a cancelled
-       goal may have been replaced by a fresh one for the same key (see
-       `initGoalIfNeeded`), which must stay. */
+       goal is removed as soon as it is cancelled (see `Goal::join`), and
+       may by the time it finishes have been replaced by a fresh one for
+       the same key, which must stay. */
     auto eraseIfSame = [&](auto & map, const auto & key) {
         if (auto it = map.find(key); it != map.end() && it->second.lock() == goal)
             map.erase(it);
@@ -176,65 +186,154 @@ asio::thread_pool & Worker::getSubstitutionThreadPool()
     return *substitutionThreadPool;
 }
 
-asio::awaitable<void> Worker::awaitTopGoals()
+asio::awaitable<void> Worker::autoGCLoop()
 {
-    /* An interrupt that arrived before this coroutine started found no
-       cancellation slot to emit into yet (see @ref run), so look. */
-    checkInterrupt();
-    co_await Goal::join(topGoals, settings.keepGoing);
+    // TODO GC interface?
+    auto localStore = dynamic_cast<LocalStore *>(&store);
+    if (!localStore)
+        co_return;
+    asio::steady_timer timer(co_await asio::this_coro::executor);
+    while (true) {
+        localStore->autoGC(false);
+        timer.expires_after(std::chrono::seconds(10));
+        co_await timer.async_wait(asio::use_awaitable);
+    }
 }
 
-void Worker::run(const Goals & _topGoals)
+asio::awaitable<void> Worker::awaitTopGoals(Goals goals)
 {
-    /* The same worker may be run more than once (see `repairPath`), and
-       a stopped `io_context` must be restarted before it does work again. */
-    ioContext.restart();
-
-    for (auto & goal : _topGoals)
+    for (auto & goal : goals)
         topGoals.insert(goal);
 
-    std::exception_ptr runError;
-    asio::cancellation_signal interrupted;
+    /* Goals that finished have already been removed by `removeGoal`;
+       this takes care of the ones that were cancelled instead. */
+    Finally cleanup([&] {
+        for (auto & goal : goals)
+            topGoals.erase(goal);
+    });
 
-    auto callback = createInterruptCallback([&]() {
-        asio::post(ex, [&interrupted, this] {
-            interrupted.emit(asio::cancellation_type::terminal);
+    co_await Goal::join(goals, settings.keepGoing);
+}
+
+void Worker::lendBuildSlot()
+{
+    asio::post(ex, [this] { buildSemaphore.lend(); });
+}
+
+void Worker::reclaimBuildSlot()
+{
+    asio::post(ex, [this] { buildSemaphore.reclaim(); });
+}
+
+void Worker::run(fun<asio::awaitable<void>()> body)
+{
+    if (ex.running_in_this_thread())
+        throw Error("Worker::run() called from within a goal, which would deadlock");
+
+    /* Either drive the event loop ourselves, or, if another thread is
+       already doing so (e.g. we are a recursive Nix build's daemon
+       thread, and the build is running), have that thread run `body`
+       for us. Then the work guard keeps it driving until we are done. */
+    bool drive;
+    std::optional<asio::executor_work_guard<asio::io_context::executor_type>> keepDriving;
+    {
+        auto d(driver.lock());
+        if (d->thread == std::this_thread::get_id())
+            throw Error("Worker::run() called from the thread driving its event loop, which would deadlock");
+        drive = !d->thread;
+        if (drive)
+            d->thread = std::this_thread::get_id();
+        else {
+            ++d->waiting;
+            keepDriving.emplace(asio::make_work_guard(ioContext));
+        }
+    }
+
+    /* Whether `body` has finished. Only set and read on the thread driving
+       the loop. */
+    bool finished = false;
+
+    std::promise<void> done;
+    auto future = done.get_future();
+
+    /* Shared with the interrupt callback, which may still have a post in
+       flight when this function returns. */
+    auto interrupted = std::make_shared<asio::cancellation_signal>();
+    auto callback = createInterruptCallback([this, interrupted]() {
+        asio::post(ex, [this, interrupted] {
+            interrupted->emit(asio::cancellation_type::terminal);
             /* No new builds are expected. */
             buildSemaphore.cancel();
             substitutionSemaphore.cancel();
         });
     });
 
-    /* Periodically give the local store a chance to collect garbage while
-       builds are running (see `min-free`). Stops once the top-level goals
-       are done. */
-    asio::cancellation_signal stopBackground;
     asio::co_spawn(
         ex,
-        [this]() -> asio::awaitable<void> {
-            // TODO GC interface?
-            auto localStore = dynamic_cast<LocalStore *>(&store);
-            if (!localStore)
-                co_return;
-            asio::steady_timer timer(co_await asio::this_coro::executor);
-            while (true) {
-                localStore->autoGC(false);
-                timer.expires_after(std::chrono::seconds(10));
-                co_await timer.async_wait(asio::use_awaitable);
+        [this, body = std::move(body)]() -> asio::awaitable<void> {
+            /* Periodically give the local store a chance to collect garbage
+               while anything is running (see `min-free`). The signal is kept
+               alive by the loop's completion handler. */
+            if (activeRuns++ == 0) {
+                stopAutoGC = std::make_shared<asio::cancellation_signal>();
+                asio::co_spawn(
+                    ex,
+                    autoGCLoop(),
+                    asio::bind_cancellation_slot(stopAutoGC->slot(), [keepAlive = stopAutoGC](std::exception_ptr) {}));
             }
+            Finally cleanup([this] {
+                if (--activeRuns == 0)
+                    std::exchange(stopAutoGC, nullptr)->emit(asio::cancellation_type::terminal);
+            });
+
+            /* An interrupt that arrived before this coroutine started found
+               no cancellation slot to emit into yet, so look. */
+            checkInterrupt();
+            co_await body();
         },
-        asio::bind_cancellation_slot(stopBackground.slot(), asio::detached));
+        asio::bind_cancellation_slot(interrupted->slot(), [&](std::exception_ptr e) {
+            /* No longer rely on the driving thread, before waking up. */
+            if (!drive) {
+                --driver.lock()->waiting;
+                keepDriving.reset();
+            }
+            finished = true;
+            /* Being cancelled is only fine when it was the interrupt that did
+               it; `checkInterrupt` below reports that. Any other cancellation
+               (e.g. a `Cancelled` from a torn-down download) is an error, or
+               the run would look like a success. */
+            if (e && !(isCancellationException(e) && getInterrupted()))
+                done.set_exception(e);
+            else
+                done.set_value();
+        }));
 
-    asio::co_spawn(ex, awaitTopGoals(), asio::bind_cancellation_slot(interrupted.slot(), [&](std::exception_ptr e) {
-                       runError = e;
-                       stopBackground.emit(asio::cancellation_type::terminal);
-                   }));
+    if (drive) {
+        /* Drive the loop until `body` has finished and nobody else is
+           waiting on us to keep driving it. Checked and given up under the
+           lock, so that a caller cannot start waiting on us as we leave. */
+        Finally stopDriving([&] {
+            auto d(driver.lock());
+            if (d->thread == std::this_thread::get_id())
+                d->thread.reset();
+        });
+        while (true) {
+            {
+                auto d(driver.lock());
+                if (finished && d->waiting == 0) {
+                    d->thread.reset();
+                    break;
+                }
+            }
+            if (ioContext.stopped())
+                ioContext.restart();
+            ioContext.run_one();
+        }
+    }
 
-    ioContext.run();
+    future.get();
 
     checkInterrupt();
-    if (runError)
-        std::rethrow_exception(runError);
 }
 
 bool Worker::pathContentsGood(const StorePath & path)
