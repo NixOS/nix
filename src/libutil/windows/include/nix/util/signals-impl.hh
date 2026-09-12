@@ -4,6 +4,7 @@
 #include "nix/util/types.hh"
 #include "nix/util/fun.hh"
 
+#include <functional>
 #include <memory>
 
 namespace nix {
@@ -32,6 +33,20 @@ inline void checkInterrupt()
 {
     /* Do nothing for now */
 }
+
+/**
+ * Does nothing, unlike the Unix counterpart, since there is no
+ * interruption to check for yet.
+ */
+struct ScopedInterruptCheck
+{
+    ScopedInterruptCheck(std::function<bool()>) {}
+
+    /**
+     * Explicit destructor avoids dead code warnings.
+     */
+    ~ScopedInterruptCheck() {}
+};
 
 /**
  * Does nothing, unlike Unix counterpart, but allows avoiding C++
