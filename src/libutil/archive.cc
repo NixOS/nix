@@ -144,9 +144,9 @@ void dumpString(std::string_view s, Sink & sink)
 }
 
 template<typename... Args>
-static SerialisationError badArchive(std::string_view s, Args &&... args)
+static SerialisationError badArchive(FormatString fs, const Args &... args)
 {
-    return SerialisationError("bad archive: " + s, std::forward<Args>(args)...);
+    return SerialisationError("bad archive: %s", Uncolored(HintFmt(fs, args...).str()));
 }
 
 static void parseContents(FileSystemObjectSink::OnRegularFile & sink, Source & source)
