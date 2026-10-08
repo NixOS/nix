@@ -53,6 +53,7 @@ sources = files(
   'file-system.cc',
   'filename-shared.cc',
   'filename.cc',
+  'fmt.cc',
   'fs-sink.cc',
   'fun.cc',
   'git.cc',
