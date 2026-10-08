@@ -81,6 +81,11 @@ sources = files(
   'worker-substitution.cc',
 )
 
+if host_machine.system() != 'windows'
+  # The build hook is not supported on Windows.
+  sources += files('build-remote.cc')
+endif
+
 include_dirs = [ include_directories('.') ]
 
 if build_unit_tests
