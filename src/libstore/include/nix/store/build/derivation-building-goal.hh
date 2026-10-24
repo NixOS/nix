@@ -83,8 +83,20 @@ private:
      */
     Co<size_t> realiseInputs();
     Co<Result> tryToBuild(BuildTimings & timings);
+
+    /** The hook and its machine are set only if it accepted the build. */
+    struct RemoteReply
+    {
+        HookReply kind = rpDecline;
+#ifndef _WIN32
+        std::unique_ptr<HookInstance> hook;
+        std::string hookMachineName;
+#endif
+    };
+
     Co<Result> buildWithHook(
         BuildTimings & timings,
+        RemoteReply reply,
         const StorePathSet & inputPaths,
         std::map<std::string, InitialOutput> & initialOutputs,
         PathLocks outputLocks);
@@ -100,10 +112,11 @@ private:
     /**
      * Is the build hook willing to perform the build?
      *
-     * @param canBuildLocally Whether we could start a local build right
-     * now, which the hook uses to decide whether to postpone.
+     * @param haveBuildSlot Whether we already hold a local build slot. The
+     * hook is told whether we do or could get one right now, which it uses
+     * to decide whether to postpone.
      */
-    HookReply tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool canBuildLocally);
+    Co<RemoteReply> tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool haveBuildSlot);
 
     BuildError logLimitExceeded();
 

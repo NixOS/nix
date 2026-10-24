@@ -15,8 +15,8 @@ namespace nix {
  * owned by a `Goal`. This is for efficiency: rather than starting the
  * hook every time we want to ask whether we can run a remote build
  * (which can be very often), we reuse a hook process for answering
- * those queries until it accepts a build.  So if there are N
- * derivations to be built, at most N hooks will be started.
+ * those queries until it accepts a build. One goal at a time asks it;
+ * the others wait on `Worker::hookSemaphore`.
  */
 struct HookInstance
 {
@@ -43,6 +43,11 @@ struct HookInstance
     FdSink sink;
 
     std::map<ActivityId, Activity> activities;
+
+    /**
+     * The start of a line of the hook's output whose end has not been read yet.
+     */
+    std::string partialLine;
 
     HookInstance(const Strings & buildHook, std::chrono::milliseconds timeout);
 

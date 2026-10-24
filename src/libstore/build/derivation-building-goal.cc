@@ -708,13 +708,15 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
                     .builtOutputs = checkPathValidity(initialOutputs).second,
                 }};
 
-            switch (tryBuildHook(drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
+            auto reply = co_await tryBuildHook(drvOptions, buildSlot.has_value());
+            switch (reply.kind) {
             case rpAccept:
                 /* Yes, it has started doing so.  Wait until we get
                    EOF from the hook. The local build slot, if any, is
                    not needed for a remote build. */
                 buildSlot.reset();
-                co_return co_await buildWithHook(timings, inputPaths, initialOutputs, std::move(outputLocks));
+                co_return co_await buildWithHook(
+                    timings, std::move(reply), inputPaths, initialOutputs, std::move(outputLocks));
             case rpDecline:
                 // We should do it ourselves.
                 co_return std::nullopt;
@@ -727,6 +729,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
 
         PathLocks outputLocks;
         bool valid = false;
+        RemoteReply reply;
         {
             // First attempt was postponed. Retry in a loop with an activity
             // that lives until accept or decline.
@@ -742,7 +745,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
                 if (valid)
                     break;
 
-                switch (tryBuildHook(drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
+                reply = co_await tryBuildHook(drvOptions, buildSlot.has_value());
+                switch (reply.kind) {
                 case rpAccept:
                     /* Yes, it has started doing so.  Wait until we get
                        EOF from the hook. The local build slot, if any, is
@@ -769,7 +773,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
                 .builtOutputs = checkPathValidity(initialOutputs).second,
             }};
         } else {
-            co_return co_await buildWithHook(timings, inputPaths, initialOutputs, std::move(outputLocks));
+            co_return co_await buildWithHook(
+                timings, std::move(reply), inputPaths, initialOutputs, std::move(outputLocks));
         }
     };
 
@@ -824,6 +829,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
 
 Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     BuildTimings & timings,
+    RemoteReply reply,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
     PathLocks outputLocks)
@@ -836,16 +842,9 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     AutoCloseStreamFD fromHook(ex);
     AutoCloseStreamFD builderOut(ex);
 
-    std::unique_ptr<HookInstance> hook = std::move(worker.hook);
-
-    std::string machineName = [&hook]() {
-        try {
-            return readLine(hook->fromHook.readSide.get());
-        } catch (Error & e) {
-            e.addTrace({}, "while reading the machine name from the build hook");
-            throw;
-        }
-    }();
+    auto hook = std::move(reply.hook);
+    assert(hook);
+    auto machineName = std::move(reply.hookMachineName);
 
     CommonProto::WriteConn conn{hook->sink};
 
@@ -898,7 +897,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     /* The hook's own messages. */
     auto readFromHook = [&]() -> Goal::Co<void> {
         std::array<char, 4096> buf;
-        std::string currentHookLine;
+        std::string currentHookLine = std::move(hook->partialLine);
         while (auto n = co_await readChild(fromHook, asio::buffer(buf)))
             for (auto c : std::string_view(buf.data(), n))
                 if (c == '\n') {
@@ -1365,73 +1364,98 @@ BuildError DerivationBuildingGoal::fixupBuilderFailureErrorMessage(BuilderFailur
     return BuildError{e.status, msg};
 }
 
-HookReply DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool canBuildLocally)
+Goal::Co<DerivationBuildingGoal::RemoteReply>
+DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool haveBuildSlot)
 {
 #ifdef _WIN32 // TODO enable build hook on Windows
-    return rpDecline;
+    co_return RemoteReply{};
 #else
+    /* Wait before the checks below: the goal holding the hook may hear `decline-permanently`. */
+    auto hookSlot = co_await worker.hookSemaphore.asyncAcquire();
+
+    /* Also after the wait: the goals ahead of us may have taken the free slots. */
+    bool canBuildLocally = haveBuildSlot || worker.buildSemaphore.canAcquireNow();
+
     /* This should use `worker.evalStore`, but per #13179 the build hook
        doesn't work with eval store anyways. */
     if (worker.settings.buildHook.get().empty() || !worker.tryBuildHook || !worker.store.isValidPath(drvPath))
-        return rpDecline;
+        co_return RemoteReply{};
 
-    if (!worker.hook)
-        worker.hook = std::make_unique<HookInstance>(
+    std::unique_ptr<HookInstance> hook = std::move(worker.hook);
+    if (!hook)
+        hook = std::make_unique<HookInstance>(
             worker.settings.buildHook, std::chrono::milliseconds(worker.settings.buildHookKillTimeout));
 
     try {
-
         /* Send the request to the hook. */
-        worker.hook->sink << "try" << (canBuildLocally ? 1 : 0) << drv->platform << worker.store.printStorePath(drvPath)
-                          << drvOptions.getRequiredSystemFeatures(*drv);
-        worker.hook->sink.flush();
+        hook->sink << "try" << (canBuildLocally ? 1 : 0) << drv->platform << worker.store.printStorePath(drvPath)
+                   << drvOptions.getRequiredSystemFeatures(*drv);
+        hook->sink.flush();
+    } catch (SystemError & e) {
+        if (!e.is(std::errc::broken_pipe))
+            throw;
+        printError("build hook died unexpectedly: %s", chomp(drainFD(hook->fromHook.readSide.get(), {.block = false})));
+        co_return RemoteReply{};
+    }
 
-        /* Read the first line of input, which should be a word indicating
-           whether the hook wishes to perform the build. */
-        std::string reply;
-        while (true) {
-            auto s = [&]() {
-                try {
-                    return readLine(worker.hook->fromHook.readSide.get());
-                } catch (Error & e) {
-                    e.addTrace({}, "while reading the response from the build hook");
-                    throw;
+    /* Read the first line of input, which should be a word indicating
+       whether the hook wishes to perform the build, and after `accept`
+       the machine's name. */
+    std::optional<std::string> reply;
+    std::optional<std::string> machineName;
+    {
+        /* Read without blocking the other goals. The hook gets its pipe back for the next question. */
+        AutoCloseStreamFD fromHook(co_await asio::this_coro::executor);
+        fromHook = hook->fromHook.readSide;
+        Finally giveBack([&]() { hook->fromHook.readSide = AutoCloseFD{fromHook.release()}; });
+
+        std::string line = std::move(hook->partialLine);
+        std::array<char, 4096> buf;
+
+        while (!reply || (*reply == "accept" && !machineName)) {
+            size_t n;
+            try {
+                n = co_await readChild(fromHook, asio::buffer(buf));
+                if (!n)
+                    throw EndOfFile("unexpected EOF reading a line");
+            } catch (Error & e) {
+                e.addTrace({}, "while reading the response from the build hook");
+                throw;
+            }
+            for (auto c : std::string_view(buf.data(), n)) {
+                if (c != '\n') {
+                    line += c;
+                    continue;
                 }
-            }();
-            if (handleJSONLogMessage(s, worker.act, worker.hook->activities, "the build hook", true))
-                ;
-            else if (s.substr(0, 2) == "# ") {
-                reply = s.substr(2);
-                break;
-            } else {
-                s += "\n";
-                writeToStderr(s);
+                if (reply && *reply == "accept" && !machineName)
+                    machineName = line;
+                else if (handleJSONLogMessage(line, worker.act, hook->activities, "the build hook", true))
+                    ;
+                else if (!reply && line.starts_with("# "))
+                    reply = line.substr(2);
+                else
+                    writeToStderr(line + "\n");
+                line.clear();
             }
         }
 
-        debug("hook reply is '%1%'", reply);
-
-        if (reply == "decline")
-            return rpDecline;
-        else if (reply == "decline-permanently") {
-            worker.tryBuildHook = false;
-            worker.hook = 0;
-            return rpDecline;
-        } else if (reply == "postpone")
-            return rpPostpone;
-        else if (reply != "accept")
-            throw Error("bad hook reply '%s'", reply);
-
-    } catch (SystemError & e) {
-        if (e.is(std::errc::broken_pipe)) {
-            printError("build hook died unexpectedly: %s", chomp(drainFD(worker.hook->fromHook.readSide.get())));
-            worker.hook = 0;
-            return rpDecline;
-        } else
-            throw;
+        hook->partialLine = std::move(line);
     }
 
-    return rpAccept;
+    debug("hook reply is '%1%'", *reply);
+
+    if (*reply == "decline" || *reply == "postpone") {
+        worker.hook = std::move(hook);
+        co_return RemoteReply{.kind = *reply == "decline" ? rpDecline : rpPostpone};
+    }
+    if (*reply == "decline-permanently") {
+        worker.tryBuildHook = false;
+        co_return RemoteReply{};
+    }
+    if (*reply != "accept")
+        throw Error("bad hook reply '%s'", *reply);
+
+    co_return RemoteReply{.kind = rpAccept, .hook = std::move(hook), .hookMachineName = std::move(*machineName)};
 #endif
 }
 

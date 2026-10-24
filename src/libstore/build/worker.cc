@@ -27,6 +27,7 @@ Worker::Worker(Store & store, Store & evalStore)
     : settings(nix::settings.getWorkerSettings())
     , buildSemaphore(ex, settings.maxBuildJobs)
     , substitutionSemaphore(ex, std::max<std::size_t>(settings.maxSubstitutionJobs, 1))
+    , hookSemaphore(ex, 1)
     , act(*logger, actRealise)
     , actDerivations(*logger, actBuilds)
     , actSubstitutions(*logger, actCopyPaths)
@@ -230,6 +231,7 @@ void Worker::run(const Goals & _topGoals)
             /* No new builds are expected. */
             buildSemaphore.cancel();
             substitutionSemaphore.cancel();
+            hookSemaphore.cancel();
         });
     });
 
