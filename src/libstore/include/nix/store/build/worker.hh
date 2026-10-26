@@ -10,6 +10,7 @@
 #include "nix/store/build-result.hh"
 #include "nix/store/realisation.hh"
 #include "nix/util/async.hh"
+#include "nix/store/machines.hh"
 
 #include <boost/asio/strand.hpp>
 #include <boost/asio/thread_pool.hpp>
@@ -235,6 +236,8 @@ private:
      */
     std::map<StorePath, bool> pathContentsGoodCache;
 
+    std::optional<Machines> remoteMachines_;
+
 public:
     /**
      * The pool to run substituters on, started on first use.
@@ -295,10 +298,13 @@ public:
     uint64_t doneNarSize = 0;
 
     /**
-     * Whether to ask the build hook if it can build a derivation. If
-     * it answers with "decline-permanently", we don't try again.
+     * Whether to try remote builds at all. Cleared when the build hook
+     * answers with "decline-permanently", or when there are no machines.
      */
     bool tryBuildHook = true;
+
+    /** Parsed from `builders` on first use. Throws if it does not parse. */
+    Machines & remoteMachines();
 
     Worker(Store & store, Store & evalStore);
     ~Worker();

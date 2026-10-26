@@ -117,15 +117,24 @@ public:
         )",
         {"build-timeout"}};
 
+    /**
+     * What to run for the default `build-hook`. The `nix` program sets this
+     * to itself; other users of this library need a `nix` on the `PATH`.
+     * Not `buildHook.setDefault()`, after which `isDefault()` would be false.
+     */
+    Strings defaultBuildHook = {"nix", "__build-remote"};
+
     Setting<Strings> buildHook{
         this,
         {"nix", "__build-remote"},
         "build-hook",
         R"(
-          The path to the helper program that executes remote builds.
+          The program that performs remote builds, speaking the build-hook protocol with Nix over `stdio`.
 
-          Nix communicates with the build hook over `stdio` using a custom protocol to request builds that cannot be performed directly by the Nix daemon.
-          The default value is the internal Nix binary that implements remote building.
+          With the default value, Nix picks the machine itself.
+          On an [`ssh-ng`](@docroot@/store/types/experimental-ssh-store.md) machine it builds without a hook process and keeps running its other builds meanwhile.
+          For other machines it runs its own `nix __build-remote` as a separate process.
+          Any other value, including an absolute path to `nix __build-remote`, is run as the hook for every remote build; Nix keeps running its other builds while it waits for the hook's reply.
 
           > **Important**
           >

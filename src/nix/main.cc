@@ -393,11 +393,7 @@ void mainWrapped(int argc, char ** argv)
        self-aware. That is, it has to know where it is installed. We
        don't think it's sentient.
      */
-    settings.getWorkerSettings().buildHook.setDefault(
-        Strings{
-            getNixBin({}).string(),
-            "__build-remote",
-        });
+    settings.getWorkerSettings().defaultBuildHook = {getNixBin({}).string(), "__build-remote"};
 
     initNix();
     initGC();

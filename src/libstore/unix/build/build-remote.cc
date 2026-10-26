@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "nix/store/build/build-remote.hh"
+#include "nix/store/build/remote-machine-build.hh"
 #include "nix/store/build.hh"
 #include "nix/store/build-result.hh"
 #include "nix/store/derivations.hh"
@@ -218,13 +219,7 @@ connected:
         optResult = sshStore->getBuilder()->buildDerivation(*drvPath, resolvedDrv);
         auto & result = *optResult;
         if (auto * failureP = result.tryGetFailure()) {
-            if (settings.keepFailed) {
-                warn(
-                    "The failed build directory was kept on the remote builder due to `--keep-failed`.%s",
-                    (settings.thisSystem == drv.platform || settings.extraPlatforms.get().count(drv.platform) > 0)
-                        ? " You can re-run the command with `--builders ''` to disable remote building for this invocation."
-                        : "");
-            }
+            warnFailedBuildKept(drv.platform);
             throw Error(
                 "build of '%s' on '%s' failed: %s", store->printStorePath(*drvPath), storeUri, failureP->message());
         }
@@ -239,43 +234,17 @@ connected:
         optResult = std::move(res[0]);
     }
 
-    std::set<Realisation> missingRealisations;
-    StorePathSet missingPaths;
-    if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations) && !type(drv).hasKnownOutputPaths()) {
-        for (auto & outputName : wantedOutputs) {
-            auto thisOutputId = DrvOutput{*drvPath, outputName};
-            if (!store->queryRealisation(thisOutputId)) {
-                debug("missing output %s", outputName);
-                assert(optResult);
-                auto & result = *optResult;
-                if (auto * successP = result.tryGetSuccess()) {
-                    auto & success = *successP;
-                    auto i = success.builtOutputs.find(outputName);
-                    assert(i != success.builtOutputs.end());
-                    auto & newRealisation = i->second;
-                    missingRealisations.insert({newRealisation, thisOutputId});
-                    missingPaths.insert(newRealisation.outPath);
-                }
-            }
-        }
-    } else {
-        auto outputPaths = outputsAndOptPaths(drv, *store);
-        for (auto & [outputName, hopefullyOutputPath] : outputPaths) {
-            assert(hopefullyOutputPath.second);
-            if (!store->isValidPath(*hopefullyOutputPath.second))
-                missingPaths.insert(*hopefullyOutputPath.second);
-        }
-    }
+    auto missing = findMissingOutputs(*store, *drvPath, drv, wantedOutputs, *optResult, storeUri);
 
-    if (!missingPaths.empty()) {
+    if (!missing.paths.empty()) {
         Activity act(*logger, lvlTalkative, actUnknown, fmt("copying outputs from '%s'", storeUri));
         if (auto localStore = store.dynamic_pointer_cast<LocalStore>())
-            for (auto & path : missingPaths)
+            for (auto & path : missing.paths)
                 localStore->locksHeld.lock()->insert(store->printStorePath(path)); /* FIXME: ugly */
-        copyPaths(*sshStore, *store, missingPaths, NoRepair, NoCheckSigs, NoSubstitute);
+        copyPaths(*sshStore, *store, missing.paths, NoRepair, NoCheckSigs, NoSubstitute);
     }
     // XXX: Should be done as part of `copyPaths`
-    for (auto & realisation : missingRealisations) {
+    for (auto & realisation : missing.realisations) {
         // Should hold, because if the feature isn't enabled the set
         // of missing realisations should be empty
         experimentalFeatureSettings.require(Xp::CaDerivations);

@@ -6,6 +6,10 @@
 #ifndef _WIN32 // TODO enable build hook on Windows
 #  include "nix/store/build/hook-instance.hh"
 #  include "nix/store/build/derivation-builder.hh"
+#  include "nix/store/build/remote-machine-build.hh"
+#  include <boost/asio/spawn.hpp>
+#  include <boost/asio/steady_timer.hpp>
+#  include <boost/context/protected_fixedsize_stack.hpp>
 #endif
 #include "nix/util/async/timeout.hh"
 #include "nix/util/with-top.hh"
@@ -27,6 +31,8 @@
 #include <chrono>
 #include <algorithm>
 #include <array>
+#include <map>
+#include <set>
 
 #include <sys/types.h>
 #include <fcntl.h>
@@ -700,7 +706,20 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
     };
 
     auto tryHookLoop = [&]() -> Goal::Co<std::optional<Result>> {
-        {
+        auto buildRemote = [&](RemoteReply && reply, PathLocks outputLocks) -> Goal::Co<std::optional<Result>> {
+#ifndef _WIN32
+            if (reply.machine)
+                co_return co_await buildRemotely(
+                    timings, std::move(*reply.machine), drvOptions, inputPaths, initialOutputs, std::move(outputLocks));
+#endif
+            co_return co_await buildWithHook(
+                timings, std::move(reply), inputPaths, initialOutputs, std::move(outputLocks));
+        };
+
+        /* An accepted build comes back unbuilt if no machine was reachable.
+           Ask again at once, skipping those machines, as the hook would. */
+        for (bool askAgain = true; askAgain;) {
+            askAgain = false;
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
                 co_return Result{BuildResult::Success{
@@ -708,15 +727,15 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
                     .builtOutputs = checkPathValidity(initialOutputs).second,
                 }};
 
-            auto reply = co_await tryBuildHook(drvOptions, buildSlot.has_value());
+            auto reply = co_await tryRemoteBuilder(drvOptions, buildSlot.has_value());
             switch (reply.kind) {
             case rpAccept:
-                /* Yes, it has started doing so.  Wait until we get
-                   EOF from the hook. The local build slot, if any, is
-                   not needed for a remote build. */
+                /* The local build slot, if any, is not needed for a remote build. */
                 buildSlot.reset();
-                co_return co_await buildWithHook(
-                    timings, std::move(reply), inputPaths, initialOutputs, std::move(outputLocks));
+                if (auto result = co_await buildRemote(std::move(reply), std::move(outputLocks)))
+                    co_return result;
+                askAgain = true;
+                break;
             case rpDecline:
                 // We should do it ourselves.
                 co_return std::nullopt;
@@ -733,24 +752,28 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
         {
             // First attempt was postponed. Retry in a loop with an activity
             // that lives until accept or decline.
-            Activity act(
-                *logger,
-                lvlWarn,
-                actBuildWaiting,
-                fmt("waiting for a machine to build '%s'", Magenta(worker.store.printStorePath(drvPath))));
+            std::optional<Activity> act;
+            bool postponed = true;
 
             while (true) {
-                co_await waitForAWhile();
+                if (postponed) {
+                    if (!act)
+                        act.emplace(
+                            *logger,
+                            lvlWarn,
+                            actBuildWaiting,
+                            fmt("waiting for a machine to build '%s'", Magenta(worker.store.printStorePath(drvPath))));
+                    co_await waitForAWhile();
+                }
                 valid = co_await acquireResources(outputLocks);
                 if (valid)
                     break;
 
-                reply = co_await tryBuildHook(drvOptions, buildSlot.has_value());
+                reply = co_await tryRemoteBuilder(drvOptions, buildSlot.has_value());
+                postponed = reply.kind == rpPostpone;
                 switch (reply.kind) {
                 case rpAccept:
-                    /* Yes, it has started doing so.  Wait until we get
-                       EOF from the hook. The local build slot, if any, is
-                       not needed for a remote build. */
+                    /* The local build slot, if any, is not needed for a remote build. */
                     buildSlot.reset();
                     break;
                 case rpPostpone:
@@ -763,19 +786,17 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
                     co_return std::nullopt;
                 }
 
-                break;
+                act.reset();
+                if (auto result = co_await buildRemote(std::move(reply), std::move(outputLocks)))
+                    co_return result;
             }
         }
 
-        if (valid) {
-            co_return Result{BuildResult::Success{
-                .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = checkPathValidity(initialOutputs).second,
-            }};
-        } else {
-            co_return co_await buildWithHook(
-                timings, std::move(reply), inputPaths, initialOutputs, std::move(outputLocks));
-        }
+        assert(valid);
+        co_return Result{BuildResult::Success{
+            .status = BuildResult::Success::AlreadyValid,
+            .builtOutputs = checkPathValidity(initialOutputs).second,
+        }};
     };
 
     auto tryBuildLocally = [&]() -> Goal::Co<std::optional<LocalBuildOutcome>> {
@@ -1082,7 +1103,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
             buildSlot = worker.buildSemaphore.tryAcquire();
         if (!buildSlot) {
             if (worker.settings.maxBuildJobs == 0U) {
-                if (Machine::parseConfig({nix::settings.thisSystem}, worker.settings.builders).empty())
+                if (worker.remoteMachines().empty())
                     throw Error(
                         "Unable to start any build; either increase '--max-jobs' or enable remote builds.\n"
                         "\n"
@@ -1384,7 +1405,8 @@ DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOpt
     std::unique_ptr<HookInstance> hook = std::move(worker.hook);
     if (!hook)
         hook = std::make_unique<HookInstance>(
-            worker.settings.buildHook, std::chrono::milliseconds(worker.settings.buildHookKillTimeout));
+            worker.settings.buildHook.isDefault() ? worker.settings.defaultBuildHook : worker.settings.buildHook.get(),
+            std::chrono::milliseconds(worker.settings.buildHookKillTimeout));
 
     try {
         /* Send the request to the hook. */
@@ -1458,6 +1480,349 @@ DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOpt
     co_return RemoteReply{.kind = rpAccept, .hook = std::move(hook), .hookMachineName = std::move(*machineName)};
 #endif
 }
+
+Goal::Co<DerivationBuildingGoal::RemoteReply>
+DerivationBuildingGoal::tryRemoteBuilder(const DerivationOptions<StorePath> & drvOptions, bool haveBuildSlot)
+{
+#ifndef _WIN32
+    /* Compare by value: `loadConfFile` resets `isOverridden()`. */
+    if (worker.settings.buildHook.isDefault()) {
+        auto reply = selectRemoteMachine(drvOptions, haveBuildSlot || worker.buildSemaphore.canAcquireNow());
+        /* Any other machine would block the worker for the whole build. Free
+           its slot first, or the hook would count it busy. */
+        if (reply.machine && !machineRunsInProcess(*reply.machine->machine)) {
+            reply.machine.reset();
+            co_return co_await tryBuildHook(drvOptions, haveBuildSlot);
+        }
+        co_return reply;
+    }
+#endif
+    co_return co_await tryBuildHook(drvOptions, haveBuildSlot);
+}
+
+#ifndef _WIN32
+DerivationBuildingGoal::RemoteReply
+DerivationBuildingGoal::selectRemoteMachine(const DerivationOptions<StorePath> & drvOptions, bool amWilling)
+{
+    if (worker.settings.buildHook.get().empty() || !worker.tryBuildHook || !worker.store.isValidPath(drvPath))
+        return {rpDecline};
+
+    auto & machines = worker.remoteMachines();
+    if (machines.empty()) {
+        worker.tryBuildHook = false;
+        return {rpDecline};
+    }
+
+    auto & neededSystem = drv->platform;
+    auto requiredFeatures = drvOptions.getRequiredSystemFeatures(*drv);
+
+    auto maxBuildJobs = worker.settings.maxBuildJobs.get();
+    bool couldBuildLocally =
+        maxBuildJobs > 0
+        && (neededSystem == settings.thisSystem.get() || settings.extraPlatforms.get().count(neededSystem) > 0)
+        && std::ranges::all_of(requiredFeatures, [&](const std::string & feature) {
+               return worker.store.config.systemFeatures.get().count(feature) != 0;
+           });
+    bool canBuildLocally = amWilling && couldBuildLocally;
+
+    auto currentLoad = getCurrentLoadDir(worker.store);
+    createDirs(currentLoad);
+
+    auto selection = acquireMachineSlot(currentLoad, machines, neededSystem, requiredFeatures, *unreachableMachines);
+
+    if (auto * noMachine = std::get_if<NoMachine>(&selection)) {
+        if (*noMachine == NoMachine::AllBusy && !canBuildLocally)
+            return {rpPostpone};
+        printMsg(
+            couldBuildLocally ? lvlChatty : lvlWarn,
+            noMachineAvailableMessage(machines, drvPath.to_string(), neededSystem, requiredFeatures));
+        return {rpDecline};
+    }
+
+    return {.kind = rpAccept, .machine = std::get<AcquiredMachine>(std::move(selection))};
+}
+
+namespace {
+
+/**
+ * Passes a remote build's messages on to `next`, and its log lines also to
+ * the log file. Only what a worker protocol connection sends is implemented.
+ */
+struct RemoteBuildLogger : Logger
+{
+    Logger & next;
+
+    std::unique_ptr<LogFile> logFile;
+
+    uint64_t maxLogSize;
+    uint64_t logSize = 0;
+    bool logLimitExceeded = false;
+    std::function<void()> onLogLimitExceeded;
+
+    ActivityId buildActivity = 0;
+
+    /* Re-created with local ids: two machines whose daemons share a pid
+       would send the same ids, and the progress bar keys activities by id. */
+    std::map<ActivityId, Activity> remoteActivities;
+
+    RemoteBuildLogger(Logger & next, Store & store, const StorePath & drvPath, uint64_t maxLogSize)
+        : next(next)
+        , logFile(std::make_unique<LogFile>(store, drvPath, settings.getLogFileSettings()))
+        , maxLogSize(maxLogSize)
+    {
+    }
+
+    ActivityId localActivity(ActivityId remote) const
+    {
+        auto i = remoteActivities.find(remote);
+        return i == remoteActivities.end() ? buildActivity : i->second.id;
+    }
+
+    void closeLogFile()
+    {
+        logFile.reset();
+    }
+
+    void log(Verbosity lvl, std::string_view s) noexcept override
+    {
+        next.log(lvl, s);
+    }
+
+    void logEI(const ErrorInfo & ei) noexcept override
+    {
+        next.logEI(ei);
+    }
+
+    void startActivity(
+        ActivityId act,
+        Verbosity lvl,
+        ActivityType type,
+        const std::string & s,
+        std::span<const Field> fields,
+        ActivityId parent) noexcept override
+    {
+        try {
+            remoteActivities.try_emplace(act, next, lvl, type, s, fields, localActivity(parent));
+        } catch (...) {
+            ignoreExceptionInDestructor();
+        }
+    }
+
+    void stopActivity(ActivityId act) noexcept override
+    {
+        remoteActivities.erase(act);
+    }
+
+    void result(ActivityId act, ResultType type, std::span<const Field> fields) noexcept override
+    {
+        if (logLimitExceeded && (type == resBuildLogLine || type == resSetPhase))
+            return;
+
+        next.result(localActivity(act), type, fields);
+
+        if (fields.empty())
+            return;
+        auto * s = std::get_if<std::string>(&fields[0]);
+        if (!s)
+            return;
+        try {
+            if (type == resBuildLogLine) {
+                logSize += s->size() + 1;
+                if (maxLogSize && logSize > maxLogSize) {
+                    if (!logLimitExceeded) {
+                        logLimitExceeded = true;
+                        if (onLogLimitExceeded)
+                            onLogLimitExceeded();
+                    }
+                    return;
+                }
+                if (logFile && logFile->sink)
+                    (*logFile->sink)(*s + "\n");
+            } else if (type == resSetPhase && logFile && logFile->sink) {
+                // nixpkgs' stdenv produces lines in the log to signal
+                // phase changes.
+                // We want to get the same lines in case of remote builds.
+                // The format is:
+                //   @nix { "action": "setPhase", "phase": "$curPhase" }
+                const auto logLine = nlohmann::json::object({{"action", "setPhase"}, {"phase", *s}});
+                (*logFile->sink)(
+                    "@nix " + logLine.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n");
+            }
+        } catch (...) {
+            ignoreExceptionInDestructor();
+        }
+    }
+};
+
+} // namespace
+
+Goal::Co<std::optional<DerivationBuildingGoal::Result>> DerivationBuildingGoal::buildRemotely(
+    BuildTimings & timings,
+    AcquiredMachine machine,
+    const DerivationOptions<StorePath> & drvOptions,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    PathLocks outputLocks)
+{
+    auto machineName = machine.machine->storeUri.render();
+
+    StringSet wantedOutputs;
+    for (auto & [outputName, status] : initialOutputs) {
+        // XXX: Does this include known CA outputs?
+        if (buildMode != bmCheck && status.known && status.known->isValid())
+            continue;
+        wantedOutputs.insert(outputName);
+    }
+
+    auto remoteLogger = std::make_shared<RemoteBuildLogger>(*logger, worker.store, drvPath, worker.settings.maxLogSize);
+
+    RemoteMachineBuildRequest request{
+        .drvPath = drvPath,
+        .drv = drv,
+        .neededSystem = drv->platform,
+        .requiredFeatures = drvOptions.getRequiredSystemFeatures(*drv),
+        .inputPaths = inputPaths,
+        .wantedOutputs = std::move(wantedOutputs),
+        .messageLogger = remoteLogger,
+        .onMachine = [&](const std::string & storeUri) { machineName = storeUri; },
+        .unreachable = unreachableMachines,
+    };
+
+    timings.startTime = time(nullptr); // inexact
+
+    auto msg =
+        fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
+            : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
+                                   : "building '%s'"_fmt,
+            worker.store.printStorePath(drvPath));
+    msg += fmt(" on '%s'", machineName);
+
+    Activity act(
+        *logger,
+        lvlInfo,
+        actBuild,
+        msg,
+        std::to_array<Logger::Field>({worker.store.printStorePath(drvPath), machineName, 1, 1}));
+    remoteLogger->buildActivity = act.id;
+    mcRunningBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.runningBuilds);
+    worker.updateProgress();
+
+    auto ex = co_await asio::this_coro::executor;
+
+    /* The limit is hit inside the remote build. Ending `waitForLogLimit` makes
+       the group below cancel the build, which then fails its next operation. */
+    asio::steady_timer logLimit(ex, asio::steady_timer::time_point::max());
+    remoteLogger->onLogLimitExceeded = [&]() { logLimit.cancel(); };
+
+    auto waitForLogLimit = [&]() -> Goal::Co<void> {
+        co_await logLimit.async_wait(asio::as_tuple(asio::use_awaitable));
+    };
+
+    /* Larger than Boost's default: SQLite, NAR hashing and log compression run on this stack. */
+    static constexpr size_t remoteBuildStackSize = 8 * 1024 * 1024;
+
+    /* Stackful, so that the worker protocol's code can suspend in the middle
+       of a read. It runs on this goal's executor; `ctx` only creates its I/O
+       objects, whose handlers still go through that executor. */
+    auto & ctx = static_cast<asio::io_context &>(asio::query(ex, asio::execution::context));
+
+    auto [order, error, result, logLimitError] =
+        co_await asio::make_parallel_group(
+            asio::spawn(
+                ex,
+                std::allocator_arg,
+                boost::context::protected_fixedsize_stack(remoteBuildStackSize),
+                [&](asio::yield_context yield) -> std::optional<BuildResult> {
+                    return buildOnRemoteMachine(
+                        worker.store, worker.remoteMachines(), std::move(machine), request, ctx, yield);
+                },
+                asio::deferred),
+            asio::co_spawn(ex, waitForLogLimit(), asio::deferred))
+            .async_wait(asio::wait_for_one(), asio::use_awaitable);
+
+    trace("remote build done");
+
+    /* Close the log file before the result is handled, as `buildWithHook` does. */
+    remoteLogger->closeLogFile();
+    remoteLogger->onLogLimitExceeded = nullptr;
+    bool logLimitHit = remoteLogger->logLimitExceeded;
+
+    bool unavailable = !error && !result;
+
+    if (!logLimitHit && !unavailable)
+        timings.timesBuilt++;
+    timings.stopTime = time(nullptr);
+
+    if (logLimitHit) {
+        /* We cancelled the build, so `error` is only the aborted operation. */
+        outputLocks.unlock();
+        co_return logLimitExceeded();
+    }
+
+    if (error) {
+        outputLocks.unlock();
+        /* The goal itself was cancelled. Ask our own state: the streams wrap
+           the aborted operation in a `SystemError`. */
+        auto cs = co_await asio::this_coro::cancellation_state;
+        if (cs.cancelled() != asio::cancellation_type::none)
+            throw boost::system::system_error(asio::error::operation_aborted);
+        std::string reason;
+        try {
+            std::rethrow_exception(error);
+        } catch (Interrupted &) {
+            throw;
+        } catch (Error & e) {
+            reason = e.msg();
+        } catch (std::exception & e) {
+            reason = e.what();
+        }
+        co_return BuildError(
+            BuildResult::Failure::MiscFailure,
+            "Cannot build '%s' on '%s': %s",
+            Magenta(worker.store.printStorePath(drvPath)),
+            machineName,
+            reason);
+    }
+
+    if (unavailable) {
+        mcRunningBuilds.reset();
+        outputLocks.unlock();
+        co_return std::nullopt;
+    }
+
+    if (auto * failure = result->tryGetFailure()) {
+        outputLocks.unlock();
+        failure->addTrace({}, "while building '%s' on '%s'", worker.store.printStorePath(drvPath), machineName);
+        co_return std::move(*failure);
+    }
+
+    auto builtOutputs = [&] {
+        auto [allValid, validOutputs] = checkPathValidity(initialOutputs);
+        if (!allValid)
+            throw Error("some outputs are unexpectedly invalid");
+        return validOutputs;
+    }();
+
+    StorePathSet outputPaths;
+    for (auto & [_, output] : builtOutputs)
+        outputPaths.insert(output.outPath);
+
+    if (worker.settings.postBuildHook.get() != "")
+        co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
+
+    /* It is now safe to delete the lock files, since all future
+       lockers will see that the output paths are valid; they will
+       not create new lock files with the same names as the old
+       (unlinked) lock files. */
+    outputLocks.setDeletion(true);
+    outputLocks.unlock();
+
+    co_return BuildResult::Success{
+        .status = BuildResult::Success::Built,
+        .builtOutputs = std::move(builtOutputs),
+    };
+}
+#endif
 
 LogFile::LogFile(Store & store, const StorePath & drvPath, const LogFileSettings & logSettings)
 {

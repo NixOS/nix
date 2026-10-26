@@ -82,8 +82,8 @@ sources = files(
 )
 
 if host_machine.system() != 'windows'
-  # The build hook is not supported on Windows.
-  sources += files('build-remote.cc')
+  # Remote builds are not supported on Windows.
+  sources += files('build-remote.cc', 'remote-machine-build.cc')
 endif
 
 include_dirs = [ include_directories('.') ]

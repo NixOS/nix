@@ -11,6 +11,7 @@
 #include "nix/store/build/goal.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/store/build/build-log.hh"
+#include "nix/store/machine-selection.hh"
 
 namespace nix {
 
@@ -84,7 +85,7 @@ private:
     Co<size_t> realiseInputs();
     Co<Result> tryToBuild(BuildTimings & timings);
 
-    /** The hook and its machine are set only if it accepted the build. */
+    /** For `rpAccept`, either the hook and its machine, or the reserved `machine`, is set. */
     struct RemoteReply
     {
         HookReply kind = rpDecline;
@@ -92,6 +93,7 @@ private:
         std::unique_ptr<HookInstance> hook;
         std::string hookMachineName;
 #endif
+        std::optional<AcquiredMachine> machine;
     };
 
     Co<Result> buildWithHook(
@@ -117,6 +119,27 @@ private:
      * to decide whether to postpone.
      */
     Co<RemoteReply> tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool haveBuildSlot);
+
+#ifndef _WIN32
+    /** Skipped by this build only. */
+    std::shared_ptr<std::set<const Machine *>> unreachableMachines = std::make_shared<std::set<const Machine *>>();
+#endif
+
+    /** Asks the hook program if `build-hook` is not the default or the chosen machine is not an `ssh-ng` one. */
+    Co<RemoteReply> tryRemoteBuilder(const DerivationOptions<StorePath> & drvOptions, bool haveBuildSlot);
+
+#ifndef _WIN32
+    RemoteReply selectRemoteMachine(const DerivationOptions<StorePath> & drvOptions, bool amWilling);
+
+    /** Returns `std::nullopt` if no machine could be reached, or the next one is for the hook. */
+    Co<std::optional<Result>> buildRemotely(
+        BuildTimings & timings,
+        AcquiredMachine machine,
+        const DerivationOptions<StorePath> & drvOptions,
+        const StorePathSet & inputPaths,
+        std::map<std::string, InitialOutput> & initialOutputs,
+        PathLocks outputLocks);
+#endif
 
     BuildError logLimitExceeded();
 
