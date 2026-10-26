@@ -2,6 +2,7 @@
 ///@file
 
 #include <filesystem>
+#include <set>
 #include <variant>
 
 #include "nix/store/machines.hh"
@@ -63,11 +64,22 @@ enum class NoMachine {
 /**
  * Reserve a build slot on the least loaded machine that can run this
  * build, under a lock on `currentLoadDir/main-lock`. The result points
- * into `machines`.
+ * into `machines`. Those in `skip` are treated as not listed.
  */
 std::variant<AcquiredMachine, NoMachine> acquireMachineSlot(
     const std::filesystem::path & currentLoadDir,
     Machines & machines,
+    const std::string & neededSystem,
+    const StringSet & requiredFeatures,
+    const std::set<const Machine *> & skip = {});
+
+/**
+ * What to print when `acquireMachineSlot` found no machine: what the build
+ * needs, and what each machine offers.
+ */
+std::string noMachineAvailableMessage(
+    const Machines & machines,
+    std::string_view drvPath,
     const std::string & neededSystem,
     const StringSet & requiredFeatures);
 

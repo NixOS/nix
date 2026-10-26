@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <set>
+
 namespace nix {
 
 static Machine testMachine(
@@ -135,6 +137,25 @@ TEST_F(MachineSlotTest, noMatchingMachineIsNotReportedAsBusy)
     Machines machines{testMachine("ssh://a")};
     auto result = acquireMachineSlot(currentLoad.path(), machines, "OTHER_ARCH-OTHER_OS", {});
     EXPECT_EQ(std::get<NoMachine>(result), NoMachine::WrongType);
+}
+
+TEST_F(MachineSlotTest, skippedMachinesArePassedOver)
+{
+    Machines machines{testMachine("ssh://fast", 2.0f), testMachine("ssh://slow")};
+    auto acquireSkipping = [&](const std::set<const Machine *> & skip) {
+        return acquireMachineSlot(currentLoad.path(), machines, "TEST_ARCH-TEST_OS", {}, skip);
+    };
+
+    auto slow = acquireSkipping({&machines[0]});
+    EXPECT_EQ(std::get<AcquiredMachine>(slow).machine, &machines[1]);
+
+    /* The slow machine is busy, so waiting for it may help. */
+    EXPECT_EQ(std::get<NoMachine>(acquireSkipping({&machines[0]})), NoMachine::AllBusy);
+    /* Waiting cannot help if every machine is skipped. */
+    EXPECT_EQ(std::get<NoMachine>(acquireSkipping({&machines[0], &machines[1]})), NoMachine::WrongType);
+
+    /* Skipping a machine once does not disable it. */
+    EXPECT_EQ(std::get<AcquiredMachine>(acquire(machines)).machine, &machines[0]);
 }
 
 TEST_F(MachineSlotTest, uploadLockIsPerMachine)
