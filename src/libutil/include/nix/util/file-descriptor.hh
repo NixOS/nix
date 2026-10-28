@@ -357,6 +357,11 @@ void closeOnExec(Descriptor fd);
 namespace unix {
 
 /**
+ * Whether the file descriptor has data, end of file or an error pending.
+ */
+bool hasPendingInput(Descriptor fd);
+
+/**
  * Close all file descriptors except stdio fds (ie 0, 1, 2).
  * Good practice in child processes.
  */

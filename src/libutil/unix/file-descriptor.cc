@@ -8,6 +8,7 @@
 #  include <libproc.h> /* For closeExtraFDs. */
 #endif
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -37,6 +38,24 @@ size_t read(Descriptor fd, std::span<std::byte> buffer)
     if (n == -1)
         throw SysError("read of %1% bytes", buffer.size());
     return static_cast<size_t>(n);
+}
+
+bool unix::hasPendingInput(Descriptor fd)
+{
+    while (true) {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+
+        auto n = ::poll(&pfd, 1, 0);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            throw SysError("polling file descriptor");
+        }
+        return n > 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR)) != 0;
+    }
 }
 
 size_t readOffset(Descriptor fd, off_t offset, std::span<std::byte> buffer)

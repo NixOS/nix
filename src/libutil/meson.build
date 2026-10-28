@@ -211,6 +211,7 @@ sources = [ config_priv_h ] + files(
   'posix-source-accessor.cc',
   'processes.cc',
   'register-library-versions.cc',
+  'serialise-async.cc',
   'serialise.cc',
   'signature/local-keys.cc',
   'signature/signer.cc',
