@@ -99,6 +99,8 @@ let
         nixpkgs-23-11.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nixVersions.nix_2_18
       );
     };
+
+  nix_2_3 = nixpkgs-23-11.legacyPackages.${pkgs.stdenv.hostPlatform.system}.nixVersions.nix_2_3;
 in
 
 {
@@ -107,6 +109,19 @@ in
   remoteBuilds = runNixOSTest ./remote-builds.nix;
 
   remoteBuildsSshNg = runNixOSTest ./remote-builds-ssh-ng.nix;
+
+  remoteBuildsSshNgCluster = runNixOSTest ./remote-builds-ssh-ng-cluster.nix;
+
+  # A daemon with a protocol older than 1.32 gets its inputs one path at a time.
+  remoteBuildsSshNg_daemon_nix_2_3 = runNixOSTest {
+    name = "remoteBuildsSshNg_daemon_nix_2_3";
+    imports = [ ./remote-builds-ssh-ng.nix ];
+    builders.daemon = nix_2_3.overrideAttrs (o: {
+      meta = o.meta // {
+        knownVulnerabilities = [ ];
+      };
+    });
+  };
 
 }
 // lib.concatMapAttrs (
