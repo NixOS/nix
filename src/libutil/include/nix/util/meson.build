@@ -51,6 +51,7 @@ headers = [ config_pub_h ] + files(
   'filename.hh',
   'finally.hh',
   'fmt.hh',
+  'format-string.hh',
   'fs-sink.hh',
   'fun.hh',
   'git.hh',
