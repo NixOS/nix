@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <cstring>
 #include <optional>
@@ -2043,63 +2044,65 @@ void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
         return;
     }
 
-    /* Simple heuristic for determining whether attrs2 should be "layered" on top of
-       attrs1 instead of copying to a new Bindings. */
-    bool shouldLayer = [&]() -> bool {
-        if (bindings1.isLayerListFull())
-            return false;
+    /* Merge bindings2 with the topmost layers of bindings1 into a new layer, and share the layers below. A layer is
+       merged while the new layer has more than `eval-attrset-update-layer-size-threshold` attributes and the layer has
+       fewer than `eval-attrset-update-layer-ratio` times as many attributes as the new layer. A layer is also merged
+       if the new layer then still has at most `eval-attrset-update-layer-merge-threshold` attributes, so that chains
+       of small updates don't fill up the layer chain, and whenever the chain below the new layer is full. If the ratio
+       is 0, all layers are merged once the new layer has more attributes than the size threshold or the chain is full.
+       If the size threshold is 0, all layers are merged.
 
-        if (bindings2.size() > state.settings.bindingsUpdateLayerRhsSizeThreshold)
-            return false;
+       Apart from small layers, each layer thus has at least `ratio` times as many attributes as the one above it, so
+       an update copies only the small layers at the top instead of the whole set, and the chain needs at most
+       ratio / (ratio - 1) times the memory of a flat set. */
+    auto sizeThreshold = state.settings.bindingsUpdateLayerSizeThreshold.get();
+    auto ratio = state.settings.bindingsUpdateLayerRatio.get();
+    auto mergeThreshold = state.settings.bindingsUpdateLayerMergeThreshold.get();
+    if (!sizeThreshold)
+        mergeThreshold = std::numeric_limits<decltype(mergeThreshold)>::max();
 
-        return true;
-    }();
-
-    if (shouldLayer) {
-        auto attrs = state.buildBindings(bindings2.size());
-        attrs.layerOnTopOf(bindings1);
-
-        std::ranges::copy(bindings2, std::back_inserter(attrs));
-        v.mkAttrs(attrs.alreadySorted());
-
-        state.nrOpUpdateValuesCopied += bindings2.size();
-        return;
+    boost::container::static_vector<std::span<const Attr>, Bindings::maxLayers> merged;
+    size_t newSize = bindings2.size();
+    const Bindings * base = &bindings1;
+    bool isFull = bindings1.isLayerListFull();
+    while (isFull || (newSize > sizeThreshold && (!ratio || newSize * ratio > base->numAttrs))
+           || newSize + base->numAttrs <= mergeThreshold) {
+        merged.push_back({base->attrs, base->numAttrs});
+        newSize += base->numAttrs;
+        base = base->baseLayer;
+        if (ratio)
+            isFull = false;
+        if (!base)
+            break;
     }
 
-    auto attrs = state.buildBindings(bindings1.size() + bindings2.size());
+    auto attrs = state.buildBindings(newSize);
+    if (base)
+        attrs.layerOnTopOf(*base);
 
-    /* Merge the sets, preferring values from the second set.  Make
-       sure to keep the resulting vector in sorted order. */
-    auto i = bindings1.begin();
+    /* k-way merge of bindings2 and the merged layers, k <= `maxLayers + 1`. For equal names, bindings2 has the highest
+       priority, followed by the merged layers from top to bottom. A linear scan for the smallest name makes the merge
+       O(k * newSize). */
     auto j = bindings2.begin();
-
-    while (i != bindings1.end() && j != bindings2.end()) {
-        if (i->name == j->name) {
-            attrs.insert(*j);
-            ++i;
+    while (true) {
+        const Attr * next = j != bindings2.end() ? &*j : nullptr;
+        for (auto & layer : merged)
+            if (!layer.empty() && (!next || layer.front().name < next->name))
+                next = &layer.front();
+        if (!next)
+            break;
+        Symbol name = next->name;
+        attrs.insert(*next);
+        if (j != bindings2.end() && j->name == name)
             ++j;
-        } else if (i->name < j->name) {
-            attrs.insert(*i);
-            ++i;
-        } else {
-            attrs.insert(*j);
-            ++j;
-        }
-    }
-
-    while (i != bindings1.end()) {
-        attrs.insert(*i);
-        ++i;
-    }
-
-    while (j != bindings2.end()) {
-        attrs.insert(*j);
-        ++j;
+        for (auto & layer : merged)
+            if (!layer.empty() && layer.front().name == name)
+                layer = layer.subspan(1);
     }
 
     v.mkAttrs(attrs.alreadySorted());
 
-    state.nrOpUpdateValuesCopied += v.attrs()->size();
+    state.nrOpUpdateValuesCopied += v.attrs()->numAttrs;
 }
 
 void ExprOpUpdate::eval(EvalState & state, Env & env, Value & v)

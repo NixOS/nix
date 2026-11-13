@@ -469,24 +469,81 @@ public:
         )",
     };
 
-    Setting<unsigned> bindingsUpdateLayerRhsSizeThreshold{
+    Setting<unsigned> bindingsUpdateLayerSizeThreshold{
         this,
-        sizeof(void *) == 4 ? 8192 : 16,
-        "eval-attrset-update-layer-rhs-threshold",
+        sizeof(void *) == 4 ? 128 : 16,
+        "eval-attrset-update-layer-size-threshold",
         R"(
-          Tunes the maximum size of an attribute set that, when used
-          as a right operand in an [attribute set update expression](@docroot@/language/operators.md#update),
-          uses a more space-efficient linked-list representation of attribute sets.
+          Tunes when the layers of an attribute set created by an
+          [attribute set update expression](@docroot@/language/operators.md#update)
+          are merged. The right operand is merged with the topmost layers of the
+          left operand into a new layer, which is put on top of the remaining
+          layers. As long as this new layer has at most this many attributes, no
+          further layers are merged into it, except as described for
+          [`eval-attrset-update-layer-merge-threshold`](#conf-eval-attrset-update-layer-merge-threshold)
+          and when the layer chain is full. Larger layers are merged with the
+          layers below as described for
+          [`eval-attrset-update-layer-ratio`](#conf-eval-attrset-update-layer-ratio).
 
           Setting this to larger values generally leads to less memory allocations,
-          but may lead to worse evaluation performance.
+          but may lead to worse evaluation performance, because attribute lookups
+          have to search more layers.
 
-          A value of `0` disables this optimization completely.
+          A value of `0` disables layering, so that every update copies both
+          operands completely into a new attribute set.
 
           This is an advanced performance tuning option and typically should not be changed.
           The default value is chosen to balance performance and memory usage. On 32 bit systems
-          where memory is scarce, the default is a large value to reduce the amount of allocations.
-    )"};
+          where memory is scarce, the default is a larger value to reduce the amount of allocations.
+    )",
+        {"eval-attrset-update-layer-rhs-threshold"}};
+
+    Setting<unsigned> bindingsUpdateLayerRatio{
+        this,
+        2,
+        "eval-attrset-update-layer-ratio",
+        R"(
+          Tunes how the layers of an attribute set created by an
+          [attribute set update expression](@docroot@/language/operators.md#update)
+          are merged. The right operand is merged with the topmost layers of the
+          left operand into a new layer. While this new layer is larger than
+          [`eval-attrset-update-layer-size-threshold`](#conf-eval-attrset-update-layer-size-threshold),
+          the next layer below is merged into it until that layer is at least
+          this many times larger. Only the merged layers are copied; the layers
+          below are shared. Layers are also merged when the layer chain is full.
+
+          This keeps the layer sizes geometrically increasing from top to bottom,
+          so that extending a huge attribute set (such as Nixpkgs with an overlay)
+          does not copy it.
+
+          A value of `0` disables this, so that the right operand is either put
+          on top of the left operand as a new layer, merged with its topmost
+          layers as described for
+          [`eval-attrset-update-layer-merge-threshold`](#conf-eval-attrset-update-layer-merge-threshold),
+          or both operands are merged completely.
+
+          This is an advanced performance tuning option and typically should not be changed.
+        )",
+    };
+
+    Setting<unsigned> bindingsUpdateLayerMergeThreshold{
+        this,
+        3,
+        "eval-attrset-update-layer-merge-threshold",
+        R"(
+          Tunes when small layers of an attribute set created by an
+          [attribute set update expression](@docroot@/language/operators.md#update)
+          are merged. The right operand is merged with the topmost layers of the
+          left operand as long as the result has at most this many attributes,
+          instead of being put on top as a new layer. This keeps chains of small
+          updates from filling up the layers, which have to be searched one by one
+          when looking up an attribute.
+
+          A value of `0` disables this.
+
+          This is an advanced performance tuning option and typically should not be changed.
+        )",
+    };
 };
 
 /**

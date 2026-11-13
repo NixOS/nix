@@ -72,7 +72,7 @@
   For typical evaluations of nixpkgs this optimization leads to ~20% less memory allocated in total
   without significantly affecting evaluation performance.
 
-  See [eval-attrset-update-layer-rhs-threshold](@docroot@/command-ref/conf-file.md#conf-eval-attrset-update-layer-rhs-threshold)
+  See [eval-attrset-update-layer-rhs-threshold](@docroot@/command-ref/conf-file.md#conf-eval-attrset-update-layer-size-threshold)
 
 - Substituted flake inputs are no longer re-copied to the store [#14041](https://github.com/NixOS/nix/pull/14041)
 
