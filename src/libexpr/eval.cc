@@ -1675,12 +1675,15 @@ void EvalState::callFunction(Value & fun, std::span<Value * const> args, Value &
                 if (lambda.arg)
                     env2.values[displ++] = args[0];
 
-                /* For each formal argument, get the actual argument.  If
-                   there is no matching actual argument but the formal
-                   argument has a default, use the default. */
+                /* For each formal argument, get the actual argument. If there is no matching actual argument but the
+                   formal argument has a default, use the default. The formals are sorted by symbol, like the
+                   attributes, so the lookups can use Bindings::ForwardLookup, which takes O(m + m log(n / m + 1))
+                   comparisons for m formals and n arguments: at most O(m + n), and O(m log n) if there are far more
+                   arguments than formals. */
                 size_t attrsUsed = 0;
+                Bindings::ForwardLookup lookup(args[0]->attrs());
                 for (auto & i : formals->formals) {
-                    auto j = args[0]->attrs()->get(i.name);
+                    auto j = lookup.get(i.name);
                     if (!j) {
                         if (!i.def) {
                             error<TypeError>(
@@ -1922,8 +1925,9 @@ void EvalState::autoCallFunction(const Bindings & args, Value & fun, Value & res
             attrs.insert(v);
     } else {
         // Otherwise, only pass the arguments that the function accepts
+        Bindings::ForwardLookup lookup(&args);
         for (auto & i : formals->formals) {
-            auto j = args.get(i.name);
+            auto j = lookup.get(i.name);
             if (j) {
                 attrs.insert(*j);
             } else if (!i.def) {
