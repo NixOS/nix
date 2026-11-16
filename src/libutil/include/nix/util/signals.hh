@@ -100,12 +100,20 @@ enum class SignalType {
 /**
  * Register a function that gets called from the signal handler thread
  * (in a non-signal context) when the given signal type is received.
+ *
+ * Destroying the returned object deregisters the callback, and waits
+ * until no other thread is running a signal callback. So the callback
+ * can safely refer to objects that are destroyed after deregistration,
+ * but callbacks must not wait for a thread that is deregistering a
+ * callback (e.g. by acquiring a lock that that thread holds).
+ *
+ * Furthermore, a callback must not invoke `triggerInterrupt()`, to avoid deadlock.
  */
 std::unique_ptr<InterruptCallback> createSignalCallback(SignalType type, fun<void()> callback);
 
 /**
  * Register a function that gets called on SIGINT (in a non-signal
- * context).
+ * context). See createSignalCallback().
  */
 std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback);
 
