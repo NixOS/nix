@@ -2061,13 +2061,14 @@ void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
     if (!sizeThreshold)
         mergeThreshold = std::numeric_limits<decltype(mergeThreshold)>::max();
 
-    boost::container::static_vector<std::span<const Attr>, Bindings::maxLayers> merged;
+    Bindings::BindingsCursor merged;
     size_t newSize = bindings2.size();
     const Bindings * base = &bindings1;
     bool isFull = bindings1.isLayerListFull();
     while (isFull || (newSize > sizeThreshold && (!ratio || newSize * ratio > base->numAttrs))
            || newSize + base->numAttrs <= mergeThreshold) {
-        merged.push_back({base->attrs, base->numAttrs});
+        if (base->numAttrs != 0)
+            merged.push_back({.current = base->attrs, .remaining = base->numAttrs});
         newSize += base->numAttrs;
         base = base->baseLayer;
         if (ratio)
@@ -2081,7 +2082,7 @@ void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
 
     /* k-way merge of bindings2 and the merged layers, k <= `maxLayers + 1`. For equal names, bindings2 has the highest
        priority, followed by the merged layers from top to bottom. A linear scan for the smallest name makes the merge
-       O(k * newSize).
+       O(k * newSize). Exhausted cursors are erased.
 
        The chain of the result has the names of bindings1 and the names of bindings2 that aren't in bindings1. Only the
        names of bindings2 that aren't in a merged layer are thus looked up in the base, which takes
@@ -2090,9 +2091,9 @@ void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
     auto j = bindings2.begin();
     while (true) {
         const Attr * next = j != bindings2.end() ? &*j : nullptr;
-        for (auto & layer : merged)
-            if (!layer.empty() && (!next || layer.front().name < next->name))
-                next = &layer.front();
+        for (size_t i = 0; i < merged.size(); ++i)
+            if (!next || merged[i].current->name < next->name)
+                next = merged[i].current;
         if (!next)
             break;
         Symbol name = next->name;
@@ -2101,11 +2102,17 @@ void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
         if (fromBindings2)
             ++j;
         bool inMerged = false;
-        for (auto & layer : merged)
-            if (!layer.empty() && layer.front().name == name) {
+        for (size_t i = 0; i < merged.size();) {
+            if (merged[i].current->name == name) {
                 inMerged = true;
-                layer = layer.subspan(1);
+                merged[i].increment();
+                if (merged[i].empty()) {
+                    merged.erase(i);
+                    continue;
+                }
             }
+            ++i;
+        }
         if (fromBindings2 && !inMerged && !baseLookup.get(name))
             ++newNames;
     }
