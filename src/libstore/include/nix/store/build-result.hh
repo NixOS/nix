@@ -80,7 +80,8 @@ public:
     /**
      * Constructor taking a message that is used literally.
      */
-    BuildError(Status status, const std::string & msg)
+    template<RuntimeMessage S>
+    BuildError(Status status, const S & msg)
         : CloneableError(msg)
         , status{status}
     {
