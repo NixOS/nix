@@ -390,7 +390,8 @@ AutoCloseFD UnixDerivationBuilderImpl::startBuild()
 
     pid.setSeparatePG(true);
 
-    processSandboxSetupMessages(builderOut.get());
+    if (childSetsUp)
+        processSandboxSetupMessages(builderOut.get());
 
     return builderOut;
 }
@@ -476,7 +477,7 @@ void UnixDerivationBuilderImpl::prepareSandbox()
         throw Error("feature 'uid-range' is not supported on this platform");
 }
 
-void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
+AutoCloseFD UnixDerivationBuilderImpl::openSlaveFd(Descriptor builderOut)
 {
     std::string slaveName = getPtsName(builderOut);
 
@@ -494,7 +495,12 @@ void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
     if (tcsetattr(slave.get(), TCSANOW, &term))
         throw SysError("putting pseudoterminal into raw mode");
 
-    if (dup2(slave.get(), STDERR_FILENO) == -1)
+    return slave;
+}
+
+void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
+{
+    if (dup2(openSlaveFd(builderOut).get(), STDERR_FILENO) == -1)
         throw SysError("cannot pipe standard error into log file");
 }
 
@@ -916,17 +922,7 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
 
         /* It's not a builtin builder, so execute the program. */
 
-        Strings args;
-        args.push_back(std::string(baseNameOf(drv.builder)));
-
-        for (auto & i : drv.args)
-            args.push_back(rewriteStrings(i, inputRewrites));
-
-        Strings envStrs;
-        for (auto & i : env)
-            envStrs.push_back(rewriteStrings(i.first + "=" + i.second, inputRewrites));
-
-        execBuilder(args, envStrs);
+        execBuilder(getBuilderArgs(), getBuilderEnv());
 
         throw SysError("executing '%1%'", drv.builder);
 
@@ -934,6 +930,26 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
         handleChildException(sendException);
         _exit(1);
     }
+}
+
+Strings UnixDerivationBuilderImpl::getBuilderArgs()
+{
+    Strings args;
+    args.push_back(std::string(baseNameOf(drv.builder)));
+
+    for (auto & i : drv.args)
+        args.push_back(rewriteStrings(i, inputRewrites));
+
+    return args;
+}
+
+Strings UnixDerivationBuilderImpl::getBuilderEnv()
+{
+    Strings envStrs;
+    for (auto & i : env)
+        envStrs.push_back(rewriteStrings(i.first + "=" + i.second, inputRewrites));
+
+    return envStrs;
 }
 
 void UnixDerivationBuilderImpl::setUser()
