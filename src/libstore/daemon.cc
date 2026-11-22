@@ -227,7 +227,7 @@ struct ClientSettings
     Verbosity verbosity;
     unsigned int maxBuildJobs;
     time_t maxSilentTime;
-    bool verboseBuild;
+    bool printBuildLogs;
     unsigned int buildCores;
     bool useSubstitutes;
     StringMap overrides;
@@ -240,7 +240,7 @@ struct ClientSettings
         nix::verbosity = verbosity;
         settings.getWorkerSettings().maxBuildJobs.assign(maxBuildJobs);
         settings.getWorkerSettings().maxSilentTime = maxSilentTime;
-        settings.verboseBuild = verboseBuild;
+        settings.printBuildLogs = printBuildLogs;
         settings.getLocalSettings().buildCores = buildCores;
         settings.getWorkerSettings().useSubstitutes = useSubstitutes;
 
@@ -844,7 +844,7 @@ static void performOp(
         clientSettings.maxBuildJobs = readInt(conn.from);
         clientSettings.maxSilentTime = readInt(conn.from);
         readInt(conn.from); // obsolete useBuildHook
-        clientSettings.verboseBuild = (readInt(conn.from) == 0);
+        clientSettings.printBuildLogs = (readInt(conn.from) == 0);
         readInt(conn.from); // obsolete logType
         readInt(conn.from); // obsolete printBuildTrace
         clientSettings.buildCores = readInt(conn.from);
