@@ -511,32 +511,24 @@ private:
     {
     }
 
-    bool hasBaseLayer() const noexcept
-    {
-        return bindings->baseLayer;
-    }
-
     /**
-     * If this set is layered on top of another, compute the number of unique attributes in the chain. The new
-     * attributes that also occur in a base layer are counted with Bindings::ForwardLookup, which requires them to be
-     * sorted.
+     * Finish the newly constructed Bindings as a layer on top of `base`, whose attributes it overrides. The attributes
+     * of the new layer must have been inserted in sorted order. `numAttrsInChain` is the number of unique names in the
+     * whole chain, which the caller knows from building the layer.
+     *
+     * This effectively performs an attribute set merge without copying the attributes of `base`, which allows for an
+     * efficient implementation of attribute set merges (ExprOpUpdate::eval).
      */
-    void finishSizeIfNecessary()
+    const Bindings * layerOnTopOf(const Bindings & base, Bindings::size_type numAttrsInChain) noexcept
     {
-        if (!hasBaseLayer())
-            return;
-
-        auto & base = *bindings->baseLayer;
-        auto attrs = std::span(bindings->attrs, bindings->numAttrs);
-
-        Bindings::ForwardLookup lookup(&base);
-        Bindings::size_type duplicates = 0;
-        for (const auto & attr : attrs)
-            if (lookup.get(attr.name))
-                ++duplicates;
-
-        bindings->numAttrsInChain = base.numAttrsInChain + attrs.size() - duplicates;
+        assert(numAttrsInChain >= bindings->numAttrs && numAttrsInChain >= base.numAttrsInChain);
+        bindings->baseLayer = &base;
+        bindings->numLayers = base.numLayers + 1;
+        bindings->numAttrsInChain = numAttrsInChain;
+        return bindings;
     }
+
+    friend struct ExprOpUpdate;
 
 public:
     std::reference_wrapper<EvalMemory> mem;
@@ -558,36 +550,20 @@ public:
         bindings->push_back(attr);
     }
 
-    /**
-     * "Layer" the newly constructured Bindings on top of another attribute set.
-     *
-     * This effectively performs an attribute set merge, while giving preference
-     * to attributes from the newly constructed Bindings in case of duplicate attribute
-     * names.
-     *
-     * This operation amortizes the need to copy over all attributes and allows
-     * for efficient implementation of attribute set merges (ExprOpUpdate::eval).
-     */
-    void layerOnTopOf(const Bindings & base) noexcept
-    {
-        bindings->baseLayer = &base;
-        bindings->numLayers = base.numLayers + 1;
-    }
-
     Value & alloc(Symbol name, PosIdx pos = noPos);
 
     Value & alloc(std::string_view name, PosIdx pos = noPos);
 
     const Bindings * finish()
     {
+        assert(!bindings->baseLayer);
         bindings->sort();
-        finishSizeIfNecessary();
         return bindings;
     }
 
     const Bindings * alreadySorted()
     {
-        finishSizeIfNecessary();
+        assert(!bindings->baseLayer);
         return bindings;
     }
 

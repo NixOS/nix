@@ -2077,12 +2077,16 @@ void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
     }
 
     auto attrs = state.buildBindings(newSize);
-    if (base)
-        attrs.layerOnTopOf(*base);
+    Bindings::ForwardLookup baseLookup(base);
 
     /* k-way merge of bindings2 and the merged layers, k <= `maxLayers + 1`. For equal names, bindings2 has the highest
        priority, followed by the merged layers from top to bottom. A linear scan for the smallest name makes the merge
-       O(k * newSize). */
+       O(k * newSize).
+
+       The chain of the result has the names of bindings1 and the names of bindings2 that aren't in bindings1. Only the
+       names of bindings2 that aren't in a merged layer are thus looked up in the base, which takes
+       O(m + m log(n / m + 1)) comparisons per base layer for m such names and a layer of size n. */
+    size_t newNames = 0;
     auto j = bindings2.begin();
     while (true) {
         const Attr * next = j != bindings2.end() ? &*j : nullptr;
@@ -2093,14 +2097,20 @@ void ExprOpUpdate::eval(EvalState & state, Value & v, Value & v1, Value & v2)
             break;
         Symbol name = next->name;
         attrs.insert(*next);
-        if (j != bindings2.end() && j->name == name)
+        bool fromBindings2 = j != bindings2.end() && j->name == name;
+        if (fromBindings2)
             ++j;
+        bool inMerged = false;
         for (auto & layer : merged)
-            if (!layer.empty() && layer.front().name == name)
+            if (!layer.empty() && layer.front().name == name) {
+                inMerged = true;
                 layer = layer.subspan(1);
+            }
+        if (fromBindings2 && !inMerged && !baseLookup.get(name))
+            ++newNames;
     }
 
-    v.mkAttrs(attrs.alreadySorted());
+    v.mkAttrs(base ? attrs.layerOnTopOf(*base, bindings1.size() + newNames) : attrs.alreadySorted());
 
     state.nrOpUpdateValuesCopied += v.attrs()->numAttrs;
 }
