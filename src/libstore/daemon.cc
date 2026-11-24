@@ -244,6 +244,16 @@ struct ClientSettings
         settings.getLocalSettings().buildCores = buildCores;
         settings.getWorkerSettings().useSubstitutes = useSubstitutes;
 
+        applyOverrides(trusted);
+    }
+
+    /**
+     * Apply `overrides`, the settings the client set. An untrusted client
+     * may change only some settings, and some overrides are ignored for every
+     * client. The `trusted-users` setting documents what trust means.
+     */
+    void applyOverrides(TrustedFlag trusted)
+    {
         for (auto & i : overrides) {
             auto & name(i.first);
             auto & value(i.second);
