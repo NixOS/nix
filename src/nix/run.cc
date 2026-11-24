@@ -190,16 +190,17 @@ void chrootHelper(int argc, char ** argv)
 
         for (const auto & entry : DirectoryIterator{"/"}) {
             checkInterrupt();
-            const auto & src = entry.path();
-            std::filesystem::path dst = tmpDir / entry.path().filename();
+            auto src = std::filesystem::path{"/"} / entry.name.mkPath();
+            std::filesystem::path dst = tmpDir / entry.name.mkPath();
             if (pathExists(dst))
                 continue;
-            /* `symlink_status`, not `nix::lstat`: this only runs on Linux,
-               where it is right, and `entry` already has it. Once
-               `DirectoryIterator` becomes our own implementation, this will
-               go away. */
+            /* `symlink_status`, not `nix::lstat`, when the directory didn't
+               say what the entry is: this only runs on Linux, where it is
+               right. */
+            auto type = entry.type != std::filesystem::file_type::none ? entry.type
+                                                                       : std::filesystem::symlink_status(src).type();
             NIX_INCOMPLETE_SWITCH_BEGIN
-            switch (entry.symlink_status().type()) {
+            switch (type) {
             case std::filesystem::file_type::directory:
                 if (mkdir(dst.c_str(), 0700) == -1)
                     throw SysError("creating directory %s", PathFmt(dst));
