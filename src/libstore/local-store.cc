@@ -1386,7 +1386,7 @@ StorePath LocalStore::addToStoreFromDump(
                 case FileIngestionMethod::Git:
                     // doesn't correspond to serialization method, so
                     // this should be unreachable
-                    assert(false);
+                    unreachable();
                 }
             } else {
                 /* Move the temporary path we restored above. */

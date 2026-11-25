@@ -714,7 +714,7 @@ parseDerivedPathMapNode(const StoreDirConfig & store, StringViewStream & str, AT
         break;
     default:
         // invalid format, not a parse error but internal error
-        assert(false);
+        unreachable();
     }
     return node;
 }

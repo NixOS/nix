@@ -91,7 +91,7 @@ Options<StorePath> optionsFromStructuredAttrs(
         singleDerivedPathOptions,
         [&](ref<const SingleDerivedPath> drvPath, const std::string & outputName) -> std::optional<StorePath> {
             // there should be nothing to resolve
-            assert(false);
+            unreachable();
         });
 
     /* Since we should never need to call the call back, there should be

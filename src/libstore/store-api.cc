@@ -87,7 +87,7 @@ StoreConfigBase::StoreDirSetting::StoreDirSetting(Config * options, FilePathType
                                            })
                                            .value());
               }
-              assert(false);
+              unreachable();
           }(),
           true,
           "store",
@@ -115,7 +115,7 @@ std::string StoreConfigBase::StoreDirSetting::parse(const std::string & str) con
     case FilePathType::Native:
         return canonStoreDir(std::filesystem::path(str));
     }
-    assert(false);
+    unreachable();
 }
 
 StoreConfigBase::StoreConfigBase(const StoreReference::Params & params, FilePathType pathType)

@@ -481,7 +481,7 @@ static void performOp(
                     dumpMethod = FileSerialisationMethod::NixArchive;
                     break;
                 default:
-                    assert(false);
+                    unreachable();
                 }
                 // TODO these two steps are essentially RemoteStore::addCAToStore. Move it up to Store.
                 auto path =
