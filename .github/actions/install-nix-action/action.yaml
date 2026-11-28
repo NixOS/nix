@@ -34,14 +34,31 @@ runs:
         RUN_ID=$(gh run list --repo "$DOGFOOD_REPO" --workflow ci.yml --branch master --status success \
                  --json databaseId,event --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch") | .databaseId][0]')
 
-        if [ "$RUNNER_OS" == "Linux" ]; then
-          INSTALLER_ARTIFACT="installer-linux"
-        elif [ "$RUNNER_OS" == "macOS" ]; then
-          INSTALLER_ARTIFACT="installer-darwin"
-        else
-          echo "::error ::Unsupported RUNNER_OS: $RUNNER_OS"
-          exit 1
-        fi
+        case "$RUNNER_ARCH" in
+          X64)
+            INSTALLER_ARCH="x86_64"
+            ;;
+          ARM64)
+            INSTALLER_ARCH="aarch64"
+            ;;
+          *)
+            echo "::error ::Unsupported RUNNER_ARCH: $RUNNER_ARCH"
+            exit 1
+        esac
+
+        case "$RUNNER_OS" in
+          Linux)
+            INSTALLER_OS="linux"
+            ;;
+          macOS)
+            INSTALLER_OS="darwin"
+            ;;
+          *)
+            echo "::error ::Unsupported RUNNER_OS: $RUNNER_OS"
+            exit 1
+        esac
+
+        INSTALLER_ARTIFACT="installer-$INSTALLER_ARCH-$INSTALLER_OS"
 
         # If there's nothing to dogfood, then fall back to the default.
         if [ -z "$RUN_ID" ]; then
