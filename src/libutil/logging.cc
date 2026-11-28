@@ -92,7 +92,7 @@ public:
         tty = shouldANSI();
     }
 
-    bool isVerbose() override
+    bool printsBuildLogs() override
     {
         return printBuildLogs;
     }
@@ -247,7 +247,7 @@ struct JSONLogger : Logger
     {
     }
 
-    bool isVerbose() override
+    bool printsBuildLogs() override
     {
         return true;
     }

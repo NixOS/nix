@@ -142,8 +142,10 @@ public:
     virtual void pause() {};
     virtual void resume() {};
 
-    // Whether the logger prints the whole build log
-    virtual bool isVerbose()
+    /**
+     * Whether the logger prints every build log line.
+     */
+    virtual bool printsBuildLogs()
     {
         return false;
     }
