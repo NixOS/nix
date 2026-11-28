@@ -20,6 +20,12 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Since ubuntu 22.30, unprivileged usernamespaces are no longer allowed to map to the root user:
+    # https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces
+    - name: "Enable unprivileged userns"
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
     - name: "Download nix install artifact from master"
       shell: bash
       id: download-nix-installer
@@ -67,4 +73,7 @@ runs:
         # Ternary operator in GHA: https://www.github.com/actions/runner/issues/409#issuecomment-752775072
         install_url: ${{ inputs.dogfood == 'true' && steps.download-nix-installer.outputs.installer-url || inputs.install_url }}
         install_options: ${{ inputs.dogfood == 'true' && steps.download-nix-installer.outputs.installer-options || '' }}
-        extra_nix_config: ${{ inputs.extra_nix_config }}
+        # Always enable sandbox, which isn't the case by default on Darwin.
+        extra_nix_config: |
+          sandbox = true
+          ${{ inputs.extra_nix_config }}

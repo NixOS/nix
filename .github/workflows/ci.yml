@@ -99,12 +99,6 @@ jobs:
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         dogfood: ${{ github.event_name == 'workflow_dispatch' && inputs.dogfood || github.event_name != 'workflow_dispatch' }}
-        # The sandbox would otherwise be disabled by default on Darwin
-        extra_nix_config: "sandbox = true"
-    # Since ubuntu 22.30, unprivileged usernamespaces are no longer allowed to map to the root user:
-    # https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces
-    - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      if: matrix.os == 'linux'
     - name: Run component tests
       run: |
         NIX_BUILD_FLAGS="--arg withInstrumentation $INSTRUMENTED --argstr stdenv $STDENV"
@@ -236,8 +230,6 @@ jobs:
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         dogfood: ${{ github.event_name == 'workflow_dispatch' && inputs.dogfood || github.event_name != 'workflow_dispatch' }}
-        extra_nix_config: "sandbox = true"
-    - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - name: Run clang-tidy
       run: nix build .#hydraJobs.clangTidy.x86_64-linux -L
 
