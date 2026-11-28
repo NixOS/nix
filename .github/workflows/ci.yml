@@ -69,13 +69,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # TODO: Add i686-linux
           - runs-on: ubuntu-24.04
             system: x86_64-linux
           - runs-on: ubuntu-24.04-arm
             system: aarch64-linux
           - runs-on: macos-15
             system: aarch64-darwin
+          - runs-on: ubuntu-24.04
+            system: i686-linux
     name: tests on ${{ matrix.system }}
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 60
