@@ -844,7 +844,8 @@ static void performOp(
         clientSettings.maxBuildJobs = readInt(conn.from);
         clientSettings.maxSilentTime = readInt(conn.from);
         readInt(conn.from); // obsolete useBuildHook
-        clientSettings.printBuildLogs = (readInt(conn.from) == 0);
+        clientSettings.printBuildLogs =
+            WorkerProto::Serialise<PrintBuildLogsFlag>::read(*store, rconn) == PrintBuildLogsFlag::Print;
         readInt(conn.from); // obsolete logType
         readInt(conn.from); // obsolete printBuildTrace
         clientSettings.buildCores = readInt(conn.from);
