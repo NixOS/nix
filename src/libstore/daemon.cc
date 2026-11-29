@@ -295,8 +295,9 @@ struct ClientSettings
                 if (name == "ssh-auth-sock") // obsolete
                     ;
                 else if (name == experimentalFeatureSettings.experimentalFeatures.name) {
-                    // We don’t want to forward the experimental features to
-                    // the daemon, as that could cause some pretty weird stuff
+                    // We don’t want the client to change the experimental
+                    // features of the daemon, as that could cause some pretty
+                    // weird stuff
                     if (parseFeatures(tokenizeString<StringSet>(value))
                         != experimentalFeatureSettings.experimentalFeatures.get())
                         debug("Ignoring the client-specified experimental features");
