@@ -76,7 +76,7 @@ public:
      * if `<scheme>` is a key in this map, then `<arbitrary string>` is
      * passed to the hook that is the value in this map.
      */
-    using LookupPathHooks = std::map<std::string, fun<LookupPathHook>>;
+    using LookupPathHooks = std::map<std::string, fun<LookupPathHook>, std::less<>>;
 
     EvalSettings(bool & readOnlyMode, LookupPathHooks lookupPathHooks = {});
 
@@ -93,7 +93,21 @@ public:
 
     static bool isPseudoUrl(std::string_view s);
 
-    static Strings parseNixPath(const std::string & s);
+    /**
+     * Split `$NIX_PATH` into its entries.
+     *
+     * @param hookSchemes The schemes of the lookup path hooks (see
+     * `LookupPathHooks`). Like pseudo-URLs, entries with these schemes
+     * may contain `:` themselves. For when the actual `EvalSettings`
+     * aren't available.
+     */
+    static Strings parseNixPath(const std::string & s, std::initializer_list<std::string_view> hookSchemes);
+
+    /**
+     * Split `$NIX_PATH` into its entries, with the schemes of this
+     * `lookupPathHooks`.
+     */
+    Strings parseNixPath(const std::string & s) const;
 
     static std::string resolvePseudoUrl(std::string_view url);
 
