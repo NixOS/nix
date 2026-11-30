@@ -1,0 +1,29 @@
+error:
+       … while calling the 'toJSON' builtin
+         at /pwd/lang/eval-fail-toJSON-outPath-throws.nix:1:1:
+            1| builtins.toJSON {
+             | ^
+            2|   a = {
+
+       … while evaluating attribute 'a'
+         at /pwd/lang/eval-fail-toJSON-outPath-throws.nix:2:3:
+            1| builtins.toJSON {
+            2|   a = {
+             |   ^
+            3|     outPath = throw "x";
+
+       … while evaluating the `outPath` attribute
+         at /pwd/lang/eval-fail-toJSON-outPath-throws.nix:3:5:
+            2|   a = {
+            3|     outPath = throw "x";
+             |     ^
+            4|   };
+
+       … while calling the 'throw' builtin
+         at /pwd/lang/eval-fail-toJSON-outPath-throws.nix:3:15:
+            2|   a = {
+            3|     outPath = throw "x";
+             |               ^
+            4|   };
+
+       error: x

@@ -40,6 +40,11 @@ nix eval --json --pretty --expr \
   '{ a.b.c = true; }' > "$TEST_HOME/actual.json"
 diff -U3 "$TEST_HOME/expected-pretty.json" "$TEST_HOME/actual.json"
 
+# `nix eval --json` prints a path as the path itself, and does not copy it to
+# the store, so that it shows the same path as the output without `--json`
+# (#5612, fixed for `nix eval` by #6909). `builtins.toJSON` copies.
+[[ "$(cd "$TEST_ROOT" && nix eval --json --expr './.')" == "\"$TEST_ROOT\"" ]]
+
 if type script &>/dev/null; then
   acceptsCommandFlag=0
   # The macOS version just accepts multiple arguments, but util-linux and its `-c` flag only accept a single argument, which is then split on whitespace. We thus have to quote in that case.

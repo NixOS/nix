@@ -1,0 +1,14 @@
+error:
+       … while evaluating attribute 'a'
+         at /pwd/lang/eval-fail-toJSON-thunk.nix:3:3:
+            2| {
+            3|   a = 1 + 1;
+             |   ^
+            4| }
+
+       error: cannot convert a thunk to JSON
+       at /pwd/lang/eval-fail-toJSON-thunk.nix:3:3:
+            2| {
+            3|   a = 1 + 1;
+             |   ^
+            4| }

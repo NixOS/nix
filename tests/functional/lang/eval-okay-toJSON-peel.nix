@@ -56,4 +56,24 @@
     a = 1;
     b = "two";
   };
+
+  # Through `outPath` alone, the path is copied to the store
+  outPathPath = builtins.toJSON { outPath = ./dir1/a.nix; };
+
+  # Quirky: a path that comes out of `__toString` is not copied to the store
+  toStringPath = builtins.toJSON { __toString = self: ./dir1/a.nix; };
+  toStringThenOutPathPath = builtins.toJSON {
+    __toString = self: { outPath = ./dir1/a.nix; };
+  };
+  outPathThenToStringPath = builtins.toJSON {
+    outPath = {
+      __toString = self: ./dir1/a.nix;
+    };
+  };
+
+  # A copied path and a string that refers to it each carry the store path in their context
+  contextOfPath = builtins.getContext (builtins.toJSON { p = ./dir1/a.nix; });
+  contextOfString = builtins.getContext (builtins.toJSON { s = "${./dir1/a.nix}"; });
+  # A path that is not copied adds no context
+  contextOfToStringPath = builtins.getContext (builtins.toJSON { __toString = self: ./dir1/a.nix; });
 }

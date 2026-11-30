@@ -1,0 +1,27 @@
+error:
+       … while calling the 'toJSON' builtin
+         at /pwd/lang/eval-fail-toJSON-function.nix:1:1:
+            1| builtins.toJSON {
+             | ^
+            2|   a = [
+
+       … while evaluating attribute 'a'
+         at /pwd/lang/eval-fail-toJSON-function.nix:2:3:
+            1| builtins.toJSON {
+            2|   a = [
+             |   ^
+            3|     1
+
+       … while evaluating list element at index 1
+         at /pwd/lang/eval-fail-toJSON-function.nix:2:3:
+            1| builtins.toJSON {
+            2|   a = [
+             |   ^
+            3|     1
+
+       error: cannot convert a function to JSON
+       at /pwd/lang/eval-fail-toJSON-function.nix:4:6:
+            3|     1
+            4|     (x: x)
+             |      ^
+            5|   ];
