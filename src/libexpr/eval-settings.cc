@@ -31,7 +31,7 @@ void DeprecatedWarnSetting::override(const bool & v)
 
 /* Very hacky way to parse $NIX_PATH, which is colon-separated, but
    can contain URLs (e.g. "nixpkgs=https://bla...:foo=https://"). */
-Strings EvalSettings::parseNixPath(const std::string & s)
+static Strings splitNixPath(const std::string & s, fun<bool(std::string_view)> isHookScheme)
 {
     Strings res;
 
@@ -55,7 +55,8 @@ Strings EvalSettings::parseNixPath(const std::string & s)
 
         if (*p == ':') {
             auto prefix = std::string(start2, s.end());
-            if (EvalSettings::isPseudoUrl(prefix) || hasPrefix(prefix, "flake:")) {
+            auto scheme = std::string_view(prefix).substr(0, prefix.find(':'));
+            if (EvalSettings::isPseudoUrl(prefix) || isHookScheme(scheme)) {
                 ++p;
                 while (p != s.end() && *p != ':')
                     ++p;
@@ -71,10 +72,27 @@ Strings EvalSettings::parseNixPath(const std::string & s)
     return res;
 }
 
+Strings EvalSettings::parseNixPath(const std::string & s, std::initializer_list<std::string_view> hookSchemes)
+{
+    return splitNixPath(
+        s, [&](std::string_view scheme) { return std::ranges::find(hookSchemes, scheme) != hookSchemes.end(); });
+}
+
+Strings EvalSettings::parseNixPath(const std::string & s) const
+{
+    return splitNixPath(s, [&](std::string_view scheme) { return lookupPathHooks.contains(scheme); });
+}
+
 EvalSettings::EvalSettings(bool & readOnlyMode, EvalSettings::LookupPathHooks lookupPathHooks)
     : readOnlyMode{&readOnlyMode}
     , lookupPathHooks{lookupPathHooks}
 {
+    /* A scheme ends at the first `:`, and only counts if that comes
+       before any `/`, so a scheme with either could never be used. */
+    for (auto & [scheme, _] : this->lookupPathHooks)
+        if (scheme.find_first_of(":/") != scheme.npos)
+            throw Error("lookup path hook scheme '%s' must not contain ':' or '/'", scheme);
+
     auto var = getEnv("NIX_ABORT_ON_WARN");
     if (var && (var == "1" || var == "yes" || var == "true"))
         builtinsAbortOnWarn = true;

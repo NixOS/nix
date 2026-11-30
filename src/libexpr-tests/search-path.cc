@@ -2,6 +2,7 @@
 #include <gmock/gmock.h>
 
 #include "nix/expr/search-path.hh"
+#include "nix/expr/eval-settings.hh"
 
 namespace nix {
 
@@ -97,6 +98,46 @@ TEST(LookupPathElem, suffixIfPotentialMatch_trailingPath)
 {
     LookupPath::Prefix prefix{.s = "foo"};
     ASSERT_EQ(prefix.suffixIfPotentialMatch("foo/bar/baz"), std::optional{"bar/baz"});
+}
+
+TEST(ParseNixPath, hookSchemeKeepsColons)
+{
+    ASSERT_EQ(
+        EvalSettings::parseNixPath("nixpkgs=flake:nixpkgs:foo=/bar", {"flake"}),
+        (Strings{"nixpkgs=flake:nixpkgs", "foo=/bar"}));
+}
+
+TEST(ParseNixPath, unknownSchemeSplits)
+{
+    ASSERT_EQ(
+        EvalSettings::parseNixPath("nixpkgs=flake:nixpkgs:foo=/bar", {}),
+        (Strings{"nixpkgs=flake", "nixpkgs", "foo=/bar"}));
+}
+
+TEST(ParseNixPath, pseudoUrlKeepsColons)
+{
+    ASSERT_EQ(
+        EvalSettings::parseNixPath("nixpkgs=https://example.org/foo.tar.gz:foo=/bar", {}),
+        (Strings{"nixpkgs=https://example.org/foo.tar.gz", "foo=/bar"}));
+}
+
+static std::optional<SourcePath> noHook(EvalState &, std::string_view)
+{
+    return std::nullopt;
+}
+
+TEST(ParseNixPath, actualHooks)
+{
+    bool readOnlyMode = true;
+    EvalSettings settings{readOnlyMode, {{"flake", noHook}}};
+    ASSERT_EQ(settings.parseNixPath("nixpkgs=flake:nixpkgs:foo=/bar"), (Strings{"nixpkgs=flake:nixpkgs", "foo=/bar"}));
+}
+
+TEST(EvalSettings, hookSchemeWithSlashOrColon)
+{
+    bool readOnlyMode = true;
+    ASSERT_THROW((EvalSettings{readOnlyMode, {{"fla/ke", noHook}}}), Error);
+    ASSERT_THROW((EvalSettings{readOnlyMode, {{"fla:ke", noHook}}}), Error);
 }
 
 } // namespace nix
