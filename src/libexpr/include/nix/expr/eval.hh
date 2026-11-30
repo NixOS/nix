@@ -52,6 +52,7 @@ struct SingleDerivedPath;
 enum RepairFlag : bool;
 struct MemorySourceAccessor;
 struct MountedSourceAccessor;
+struct AllowListSourceAccessor;
 
 namespace eval_cache {
 class EvalCache;
@@ -588,6 +589,12 @@ private:
         std::hash<LookupPath::Path>,
         std::equal_to<LookupPath::Path>>>
         lookupPathResolved;
+
+    /**
+     * Restricted mode's allow-list, which `rootFS` is wrapped in, or
+     * `nullptr` if not in restricted mode.
+     */
+    AllowListSourceAccessor * restrictedRootFS() const;
 
 public:
 

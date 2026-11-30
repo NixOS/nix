@@ -102,7 +102,10 @@ public:
      * `LookupPathHooks` below).
      *
      * The return value is (a) whether the entry was valid, and, if so,
-     * what does it map to.
+     * what does it map to. That must be a path on the evaluator's
+     * `rootFS` (e.g. from `EvalState::rootPath()` or
+     * `EvalState::storePath()`), so that restricted mode's access
+     * control applies to it.
      */
     using LookupPathHook = std::optional<SourcePath>(EvalState & state, std::string_view);
 
