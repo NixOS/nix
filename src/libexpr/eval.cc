@@ -353,7 +353,6 @@ EvalState::EvalState(
     , importResolutionCache(make_ref<decltype(importResolutionCache)::element_type>())
     , fileEvalCache(make_ref<decltype(fileEvalCache)::element_type>())
     , positionToDocComment(make_ref<decltype(positionToDocComment)::element_type>())
-    , namedLambdas(make_ref<decltype(namedLambdas)::element_type>())
     , lookupPathResolved(make_ref<decltype(lookupPathResolved)::element_type>())
 #if NIX_USE_BOEHMGC
     , baseEnvP(std::allocate_shared<Env *>(traceable_allocator<Env *>(), &mem.allocEnv(BASE_ENV_SIZE)))
@@ -1347,12 +1346,6 @@ Env * ExprAttrs::buildInheritFromEnv(EvalState & state, Env & up)
 
 ExprLambda & EvalState::namedLambda(ExprLambda & lambda, Symbol name)
 {
-    NamedLambdaKey key{&lambda, name};
-    ExprLambda * named = nullptr;
-    namedLambdas->cvisit(key, [&](const auto & i) { named = i.second; });
-    if (named)
-        return *named;
-
     auto copy = mem.exprs.add<ExprLambda>(lambda);
     copy->name = name;
     if (auto body = dynamic_cast<ExprLambda *>(copy->body))
@@ -1361,9 +1354,7 @@ ExprLambda & EvalState::namedLambda(ExprLambda & lambda, Symbol name)
         if (auto env = getStaticEnv(lambda))
             exprEnvs.insert(std::make_pair(copy, env));
 
-    named = copy;
-    namedLambdas->try_emplace_or_cvisit(key, copy, [&](const auto & i) { named = i.second; });
-    return *named;
+    return *copy;
 }
 
 void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
