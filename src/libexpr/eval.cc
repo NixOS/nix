@@ -444,12 +444,6 @@ EvalState::EvalState(
 
 EvalState::~EvalState() {}
 
-void EvalState::allowPathLegacy(const std::string & path)
-{
-    if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-        rootFS2->allowPrefix(CanonPath(path));
-}
-
 void EvalState::allowPath(const StorePath & storePath)
 {
     if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
@@ -3474,7 +3468,10 @@ EvalState::resolveLookupPathPath(const LookupPath::Path & value0, bool initAcces
 
                 /* Allow access to paths in the search path. */
                 if (initAccessControl) {
-                    allowPathLegacy(path.path.abs());
+                    /* Only for restricted mode: pure eval only allows store
+                       paths, never arbitrary paths. */
+                    if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
+                        rootFS2->allowPrefix(path.path);
                     if (store->isInStore(path.path.abs())) {
                         try {
                             allowClosure(store->toStorePath(path.path.abs()).first);

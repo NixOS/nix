@@ -653,14 +653,6 @@ public:
     SourcePath storePath(const StorePath & path);
 
     /**
-     * Allow access to a path.
-     *
-     * Only for restrict eval: pure eval just whitelist store paths,
-     * never arbitrary paths.
-     */
-    void allowPathLegacy(const std::string & path);
-
-    /**
      * Allow access to a store path. Note that this gets remapped to
      * the real store path if `store` is a chroot store.
      */
