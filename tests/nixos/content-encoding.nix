@@ -103,8 +103,7 @@ in
 
         systemd.services.nginx = {
           serviceConfig = {
-            StateDirectory = "nginx-cache";
-            StateDirectoryMode = "0755";
+            StateDirectory = [ "nginx-cache" ];
           };
         };
 
