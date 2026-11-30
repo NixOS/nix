@@ -211,4 +211,22 @@ TEST(LookupPathPath, parse_notPseudoUrl)
     assertPlainPath("foo://example.org");
 }
 
+TEST(LookupPathSetting, parsesWithItsHooks)
+{
+    bool readOnlyMode = true;
+    EvalSettings settings{readOnlyMode, {{"flake", noHook}}};
+
+    settings.nixPath.set("nixpkgs=flake:nixpkgs /foo:bar");
+    settings.nixPath.set("channel:nixos-unstable", true);
+
+    auto & elements = settings.nixPath.get().elements;
+    ASSERT_EQ(elements.size(), 3);
+    auto i = elements.begin();
+    ASSERT_TRUE(std::holds_alternative<LookupPath::Path::Hooked>((i++)->path.raw));
+    ASSERT_TRUE(std::holds_alternative<LookupPath::Path::PlainPath>((i++)->path.raw));
+    ASSERT_TRUE(std::holds_alternative<LookupPath::Path::PseudoUrl>((i++)->path.raw));
+
+    ASSERT_EQ(settings.nixPath.to_string(), "nixpkgs=flake:nixpkgs /foo:bar channel:nixos-unstable");
+}
+
 } // namespace nix

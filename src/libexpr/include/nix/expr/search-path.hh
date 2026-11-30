@@ -156,6 +156,12 @@ struct LookupPath::Elem
      * Parse a string into a `LookupPath::Elem`
      */
     static LookupPath::Elem parse(std::string_view rawElem, const fun<bool(std::string_view)> & isHookScheme);
+
+    /**
+     * The inverse of `parse()`: `prefix=path`, or just `path` if the
+     * prefix is empty.
+     */
+    std::string to_string() const;
 };
 
 } // namespace nix

@@ -91,6 +91,11 @@ LookupPath::Elem LookupPath::Elem::parse(std::string_view rawElem, const fun<boo
     };
 }
 
+std::string LookupPath::Elem::to_string() const
+{
+    return prefix.s.empty() ? path.to_string() : prefix.s + "=" + path.to_string();
+}
+
 LookupPath LookupPath::parse(const Strings & rawElems, const fun<bool(std::string_view)> & isHookScheme)
 {
     LookupPath res;
