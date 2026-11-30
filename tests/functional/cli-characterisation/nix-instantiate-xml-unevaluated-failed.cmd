@@ -1,0 +1,1 @@
+0 nix-instantiate --eval --xml --no-location ./cli-characterisation/xml-unevaluated-failed.nix

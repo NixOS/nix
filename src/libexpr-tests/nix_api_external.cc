@@ -104,6 +104,36 @@ TEST_F(nix_api_expr_test, nix_external_printValueAsJSON_can_use_state)
     nix_gc_decref(ctx, toJsonFn);
 }
 
+TEST_F(nix_api_expr_test, nix_external_toXML_without_printValueAsXML)
+{
+    NixCExternalValueDesc desc{};
+    // Required members; `builtins.toXML` calls none of them.
+    desc.print = [](void *, nix_printer *) { ADD_FAILURE() << "print called"; };
+    desc.showType = [](void *, nix_string_return *) { ADD_FAILURE() << "showType called"; };
+    desc.typeOf = [](void *, nix_string_return *) { ADD_FAILURE() << "typeOf called"; };
+
+    ExternalValue * val = nix_create_external_value(ctx, &desc, nullptr);
+    assert_ctx_ok();
+    nix_init_external(ctx, value, val);
+    assert_ctx_ok();
+
+    nix_value * toXmlFn = nix_alloc_value(ctx, state);
+    nix_expr_eval_from_string(ctx, state, "builtins.toXML", ".", toXmlFn);
+    assert_ctx_ok();
+
+    nix_value * result = nix_alloc_value(ctx, state);
+    nix_value_call(ctx, state, toXmlFn, value, result);
+    assert_ctx_ok();
+
+    std::string xml_str;
+    nix_get_string(ctx, result, OBSERVE_STRING(xml_str));
+    ASSERT_EQ("<?xml version='1.0' encoding='utf-8'?>\n<expr>\n  <unevaluated />\n</expr>\n", xml_str);
+
+    nix_gc_decref(ctx, result);
+    nix_gc_decref(ctx, toXmlFn);
+    nix_gc_decref(ctx, val);
+}
+
 TEST_F(nix_api_expr_test, nix_get_external_roundtrip)
 {
     int content = 42;
