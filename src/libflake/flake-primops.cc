@@ -19,7 +19,6 @@
 #include "nix/fetchers/fetchers.hh"
 #include "nix/util/error.hh"
 #include "nix/util/experimental-features.hh"
-#include "nix/util/mounted-source-accessor.hh"
 #include "nix/util/pos-idx.hh"
 #include "nix/util/pos-table.hh"
 #include "nix/util/types.hh"
@@ -61,7 +60,7 @@ PrimOp getFlake(const Settings & settings)
             if (auto sourcePath = flakeRef.input.getSourcePath();
                 flakeRef.input.getType() == "path" && sourcePath && state.store->isInStore(sourcePath->string())) {
                 auto [storePath, subPath] = state.store->toStorePath(sourcePath->string());
-                if (auto mount = state.storeFS->getMount(CanonPath(state.store->printStorePath(storePath)))) {
+                if (state.isLazyStorePath(storePath)) {
                     auto path = state.storePath(storePath) / CanonPath(subPath) / CanonPath(flakeRef.subdir);
                     return callFlake(state, lockFlake(settings, state, path, lockFlags), v);
                 }

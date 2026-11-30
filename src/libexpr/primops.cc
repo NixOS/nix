@@ -12,7 +12,6 @@
 #include "nix/store/path-references.hh"
 #include "nix/store/store-api.hh"
 #include "nix/util/configuration.hh"
-#include "nix/util/mounted-source-accessor.hh"
 #include "nix/store/build.hh"
 #include "nix/util/strings.hh"
 #include "nix/util/util.hh"
@@ -85,10 +84,10 @@ StringMap EvalState::realiseContext(const NixStringContext & context, StorePathS
                     ensureValid(b.drvPath->getBaseStorePath());
                 },
                 [&](const NixStringContextElem::Opaque & o) {
-                    /* If the path happens to be mounted on the storeFS, that means it's lazy path string and would get
-                       copied to the store on-demand (when referenced in a derivation). The string is equal to final
-                       store path where the store object would end up (the path is hashed before mounting). */
-                    if (!storeFS->getMount(CanonPath(store->printStorePath(o.path))))
+                    /* If the path happens to be lazily mounted on the storeFS, that means it's lazy path string and
+                       would get copied to the store on-demand (when referenced in a derivation). The string is equal
+                       to final store path where the store object would end up (the path is hashed before mounting). */
+                    if (!isLazyStorePath(o.path))
                         ensureValid(o.path);
                     if (maybePathsOut)
                         maybePathsOut->emplace(o.path);
@@ -2022,7 +2021,7 @@ static void prim_storePath(EvalState & state, CallSite callSite, Value * const *
     if (!state.store->isInStore(sourcePath.path.abs()))
         state.error<EvalError>("path '%1%' is not in the Nix store", sourcePath).atPos(noPos).debugThrow();
     auto storePath = state.store->toStorePath(sourcePath.path.abs()).first;
-    if (!state.storeFS->getMount(CanonPath(state.store->printStorePath(storePath))) && !settings.readOnlyMode)
+    if (!state.isLazyStorePath(storePath) && !settings.readOnlyMode)
         state.store->getBuilder()->ensurePath(storePath);
     context.insert(NixStringContextElem::Opaque{.path = storePath});
     v.mkString(sourcePath.path.abs(), context, state.mem);

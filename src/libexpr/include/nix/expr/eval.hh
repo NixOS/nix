@@ -51,6 +51,7 @@ class StorePath;
 struct SingleDerivedPath;
 enum RepairFlag : bool;
 struct MemorySourceAccessor;
+template<typename Info>
 struct MountedSourceAccessor;
 struct AllowListSourceAccessor;
 
@@ -413,6 +414,20 @@ private:
     Statistics stats;
 };
 
+/**
+ * What `EvalState::storeFS` records about each store object mounted on
+ * it.
+ */
+struct StoreMountInfo
+{
+    /**
+     * Mounted by `EvalState::mountInput()`: the store path has been
+     * computed, but the store object might not have been copied to the
+     * store yet.
+     */
+    bool lazy = false;
+};
+
 class EvalState : public std::enable_shared_from_this<EvalState>
 {
 public:
@@ -433,9 +448,14 @@ public:
     RepairFlag repair;
 
     /**
-     * The accessor corresponding to `store`.
+     * The accessor corresponding to `store`, rooted at the store
+     * directory: store objects are at `/<hash>-<name>`. `rootFS`
+     * mounts it at the store directory.
+     *
+     * In pure eval mode, only store objects mounted on it are
+     * visible; see `allowPath()` and `mountInput()`.
      */
-    const ref<MountedSourceAccessor> storeFS;
+    const ref<MountedSourceAccessor<StoreMountInfo>> storeFS;
 
     /**
      * The accessor for the root filesystem.
@@ -593,8 +613,21 @@ private:
     /**
      * Restricted mode's allow-list, which `rootFS` is wrapped in, or
      * `nullptr` if not in restricted mode.
+     *
+     * @throws Error if restricted mode was turned on after `rootFS` was
+     * built, so that there is no allow-list to enforce it with.
      */
     AllowListSourceAccessor * restrictedRootFS() const;
+
+    /**
+     * Allow access to a store path in restricted mode's allow-list.
+     *
+     * Shared by the two ways a store path gets mounted on `storeFS`:
+     * `allowPath()`, for a store object already in the store, and
+     * `mountInput()`, for one mounted from an input that might not be
+     * in the store yet.
+     */
+    void allowPathRestricted(const StorePath & storePath);
 
 public:
 
@@ -872,6 +905,12 @@ public:
      * This function copies such store objects to the store if they aren't already valid.
      */
     void ensureLazyPathCopied(const StorePath & path);
+
+    /**
+     * Whether `path` was mounted on `storeFS` by `mountInput()`, and
+     * so might not have been copied to the store yet.
+     */
+    bool isLazyStorePath(const StorePath & path) const;
 
     /**
      * Ensure that all NixStringContextElem::Opaque context elements get fetched
@@ -1184,8 +1223,8 @@ public:
 
     /**
      * Coerce `v` to a path and realise it, i.e. build anything in the value's string context using `realiseContext()`.
-     * @param copyLazyPaths When encountering a lazy path (i.e. a string with Opaque context that's also "mounted" on
-     * the storeFS), fetch the store path to the store.
+     * @param copyLazyPaths When encountering a lazy path (i.e. a string with Opaque context that's also lazily
+     * "mounted" on the storeFS), fetch the store path to the store.
      */
     SourcePath realisePath(
         const PosIdx pos,

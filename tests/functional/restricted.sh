@@ -65,11 +65,31 @@ ln -sfn "$TEST_ROOT/restricted-secret" "$TEST_ROOT/restricted-innocent"
 mkdir -p "$traverseDir"
 # shellcheck disable=SC2001
 goUp="..$(echo "$traverseDir" | sed -e 's,[^/]\+,..,g')"
-output="$(nix eval --raw --restrict-eval -I "$traverseDir" \
-    --expr "builtins.readFile \"$traverseDir/$goUp${_NIX_TEST_SOURCE_DIR}/restricted-innocent\"" \
-    2>&1 || :)"
-echo "$output" | grep "is forbidden"
-echo "$output" | grepInverse -F restricted-secret
+traverseExpr="builtins.readFile \"$traverseDir/$goUp$TEST_ROOT/restricted-innocent\""
+
+# `nix eval` is pure by default, so without `--impure` both pure eval's
+# and restricted mode's restrictions apply. Going up out of
+# `$traverseDir` is refused by restricted mode either way, since it
+# checks first.
+for impure in "" --impure; do
+    output="$(nix eval --raw $impure --restrict-eval -I "$traverseDir" --expr "$traverseExpr" 2>&1 || :)"
+    echo "$output" | grep "is forbidden in restricted mode"
+    echo "$output" | grepInverse -F restricted-secret
+done
+
+# With only restricted mode's restrictions, a file that `-I` allows can
+# be read.
+echo hello > "$traverseDir/allowed"
+readAllowed="builtins.readFile $traverseDir/allowed"
+[[ $(nix eval --raw --impure --restrict-eval -I "$traverseDir" --expr "$readAllowed") == hello ]]
+
+# Pure eval ignores `-I`, so it refuses the file. Restricted mode only
+# allows what pure eval does, so adding it on top refuses nothing more,
+# but since it checks first, the error is restricted mode's.
+expectStderr 1 nix eval --raw -I "$traverseDir" --expr "$readAllowed" \
+    | grepQuiet "is forbidden in pure evaluation mode"
+expectStderr 1 nix eval --raw --restrict-eval -I "$traverseDir" --expr "$readAllowed" \
+    | grepQuiet "is forbidden in restricted mode"
 
 expectStderr 1 nix-instantiate --restrict-eval true ./dependencies.nix | grepQuiet "forbidden in restricted mode"
 

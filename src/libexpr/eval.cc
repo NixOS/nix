@@ -252,6 +252,19 @@ size_t EvalState::registerExtension(ExtensionFactory factory)
     return factories->size() - 1;
 }
 
+/**
+ * The error for an absolute path that pure eval mode doesn't allow,
+ * from an allow-list that sees paths relative to `prefix`.
+ */
+static MakeNotAllowedError makePureEvalNotAllowedError(CanonPath prefix)
+{
+    return [prefix{std::move(prefix)}](const CanonPath & path) -> RestrictedPathError {
+        return RestrictedPathError(
+            "access to absolute path '%1%' is forbidden in pure evaluation mode (use '--impure' to override)",
+            prefix / path);
+    };
+}
+
 EvalState::EvalState(
     const LookupPath & lookupPathFromArguments,
     ref<Store> store,
@@ -262,28 +275,56 @@ EvalState::EvalState(
     , settings{settings}
     , symbols(StaticEvalSymbols::staticSymbolTable())
     , repair(NoRepair)
-    , storeFS(makeMountedSourceAccessor({
-          {CanonPath::root, makeEmptyDirectorySourceAccessor()},
-          /* In the pure eval case, we can simply require
-             valid paths. However, in the *impure* eval
-             case this gets in the way of the union
-             mechanism, because an invalid access in the
-             upper layer will *not* be caught by the union
-             source accessor, but instead abort the entire
-             lookup.
+    , storeFS(
+          makeMountedSourceAccessor<StoreMountInfo>({
+              {
+                  CanonPath::root,
+                  {
+                      .accessor = settings.pureEval
+                          /* In pure eval mode, nothing is visible until it is
+                             mounted: `allowPath()` mounts valid store paths, and
+                             `mountInput()` mounts lazy ones. Everything else gets
+                             this error, rather than the "doesn't exist" error that
+                             an empty directory would give on its own. The store
+                             directory itself is allowed, but lists as empty, because
+                             we don't want to list store paths.
 
-             This happens when the store dir in the
-             ambient file system has a path (e.g. because
-             another Nix store there), but the relocated
-             store does not.
+                             An empty directory alone would make visible exactly
+                             the same things; the allow-list is only there for the
+                             error message, which tells the user about `--impure`.
+                             Its paths are relative to the store directory, so the
+                             message, and how they are shown, put that back in
+                             front. */
+                          ? [&] {
+                                auto accessor = AllowListSourceAccessor::create(
+                                    makeEmptyDirectorySourceAccessor(),
+                                    {},
+                                    {CanonPath::root},
+                                    makePureEvalNotAllowedError(CanonPath(store->storeDir)));
+                                accessor->setPathDisplay(store->storeDir);
+                                return accessor;
+                            }()
+                          /* Whereas in the pure eval case, we can simply require
+                             valid paths, in the *impure* eval case this would get in
+                             the way of the union mechanism. This is because an
+                             invalid access in the upper layer will *not* be caught
+                             by the union source accessor, but instead abort the
+                             entire lookup.
 
-             TODO make the various source accessors doing
-             access control all throw the same type of
-             exception, and make union source accessor
-             catch it, so we don't need to do this hack.
-           */
-          {CanonPath(store->storeDir), store->getFSAccessor(settings.pureEval)},
-      }))
+                             This happens when the store dir in the ambient file
+                             system has a path (e.g. because another Nix store
+                             there), but the relocated store does not.
+
+                             TODO make the various source accessors doing access
+                             control all throw the same type of exception, and make
+                             union source accessor catch it, so we don't need to do
+                             this hack.
+                           */
+                          : store->getFSAccessor(false),
+                      .info = {.lazy = false},
+                  },
+              },
+          }))
     , rootFS([&] {
         /* In pure eval mode, we provide a filesystem that only
            contains the Nix store.
@@ -309,18 +350,35 @@ EvalState::EvalState(
             "/"
 #endif
             ;
-        auto accessor = settings.pureEval ? storeFS.cast<SourceAccessor>()
-                                          : makeUnionSourceAccessor({makeFSSourceAccessor(hostRoot), storeFS});
+        auto storeAtStoreDir = makeMountedSourceAccessor({
+            {
+                CanonPath::root,
+                settings.pureEval
+                    /* Above the store directory, pure eval mode forbids
+                       everything, so that `..` out of the store gets the same
+                       error as any other absolute path. Allowing the store
+                       directory as a prefix lets its parents through. As in
+                       `storeFS`, an empty directory alone would make visible
+                       the same things; this is only for the error message. */
+                    ? AllowListSourceAccessor::create(
+                          makeEmptyDirectorySourceAccessor(),
+                          {CanonPath(store->storeDir)},
+                          {},
+                          makePureEvalNotAllowedError(CanonPath::root))
+                    : makeEmptyDirectorySourceAccessor(),
+            },
+            {CanonPath(store->storeDir), storeFS},
+        });
+        auto accessor = settings.pureEval ? storeAtStoreDir.cast<SourceAccessor>()
+                                          : makeUnionSourceAccessor({makeFSSourceAccessor(hostRoot), storeAtStoreDir});
         /* Cache positive lstat/readlink results to speed up resolveSymlinks. */
         accessor = makeCachingSourceAccessor(accessor);
 
         /* Apply access control if needed. */
-        if (settings.restrictEval || settings.pureEval)
-            accessor = AllowListSourceAccessor::create(
-                accessor, {}, {}, [&settings](const CanonPath & path) -> RestrictedPathError {
-                    auto modeInformation = settings.pureEval ? "in pure evaluation mode (use '--impure' to override)"
-                                                             : "in restricted mode";
-                    throw RestrictedPathError("access to absolute path '%1%' is forbidden %2%", path, modeInformation);
+        if (settings.restrictEval)
+            accessor =
+                AllowListSourceAccessor::create(accessor, {}, {}, [](const CanonPath & path) -> RestrictedPathError {
+                    throw RestrictedPathError("access to absolute path '%1%' is forbidden in restricted mode", path);
                 });
 
         return accessor;
@@ -479,13 +537,28 @@ AllowListSourceAccessor * EvalState::restrictedRootFS() const
 
 void EvalState::allowPath(const StorePath & storePath)
 {
-    if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
+    if (settings.pureEval) {
+        CanonPath mountPoint(storePath.to_string());
+        /* `mount()` keeps whatever is already mounted, lazily or not, so
+           don't look the store object up again just to throw it away. */
+        if (!storeFS->getMount(mountPoint)) {
+            /* A path that isn't valid (yet) stays forbidden. */
+            if (auto accessor = store->getFSAccessor(storePath))
+                storeFS->mount(std::move(mountPoint), ref{accessor}, {.lazy = false});
+        }
+    }
+    allowPathRestricted(storePath);
+}
+
+void EvalState::allowPathRestricted(const StorePath & storePath)
+{
+    if (auto * rootFS2 = restrictedRootFS())
         rootFS2->allowPrefix(CanonPath(store->printStorePath(storePath)));
 }
 
 void EvalState::allowClosure(const StorePath & storePath)
 {
-    if (!rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
+    if (!settings.pureEval && !settings.restrictEval)
         return;
 
     StorePathSet closure;
