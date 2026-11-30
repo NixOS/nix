@@ -396,8 +396,8 @@ EvalState::EvalState(
             lookupPath.elements.emplace_back(LookupPath::Elem{i});
         }
         /* $NIX_PATH overriding regular settings is implemented as a hack in `initGC()` */
-        for (auto & i : settings.nixPath.get()) {
-            lookupPath.elements.emplace_back(LookupPath::Elem::parse(i, isHookScheme));
+        for (auto & i : settings.nixPath.get().elements) {
+            lookupPath.elements.emplace_back(i);
         }
         if (!settings.restrictEval) {
             for (auto & i : EvalSettings::getDefaultNixPath()) {

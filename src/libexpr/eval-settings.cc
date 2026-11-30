@@ -5,10 +5,49 @@
 #include "nix/expr/eval.hh"
 #include "nix/expr/eval-settings.hh"
 #include "nix/expr/search-path.hh"
+#include "nix/util/config-impl.hh"
+#include "nix/util/abstract-setting-to-json.hh"
+
+#include <nlohmann/json.hpp>
 
 namespace nix {
 
 void EvalSettings::anchor() {}
+
+template<>
+LookupPath BaseSetting<LookupPath>::parse(const std::string & str) const
+{
+    return LookupPath::parse(tokenizeString<Strings>(str), [](std::string_view) { return false; });
+}
+
+template<>
+std::string BaseSetting<LookupPath>::to_string() const
+{
+    return concatStringsSep(" ", value.elements | std::views::transform([](const auto & elem) {
+                                     return elem.to_string();
+                                 }) | std::ranges::to<Strings>());
+}
+
+template<>
+void BaseSetting<LookupPath>::appendOrSet(LookupPath newValue, bool append)
+{
+    if (!append)
+        value.elements.clear();
+    value.elements.splice(value.elements.end(), newValue.elements);
+}
+
+static void to_json(nlohmann::json & json, const LookupPath & lookupPath)
+{
+    json = lookupPath.elements | std::views::transform([](const auto & elem) { return elem.to_string(); })
+           | std::ranges::to<Strings>();
+}
+
+template class BaseSetting<LookupPath>;
+
+LookupPath LookupPathSetting::parse(const std::string & str) const
+{
+    return LookupPath::parse(tokenizeString<Strings>(str), isHookScheme);
+}
 
 void DeprecatedWarnSetting::assign(const bool & v)
 {
