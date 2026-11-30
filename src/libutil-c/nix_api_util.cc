@@ -69,7 +69,7 @@ nix_err nix_set_err_msg(nix_c_context * context, nix_err err, const char * msg) 
     if (context == nullptr) {
         nix::panic(
             nix::fmt(
-                "nix_set_err_msg called without context with error code %d% and error message %s",
+                "nix_set_err_msg called without context with error code %d and error message %s",
                 std::to_underlying(err),
                 msg));
     }

@@ -102,7 +102,7 @@ PeerInfo getPeerInfo(Descriptor remote)
                     options.activationName,
                     Uncolored(options.activationName));
 
-            throw Error("no sockets to listen on", options.activationName);
+            throw Error("no sockets to listen on");
         }
     }
 
