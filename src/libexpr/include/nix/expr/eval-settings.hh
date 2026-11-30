@@ -91,8 +91,6 @@ public:
 
     static Strings getDefaultNixPath();
 
-    static bool isPseudoUrl(std::string_view s);
-
     /**
      * Split `$NIX_PATH` into its entries.
      *
@@ -109,9 +107,13 @@ public:
      */
     Strings parseNixPath(const std::string & s) const;
 
-    static std::string resolvePseudoUrl(std::string_view url);
-
     LookupPathHooks lookupPathHooks;
+
+    /**
+     * Whether `scheme` has a hook in `lookupPathHooks`, for parsing
+     * lookup path entries (see `LookupPath::Path::parse()`).
+     */
+    bool isLookupPathHookScheme(std::string_view scheme) const;
 
     std::vector<PrimOp> extraPrimOps;
 

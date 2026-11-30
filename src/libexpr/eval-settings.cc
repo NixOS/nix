@@ -4,6 +4,7 @@
 #include "nix/store/profiles.hh"
 #include "nix/expr/eval.hh"
 #include "nix/expr/eval-settings.hh"
+#include "nix/expr/search-path.hh"
 
 namespace nix {
 
@@ -55,8 +56,8 @@ static Strings splitNixPath(const std::string & s, fun<bool(std::string_view)> i
 
         if (*p == ':') {
             auto prefix = std::string(start2, s.end());
-            auto scheme = std::string_view(prefix).substr(0, prefix.find(':'));
-            if (EvalSettings::isPseudoUrl(prefix) || isHookScheme(scheme)) {
+            if (!std::holds_alternative<LookupPath::Path::PlainPath>(
+                    LookupPath::Path::parse(prefix, isHookScheme).raw)) {
                 ++p;
                 while (p != s.end() && *p != ':')
                     ++p;
@@ -80,7 +81,12 @@ Strings EvalSettings::parseNixPath(const std::string & s, std::initializer_list<
 
 Strings EvalSettings::parseNixPath(const std::string & s) const
 {
-    return splitNixPath(s, [&](std::string_view scheme) { return lookupPathHooks.contains(scheme); });
+    return splitNixPath(s, [&](std::string_view scheme) { return isLookupPathHookScheme(scheme); });
+}
+
+bool EvalSettings::isLookupPathHookScheme(std::string_view scheme) const
+{
+    return lookupPathHooks.contains(scheme);
 }
 
 EvalSettings::EvalSettings(bool & readOnlyMode, EvalSettings::LookupPathHooks lookupPathHooks)
@@ -118,26 +124,6 @@ Strings EvalSettings::getDefaultNixPath()
     add(rootChannelsDir(profilesDirOpts));
 
     return res;
-}
-
-bool EvalSettings::isPseudoUrl(std::string_view s)
-{
-    if (s.compare(0, 8, "channel:") == 0)
-        return true;
-    size_t pos = s.find("://");
-    if (pos == std::string::npos)
-        return false;
-    std::string scheme(s, 0, pos);
-    return scheme == "http" || scheme == "https" || scheme == "file" || scheme == "channel" || scheme == "git"
-           || scheme == "s3" || scheme == "ssh";
-}
-
-std::string EvalSettings::resolvePseudoUrl(std::string_view url)
-{
-    if (hasPrefix(url, "channel:"))
-        return "https://channels.nixos.org/" + std::string(url.substr(8)) + "/nixexprs.tar.xz";
-    else
-        return std::string(url);
 }
 
 const std::string & EvalSettings::getCurrentSystem() const
