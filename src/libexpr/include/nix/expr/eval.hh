@@ -582,9 +582,11 @@ private:
         const ref<boost::concurrent_flat_map<CanonPath, std::optional<SourcePath>>> resolvedPaths;
     };
 
-    const ref<
-        boost::
-            concurrent_flat_map<std::string, std::shared_ptr<LookupPathResolvedState>, StringViewHash, std::equal_to<>>>
+    const ref<boost::concurrent_flat_map<
+        LookupPath::Path,
+        std::shared_ptr<LookupPathResolvedState>,
+        std::hash<LookupPath::Path>,
+        std::equal_to<LookupPath::Path>>>
         lookupPathResolved;
 
 public:

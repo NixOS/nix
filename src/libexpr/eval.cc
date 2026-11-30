@@ -391,16 +391,17 @@ EvalState::EvalState(
     /* Construct the Nix expression search path. */
     assert(lookupPath.elements.empty());
     if (!settings.pureEval) {
+        auto isHookScheme = [&](std::string_view scheme) { return settings.isLookupPathHookScheme(scheme); };
         for (auto & i : lookupPathFromArguments.elements) {
             lookupPath.elements.emplace_back(LookupPath::Elem{i});
         }
         /* $NIX_PATH overriding regular settings is implemented as a hack in `initGC()` */
         for (auto & i : settings.nixPath.get()) {
-            lookupPath.elements.emplace_back(LookupPath::Elem::parse(i));
+            lookupPath.elements.emplace_back(LookupPath::Elem::parse(i, isHookScheme));
         }
         if (!settings.restrictEval) {
             for (auto & i : EvalSettings::getDefaultNixPath()) {
-                lookupPath.elements.emplace_back(LookupPath::Elem::parse(i));
+                lookupPath.elements.emplace_back(LookupPath::Elem::parse(i, isHookScheme));
             }
         }
     }
@@ -3412,72 +3413,77 @@ SourcePath EvalState::findFile(const LookupPath & lookupPath, const std::string_
 std::shared_ptr<EvalState::LookupPathResolvedState>
 EvalState::resolveLookupPathPath(const LookupPath::Path & value0, bool initAccessControl)
 {
-    auto & value = value0.s;
-    if (auto cached = getConcurrent(*lookupPathResolved, value))
+    if (auto cached = getConcurrent(*lookupPathResolved, value0))
         return *cached;
 
-    auto finish = [&](std::optional<SourcePath> maybePath) {
-        std::shared_ptr<LookupPathResolvedState> res;
-        if (maybePath) {
-            debug("resolved search path element '%s' to '%s'", value, *maybePath);
-            res = std::make_shared<LookupPathResolvedState>(
-                *maybePath, make_ref<decltype(LookupPathResolvedState::resolvedPaths)::element_type>());
-        } else {
-            debug("failed to resolve search path element '%s'", value);
-        }
-        lookupPathResolved->emplace(std::string(value), res);
-        return res;
-    };
-
-    if (EvalSettings::isPseudoUrl(value)) {
-        try {
-            auto accessor = fetchers::downloadTarball(*store, fetchSettings, EvalSettings::resolvePseudoUrl(value));
-            auto storePath = fetchToStore(fetchSettings, *store, SourcePath(accessor), FetchMode::Copy);
-            return finish(this->storePath(storePath));
-        } catch (Error & e) {
-            logWarning({.msg = HintFmt("Nix search path entry '%1%' cannot be downloaded, ignoring", value)});
-        }
-    }
-
-    if (auto colPos = value.find(':'); colPos != value.npos) {
-        auto scheme = value.substr(0, colPos);
-        auto rest = value.substr(colPos + 1);
-        if (auto * hook = get(settings.lookupPathHooks, scheme)) {
-            auto res = (*hook)(*this, rest);
-            if (res)
-                return finish(std::move(*res));
-        }
-    }
-
-    if (auto canonPath = maybeRootCanonPath(std::filesystem::path{value}); !canonPath)
-        logWarning({.msg = HintFmt("Nix search path entry '%1%' is not on the current drive, ignoring", value)});
-    else {
-        SourcePath path{rootFS, std::move(*canonPath)};
-
-        /* Allow access to paths in the search path. */
-        if (initAccessControl) {
-            allowPathLegacy(path.path.abs());
-            if (store->isInStore(path.path.abs())) {
+    auto maybePath = std::visit(
+        overloaded{
+            [&](const LookupPath::Path::PseudoUrl & pseudoUrl) -> std::optional<SourcePath> {
                 try {
-                    allowClosure(store->toStorePath(path.path.abs()).first);
-                } catch (InvalidPath &) {
+                    auto accessor = fetchers::downloadTarball(*store, fetchSettings, pseudoUrl.url().to_string());
+                    auto storePath = fetchToStore(fetchSettings, *store, SourcePath(accessor), FetchMode::Copy);
+                    return this->storePath(storePath);
+                } catch (Error & e) {
+                    logWarning(
+                        {.msg = HintFmt(
+                             "Nix search path entry '%1%' cannot be downloaded, ignoring",
+                             pseudoUrl.url().to_string())});
+                    return std::nullopt;
                 }
-            }
-        }
+            },
+            [&](const LookupPath::Path::Hooked & hooked) -> std::optional<SourcePath> {
+                /* It was only parsed as `Hooked` because of this hook. */
+                auto * hook = get(settings.lookupPathHooks, hooked.scheme);
+                assert(hook);
+                return (*hook)(*this, hooked.rest);
+            },
+            [&](const LookupPath::Path::PlainPath & plainPath) -> std::optional<SourcePath> {
+                auto canonPath = maybeRootCanonPath(plainPath.path);
+                if (!canonPath) {
+                    logWarning(
+                        {.msg = HintFmt(
+                             "Nix search path entry %1% is not on the current drive, ignoring",
+                             PathFmt(plainPath.path))});
+                    return std::nullopt;
+                }
+                SourcePath path{rootFS, std::move(*canonPath)};
 
-        if (path.resolveSymlinks().pathExists())
-            return finish(std::move(path));
-        else {
-            // Backward compatibility hack: throw an exception if access
-            // to this path is not allowed.
-            if (auto accessor = path.accessor.dynamic_pointer_cast<FilteringSourceAccessor>())
-                accessor->checkAccess(path.path);
+                /* Allow access to paths in the search path. */
+                if (initAccessControl) {
+                    allowPathLegacy(path.path.abs());
+                    if (store->isInStore(path.path.abs())) {
+                        try {
+                            allowClosure(store->toStorePath(path.path.abs()).first);
+                        } catch (InvalidPath &) {
+                        }
+                    }
+                }
 
-            logWarning({.msg = HintFmt("Nix search path entry '%1%' does not exist, ignoring", value)});
-        }
+                if (path.resolveSymlinks().pathExists())
+                    return path;
+
+                // Backward compatibility hack: throw an exception if access
+                // to this path is not allowed.
+                if (auto accessor = path.accessor.dynamic_pointer_cast<FilteringSourceAccessor>())
+                    accessor->checkAccess(path.path);
+
+                logWarning(
+                    {.msg = HintFmt("Nix search path entry %1% does not exist, ignoring", PathFmt(plainPath.path))});
+                return std::nullopt;
+            },
+        },
+        value0.raw);
+
+    std::shared_ptr<LookupPathResolvedState> res;
+    if (maybePath) {
+        debug("resolved search path element to '%s'", *maybePath);
+        res = std::make_shared<LookupPathResolvedState>(
+            *maybePath, make_ref<decltype(LookupPathResolvedState::resolvedPaths)::element_type>());
+    } else {
+        debug("failed to resolve search path element");
     }
-
-    return finish(std::nullopt);
+    lookupPathResolved->emplace(value0, res);
+    return res;
 }
 
 Expr * EvalState::parse(
