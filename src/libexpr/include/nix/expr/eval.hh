@@ -724,8 +724,7 @@ public:
      *
      * If it is not found, return `nullptr`.
      */
-    std::shared_ptr<LookupPathResolvedState>
-    resolveLookupPathPath(const LookupPath::Path & elem, bool initAccessControl = false);
+    std::shared_ptr<LookupPathResolvedState> resolveLookupPathPath(const LookupPath::Path & elem);
 
     /**
      * Evaluate an expression to normal form

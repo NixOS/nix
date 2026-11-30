@@ -407,10 +407,27 @@ EvalState::EvalState(
         }
     }
 
-    /* Allow access to all paths in the search path. */
-    if (rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-        for (auto & i : lookupPath.elements)
-            resolveLookupPathPath(i.path, true);
+    /* Allow access to all paths in the search path. Only for
+       restricted mode: pure eval only allows store paths, never
+       arbitrary paths. Only plain paths get access here; the other
+       kinds of entry are resolved lazily, when looked up. */
+    if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
+        for (auto & i : lookupPath.elements) {
+            if (auto * plainPath = std::get_if<LookupPath::Path::PlainPath>(&i.path.raw)) {
+                /* As when it is looked up: not on the current drive,
+                   it can't be reached, so there is nothing to allow. */
+                auto path = maybeRootCanonPath(plainPath->path);
+                if (!path)
+                    continue;
+                rootFS2->allowPrefix(*path);
+                if (store->isInStore(path->abs())) {
+                    try {
+                        allowClosure(store->toStorePath(path->abs()).first);
+                    } catch (InvalidPath &) {
+                    }
+                }
+            }
+        }
 
     corepkgsFS->addFile(
         CanonPath("fetchurl.nix"),
@@ -3428,8 +3445,7 @@ SourcePath EvalState::findFile(const LookupPath & lookupPath, const std::string_
         .debugThrow();
 }
 
-std::shared_ptr<EvalState::LookupPathResolvedState>
-EvalState::resolveLookupPathPath(const LookupPath::Path & value0, bool initAccessControl)
+std::shared_ptr<EvalState::LookupPathResolvedState> EvalState::resolveLookupPathPath(const LookupPath::Path & value0)
 {
     if (auto cached = getConcurrent(*lookupPathResolved, value0))
         return *cached;
@@ -3465,20 +3481,6 @@ EvalState::resolveLookupPathPath(const LookupPath::Path & value0, bool initAcces
                     return std::nullopt;
                 }
                 SourcePath path{rootFS, std::move(*canonPath)};
-
-                /* Allow access to paths in the search path. */
-                if (initAccessControl) {
-                    /* Only for restricted mode: pure eval only allows store
-                       paths, never arbitrary paths. */
-                    if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-                        rootFS2->allowPrefix(path.path);
-                    if (store->isInStore(path.path.abs())) {
-                        try {
-                            allowClosure(store->toStorePath(path.path.abs()).first);
-                        } catch (InvalidPath &) {
-                        }
-                    }
-                }
 
                 if (path.resolveSymlinks().pathExists())
                     return path;
