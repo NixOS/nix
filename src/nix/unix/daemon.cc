@@ -17,10 +17,12 @@
 #include "nix/cmd/legacy.hh"
 #include "nix/cmd/unix-socket-server.hh"
 #include "nix/store/daemon.hh"
-#include "man-pages.hh"
 #include "nix/util/socket.hh"
 #include "nix/util/current-process.hh"
 #include "nix/util/system-error.hh"
+
+#include "man-pages.hh"
+#include "stdio-descriptors-private.hh"
 
 #include <algorithm>
 #include <climits>
@@ -531,16 +533,7 @@ static void forwardStdioConnection(RemoteStore & store)
  */
 static void processStdioConnection(ref<Store> store, TrustedFlag trustClient)
 {
-    AutoCloseFD nullFd = openNullFD();
-    /* Move these out of the way first. */
-    AutoCloseFD fromFd = dupDescriptor(getStandardInput());
-    AutoCloseFD toFd = dupDescriptor(getStandardOutput());
-    /* Now point stdin/stdout to /dev/null. */
-    for (Descriptor fd : {getStandardInput(), getStandardOutput()}) {
-        if (::dup2(nullFd.get(), fd) == -1)
-            throw SysError("redirecting stdio descriptors to '/dev/null'");
-    }
-    nullFd.close();
+    auto [fromFd, toFd] = takeStdioDescriptors();
     processConnection(
         store, FdSource(fromFd.get()), FdSink(toFd.get()), trustClient, daemon::RecursiveFlag::NotRecursive);
 }
