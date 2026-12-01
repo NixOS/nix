@@ -29,6 +29,8 @@ md5sum`.
 
 # Options
 
+Common options are documented in [Common Options](@docroot@/command-ref/opt-common.md).
+
 - `--flat`
 
   Print the cryptographic hash of the contents of each regular file *path*.

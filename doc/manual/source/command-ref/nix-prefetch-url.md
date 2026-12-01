@@ -39,6 +39,8 @@ the path of the downloaded file in the Nix store is also printed.
 
 # Options
 
+Common options are documented in [Common Options](@docroot@/command-ref/opt-common.md).
+
 - `--type` *hashAlgo*
 
   Use the specified cryptographic hash algorithm,
