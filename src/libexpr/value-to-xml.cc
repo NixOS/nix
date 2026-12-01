@@ -41,8 +41,6 @@ static void showAttrs(
     NixStringContext & context,
     StringSet & drvsSeen)
 {
-    StringSet names;
-
     for (auto & a : attrs.lexicographicOrder(state.symbols)) {
         XMLAttrs xmlAttrs;
         xmlAttrs["name"] = state.symbols[a->name];
