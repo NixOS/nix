@@ -2169,6 +2169,32 @@ static RegisterPrimOp primop_dirOf({
     .impl = prim_dirOf,
 });
 
+/* Return the canonical (absolute, symlink-resolved) form of a path,
+   similar to the `realpath` command. */
+static void prim_canonicalPath(EvalState & state, CallSite callSite, Value * const * args, Value & v)
+{
+    NixStringContext context;
+    auto path = state.coerceToPath(
+        noPos, *args[0], context, "while evaluating the first argument passed to builtins.canonicalPath");
+
+    /* Resolve `.` and `..` components lexically, then follow symlinks in
+       the result to produce a canonical path with no symlinks or `.`/`..`
+       components. */
+    auto resolved = path.resolveSymlinks(SymlinkResolution::Full);
+    v.mkString(resolved.path.abs(), context, state.mem);
+}
+
+static RegisterPrimOp primop_canonicalPath({
+    .name = "__canonicalPath",
+    .args = {"path"},
+    .doc = R"(
+      Return the canonical (absolute, with all symbolic links resolved and
+      `.`/`..` components removed) form of the path *path*. This is similar
+      to the behaviour of the GNU `realpath` command.
+    )",
+    .impl = prim_canonicalPath,
+});
+
 /* Return the contents of a file as a string. */
 static void prim_readFile(EvalState & state, CallSite callSite, Value * const * args, Value & v)
 {
