@@ -14,6 +14,10 @@ static XMLAttrs singletonAttrs(const std::string & name, std::string_view value)
     return attrs;
 }
 
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static void printValueAsXML(
     EvalState & state,
     bool strict,
@@ -32,6 +36,10 @@ static void posToXML(EvalState & state, XMLAttrs & xmlAttrs, const Pos & pos)
     xmlAttrs["column"] = fmt("%1%", pos.column);
 }
 
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static XMLOpenElement openAttrElement(EvalState & state, bool location, XMLWriter & doc, const Attr & a)
 {
     XMLAttrs xmlAttrs;
@@ -50,6 +58,10 @@ static XMLOpenElement openAttrElement(EvalState & state, bool location, XMLWrite
  * one that is in `drvsSeen` already. Otherwise the function adds the
  * `drvPath` to `drvsSeen`.
  */
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static XMLOpenElement
 openDerivationElement(EvalState & state, bool strict, Value & v, XMLWriter & doc, StringSet & drvsSeen, bool & repeated)
 {
@@ -77,6 +89,10 @@ openDerivationElement(EvalState & state, bool strict, Value & v, XMLWriter & doc
     return XMLOpenElement(doc, "derivation", xmlAttrs);
 }
 
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static void writeAttrsAsXML(
     EvalState & state,
     bool strict,
@@ -101,6 +117,10 @@ static void writeAttrsAsXML(
     }
 }
 
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static void writeListAsXML(
     EvalState & state,
     bool strict,
@@ -119,6 +139,10 @@ static void writeListAsXML(
 /**
  * `v` is not an attribute set or a list.
  */
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static void writeLeafAsXML(
     EvalState & state,
     bool strict,
@@ -209,6 +233,10 @@ static void writeLeafAsXML(
     }
 }
 
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static void printValueAsXML(
     EvalState & state,
     bool strict,
