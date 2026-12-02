@@ -77,16 +77,25 @@ openDerivationElement(EvalState & state, bool strict, Value & v, XMLWriter & doc
     return XMLOpenElement(doc, "derivation", xmlAttrs);
 }
 
-static void showAttrs(
+static void writeAttrsAsXML(
     EvalState & state,
     bool strict,
     bool location,
-    const Bindings & attrs,
+    Value & v,
     XMLWriter & doc,
     NixStringContext & context,
     StringSet & drvsSeen)
 {
-    for (auto & a : attrs.lexicographicOrder(state.symbols)) {
+    bool repeated = false;
+    XMLOpenElement element = state.isDerivation(v) ? openDerivationElement(state, strict, v, doc, drvsSeen, repeated)
+                                                   : XMLOpenElement(doc, "attrs");
+
+    if (repeated) {
+        doc.writeEmptyElement("repeated");
+        return;
+    }
+
+    for (auto & a : v.attrs()->lexicographicOrder(state.symbols)) {
         XMLOpenElement _ = openAttrElement(state, location, doc, *a);
         printValueAsXML(state, strict, location, *a->value, doc, context, drvsSeen, a->pos);
     }
@@ -143,20 +152,7 @@ static void printValueAsXML(
         break;
 
     case nAttrs:
-        if (state.isDerivation(v)) {
-            bool repeated;
-            XMLOpenElement _ = openDerivationElement(state, strict, v, doc, drvsSeen, repeated);
-            if (repeated)
-                doc.writeEmptyElement("repeated");
-            else
-                showAttrs(state, strict, location, *v.attrs(), doc, context, drvsSeen);
-        }
-
-        else {
-            XMLOpenElement _(doc, "attrs");
-            showAttrs(state, strict, location, *v.attrs(), doc, context, drvsSeen);
-        }
-
+        writeAttrsAsXML(state, strict, location, v, doc, context, drvsSeen);
         break;
 
     case nList: {
