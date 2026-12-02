@@ -41,6 +41,9 @@ struct Signature
     auto operator<=>(const Signature &) const = default;
 };
 
+extern template std::set<Signature> Signature::parseMany(const Strings &);
+extern template std::set<Signature> Signature::parseMany(const StringSet &);
+
 struct Key
 {
     std::string name;
