@@ -83,6 +83,8 @@ bool Hash::operator==(const Hash & h2) const noexcept
 {
     if (hashSize != h2.hashSize)
         return false;
+    if (algo != h2.algo)
+        return false;
     for (unsigned int i = 0; i < hashSize; i++)
         if (hash[i] != h2.hash[i])
             return false;

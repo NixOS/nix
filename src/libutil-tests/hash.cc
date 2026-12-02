@@ -30,6 +30,14 @@ struct BLAKE3HashTest : virtual HashTest
     }
 };
 
+TEST_F(BLAKE3HashTest, comparisonWorks)
+{
+    /* Hash algorithm is taken into account. */
+    ASSERT_NE(Hash(HashAlgorithm::BLAKE3, mockXpSettings), Hash(HashAlgorithm::SHA256, mockXpSettings));
+    /* Sanity check. */
+    ASSERT_EQ(Hash::dummy, Hash::dummy);
+}
+
 /* ----------------------------------------------------------------------------
  * hashString
  * --------------------------------------------------------------------------*/
