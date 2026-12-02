@@ -303,16 +303,25 @@ union Hash::Ctx
 
 static void start(HashAlgorithm ha, Hash::Ctx & ctx)
 {
-    if (ha == HashAlgorithm::BLAKE3)
+    switch (ha) {
+    case HashAlgorithm::BLAKE3:
         blake3_hasher_init(&ctx.blake3);
-    else if (ha == HashAlgorithm::MD5)
+        break;
+    case HashAlgorithm::MD5:
         MD5_Init(&ctx.md5);
-    else if (ha == HashAlgorithm::SHA1)
+        break;
+    case HashAlgorithm::SHA1:
         SHA1_Init(&ctx.sha1);
-    else if (ha == HashAlgorithm::SHA256)
+        break;
+    case HashAlgorithm::SHA256:
         SHA256_Init(&ctx.sha256);
-    else if (ha == HashAlgorithm::SHA512)
+        break;
+    case HashAlgorithm::SHA512:
         SHA512_Init(&ctx.sha512);
+        break;
+    default:
+        unreachable();
+    }
 }
 
 // BLAKE3 data size threshold beyond which parallel hashing with TBB is likely faster.
@@ -338,30 +347,48 @@ void blake3_hasher_update_with_heuristics(blake3_hasher * blake3, std::string_vi
 
 static void update(HashAlgorithm ha, Hash::Ctx & ctx, std::string_view data)
 {
-    if (ha == HashAlgorithm::BLAKE3)
+    switch (ha) {
+    case HashAlgorithm::BLAKE3:
         blake3_hasher_update_with_heuristics(&ctx.blake3, data);
-    else if (ha == HashAlgorithm::MD5)
+        break;
+    case HashAlgorithm::MD5:
         MD5_Update(&ctx.md5, data.data(), data.size());
-    else if (ha == HashAlgorithm::SHA1)
+        break;
+    case HashAlgorithm::SHA1:
         SHA1_Update(&ctx.sha1, data.data(), data.size());
-    else if (ha == HashAlgorithm::SHA256)
+        break;
+    case HashAlgorithm::SHA256:
         SHA256_Update(&ctx.sha256, data.data(), data.size());
-    else if (ha == HashAlgorithm::SHA512)
+        break;
+    case HashAlgorithm::SHA512:
         SHA512_Update(&ctx.sha512, data.data(), data.size());
+        break;
+    default:
+        unreachable();
+    }
 }
 
 static void finish(HashAlgorithm ha, Hash::Ctx & ctx, unsigned char * hash)
 {
-    if (ha == HashAlgorithm::BLAKE3)
+    switch (ha) {
+    case HashAlgorithm::BLAKE3:
         blake3_hasher_finalize(&ctx.blake3, hash, BLAKE3_OUT_LEN);
-    else if (ha == HashAlgorithm::MD5)
+        break;
+    case HashAlgorithm::MD5:
         MD5_Final(hash, &ctx.md5);
-    else if (ha == HashAlgorithm::SHA1)
+        break;
+    case HashAlgorithm::SHA1:
         SHA1_Final(hash, &ctx.sha1);
-    else if (ha == HashAlgorithm::SHA256)
+        break;
+    case HashAlgorithm::SHA256:
         SHA256_Final(hash, &ctx.sha256);
-    else if (ha == HashAlgorithm::SHA512)
+        break;
+    case HashAlgorithm::SHA512:
         SHA512_Final(hash, &ctx.sha512);
+        break;
+    default:
+        unreachable();
+    }
 }
 
 Hash hashString(HashAlgorithm ha, std::string_view s, const ExperimentalFeatureSettings & xpSettings)
@@ -464,9 +491,7 @@ std::string_view printHashFormat(HashFormat HashFormat)
     case HashFormat::SRI:
         return "sri";
     default:
-        // illegal hash base enum value internally, as opposed to external input
-        // which should be validated with nice error message.
-        assert(false);
+        unreachable();
     }
 }
 
@@ -510,9 +535,7 @@ std::string_view printHashAlgo(HashAlgorithm ha)
     case HashAlgorithm::SHA512:
         return "sha512";
     default:
-        // illegal hash type enum value internally, as opposed to external input
-        // which should be validated with nice error message.
-        assert(false);
+        unreachable();
     }
 }
 
