@@ -1,5 +1,3 @@
-#include <cstring>
-
 #include <blake3.h>
 #include <openssl/crypto.h>
 #include <openssl/md5.h>
@@ -15,6 +13,8 @@
 #include "nix/util/base-nix-32.hh"
 #include "nix/util/json-utils.hh"
 #include "nix/util/logging.hh"
+
+#include <cstring>
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -85,20 +85,15 @@ bool Hash::operator==(const Hash & h2) const noexcept
         return false;
     if (algo != h2.algo)
         return false;
-    for (unsigned int i = 0; i < hashSize; i++)
-        if (hash[i] != h2.hash[i])
-            return false;
-    return true;
+    return std::memcmp(hash, h2.hash, hashSize) == 0;
 }
 
 std::strong_ordering Hash::operator<=>(const Hash & h) const noexcept
 {
     if (auto cmp = hashSize <=> h.hashSize; cmp != 0)
         return cmp;
-    for (unsigned int i = 0; i < hashSize; i++) {
-        if (auto cmp = hash[i] <=> h.hash[i]; cmp != 0)
-            return cmp;
-    }
+    if (auto cmp = std::memcmp(hash, h.hash, hashSize); cmp != 0)
+        return cmp <=> 0;
     if (auto cmp = algo <=> h.algo; cmp != 0)
         return cmp;
     return std::strong_ordering::equivalent;
