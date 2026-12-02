@@ -101,6 +101,21 @@ static void writeAttrsAsXML(
     }
 }
 
+static void writeListAsXML(
+    EvalState & state,
+    bool strict,
+    bool location,
+    Value & v,
+    XMLWriter & doc,
+    NixStringContext & context,
+    StringSet & drvsSeen,
+    const PosIdx pos)
+{
+    XMLOpenElement _(doc, "list");
+    for (auto v2 : v.listView())
+        printValueAsXML(state, strict, location, *v2, doc, context, drvsSeen, pos);
+}
+
 static void printValueAsXML(
     EvalState & state,
     bool strict,
@@ -155,12 +170,9 @@ static void printValueAsXML(
         writeAttrsAsXML(state, strict, location, v, doc, context, drvsSeen);
         break;
 
-    case nList: {
-        XMLOpenElement _(doc, "list");
-        for (auto v2 : v.listView())
-            printValueAsXML(state, strict, location, *v2, doc, context, drvsSeen, pos);
+    case nList:
+        writeListAsXML(state, strict, location, v, doc, context, drvsSeen, pos);
         break;
-    }
 
     case nFunction: {
         if (!v.isLambda()) {
