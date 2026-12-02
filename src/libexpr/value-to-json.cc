@@ -9,6 +9,11 @@
 namespace nix {
 using json = nlohmann::json;
 
+static void addAttrTrace(EvalState & state, Error & e, const Attr & a)
+{
+    e.addTrace(state.positions[a.pos], HintFmt("while evaluating attribute '%1%'", state.symbols[a.name]));
+}
+
 // TODO: rename. It doesn't print.
 json printValueAsJSON(
     EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
@@ -68,9 +73,7 @@ json printValueAsJSON(
                             state.symbols[a->name],
                             printValueAsJSON(state, strict, *a->value, a->pos, context, copyToStore));
                     } catch (Error & e) {
-                        e.addTrace(
-                            state.positions[a->pos],
-                            HintFmt("while evaluating attribute '%1%'", state.symbols[a->name]));
+                        addAttrTrace(state, e, *a);
                         throw;
                     }
                 }
