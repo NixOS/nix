@@ -19,6 +19,23 @@ static void addListElementTrace(EvalState & state, Error & e, const PosIdx pos, 
     e.addTrace(state.positions[pos], HintFmt("while evaluating list element at index %1%", i));
 }
 
+static json
+listToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
+{
+    json out = json::array();
+    int i = 0;
+    for (auto elem : v.listView()) {
+        try {
+            out.push_back(printValueAsJSON(state, strict, *elem, pos, context, copyToStore));
+        } catch (Error & e) {
+            addListElementTrace(state, e, pos, i);
+            throw;
+        }
+        i++;
+    }
+    return out;
+}
+
 // TODO: rename. It doesn't print.
 json printValueAsJSON(
     EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
@@ -87,20 +104,9 @@ json printValueAsJSON(
         break;
     }
 
-    case nList: {
-        out = json::array();
-        int i = 0;
-        for (auto elem : v.listView()) {
-            try {
-                out.push_back(printValueAsJSON(state, strict, *elem, pos, context, copyToStore));
-            } catch (Error & e) {
-                addListElementTrace(state, e, pos, i);
-                throw;
-            }
-            i++;
-        }
+    case nList:
+        out = listToJSON(state, strict, v, pos, context, copyToStore);
         break;
-    }
 
     case nExternal:
         return v.external()->printValueAsJSON(state, strict, context, copyToStore);
