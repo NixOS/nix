@@ -228,11 +228,17 @@ void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, std::string_vi
 void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, FormatString<1> fs, Value & v);
 
 /**
- * Follow the `__toString` and `outPath` attributes of `v`. `v` must be forced.
+ * The slow path of `EvalState::peelToStringOutPath`: follow the `__toString`
+ * and `outPath` attributes of `v`. `v` must be forced.
  */
 template<typename Cb>
-std::invoke_result_t<Cb, Value *, bool>
-peel(EvalState & state, const PosIdx pos, Value & v, bool checkToStringReturn, bool cameThroughToString, Cb && cb)
+/* Not inlined, so that `EvalState::peelToStringOutPath` can be inlined into
+   recursive functions like `printValueAsJSON` without wasting stack space in
+   that recursive function when the value has nothing to peel.
+   See "Stack frames of recursive functions" at `EvalState::addCallDepth`. */
+[[gnu::noinline]]
+std::invoke_result_t<Cb, Value *, bool> peelSlowPath(
+    EvalState & state, const PosIdx pos, Value & v, bool checkToStringReturn, bool cameThroughToString, Cb && cb)
 {
     auto vType = v.type();
     if (vType != nAttrs) {
@@ -259,7 +265,8 @@ peel(EvalState & state, const PosIdx pos, Value & v, bool checkToStringReturn, b
         try {
             auto _level = state.addCallDepth(pos);
             state.forceValue(v1, i->pos);
-            return peel(state, i->pos, v1, checkToStringReturn, /*cameThroughToString=*/true, std::forward<Cb>(cb));
+            return peelSlowPath(
+                state, i->pos, v1, checkToStringReturn, /*cameThroughToString=*/true, std::forward<Cb>(cb));
         } catch (Error & e) {
             addPeelTrace(state, e, i->pos, "while %s the result of the `__toString` attribute", v1);
             throw;
@@ -269,7 +276,8 @@ peel(EvalState & state, const PosIdx pos, Value & v, bool checkToStringReturn, b
         try {
             state.forceValue(*i->value, i->pos);
             auto _level = state.addCallDepth(pos);
-            return peel(state, i->pos, *i->value, checkToStringReturn, cameThroughToString, std::forward<Cb>(cb));
+            return peelSlowPath(
+                state, i->pos, *i->value, checkToStringReturn, cameThroughToString, std::forward<Cb>(cb));
         } catch (Error & e) {
             addPeelTrace(state, e, i->pos, "while %s the `outPath` attribute", *i->value);
             throw;
@@ -290,7 +298,11 @@ std::invoke_result_t<Cb, Value *, bool>
 EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringReturn, Cb && cb)
 {
     forceValue(v, pos);
-    return detail::peel(*this, pos, v, checkToStringReturn, /*cameThroughToString=*/false, std::forward<Cb>(cb));
+    if (v.type() != nAttrs || !(v.attrs()->get(s.toString) || v.attrs()->get(s.outPath)))
+        /* Nothing to peel. */
+        return std::forward<Cb>(cb)(&v, /*cameThroughToString=*/false);
+    return detail::peelSlowPath(
+        *this, pos, v, checkToStringReturn, /*cameThroughToString=*/false, std::forward<Cb>(cb));
 }
 
 } // namespace nix
