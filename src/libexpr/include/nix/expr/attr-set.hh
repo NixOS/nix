@@ -421,6 +421,10 @@ public:
     /**
      * Returns the attributes in lexicographically sorted order.
      */
+    // Not inlined, so that the locals of this function take no space in the stack frames of its
+    // recursive callers, such as `printValueAsJSON`.
+    // See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+    [[gnu::noinline]]
     std::vector<const Attr *> lexicographicOrder(const SymbolTable & symbols) const
     {
         std::vector<const Attr *> res;
