@@ -133,12 +133,16 @@ typename PathDict::String canonPathInner(typename PathDict::StringView remaining
     typename PathDict::String result;
     result.reserve(256);
 
-    if (auto rootNameLength = PathDict::rootNameLen(remaining)) {
-        result += remaining.substr(0, rootNameLength); /* Copy drive letter verbatim. */
-        remaining.remove_prefix(rootNameLength);
-    }
-
     while (true) {
+
+        /* At the start, or after `hookComponent` restarted us at an
+           absolute path (e.g. a symlink whose target has a drive
+           letter), copy the drive letter verbatim. */
+        if (result.empty())
+            if (auto rootNameLength = PathDict::rootNameLen(remaining)) {
+                result += remaining.substr(0, rootNameLength);
+                remaining.remove_prefix(rootNameLength);
+            }
 
         /* Skip slashes. */
         while (!remaining.empty() && PathDict::isPathSep(remaining[0]))
