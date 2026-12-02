@@ -42,6 +42,41 @@ static XMLOpenElement openAttrElement(EvalState & state, bool location, XMLWrite
     return XMLOpenElement(doc, "attr", xmlAttrs);
 }
 
+/**
+ * Open the `derivation` element for the derivation `v`. With `strict`,
+ * force its `drvPath` and `outPath` first.
+ *
+ * @param[out] repeated Whether `v` lacks a non-empty `drvPath` string, or has
+ * one that is in `drvsSeen` already. Otherwise the function adds the
+ * `drvPath` to `drvsSeen`.
+ */
+static XMLOpenElement
+openDerivationElement(EvalState & state, bool strict, Value & v, XMLWriter & doc, StringSet & drvsSeen, bool & repeated)
+{
+    XMLAttrs xmlAttrs;
+
+    std::string drvPath;
+    if (auto a = v.attrs()->get(state.s.drvPath)) {
+        if (strict)
+            state.forceValue(*a->value, a->pos);
+        if (a->value->type() == nString)
+            xmlAttrs["drvPath"] = drvPath = a->value->string_view();
+    }
+
+    if (auto a = v.attrs()->get(state.s.outPath)) {
+        if (strict)
+            state.forceValue(*a->value, a->pos);
+        if (a->value->type() == nString)
+            xmlAttrs["outPath"] = a->value->string_view();
+    }
+
+    /* Decided here and not in the caller, which is on the path of the
+       recursion: `drvPath` and the insertion stay in this stack frame. */
+    repeated = drvPath == "" || !drvsSeen.insert(drvPath).second;
+
+    return XMLOpenElement(doc, "derivation", xmlAttrs);
+}
+
 static void showAttrs(
     EvalState & state,
     bool strict,
@@ -109,29 +144,12 @@ static void printValueAsXML(
 
     case nAttrs:
         if (state.isDerivation(v)) {
-            XMLAttrs xmlAttrs;
-
-            std::string drvPath;
-            if (auto a = v.attrs()->get(state.s.drvPath)) {
-                if (strict)
-                    state.forceValue(*a->value, a->pos);
-                if (a->value->type() == nString)
-                    xmlAttrs["drvPath"] = drvPath = a->value->string_view();
-            }
-
-            if (auto a = v.attrs()->get(state.s.outPath)) {
-                if (strict)
-                    state.forceValue(*a->value, a->pos);
-                if (a->value->type() == nString)
-                    xmlAttrs["outPath"] = a->value->string_view();
-            }
-
-            XMLOpenElement _(doc, "derivation", xmlAttrs);
-
-            if (drvPath != "" && drvsSeen.insert(drvPath).second)
-                showAttrs(state, strict, location, *v.attrs(), doc, context, drvsSeen);
-            else
+            bool repeated;
+            XMLOpenElement _ = openDerivationElement(state, strict, v, doc, drvsSeen, repeated);
+            if (repeated)
                 doc.writeEmptyElement("repeated");
+            else
+                showAttrs(state, strict, location, *v.attrs(), doc, context, drvsSeen);
         }
 
         else {
