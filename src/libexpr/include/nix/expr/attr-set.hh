@@ -425,17 +425,7 @@ public:
     // recursive callers, such as `printValueAsJSON`.
     // See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
     [[gnu::noinline]]
-    std::vector<const Attr *> lexicographicOrder(const SymbolTable & symbols) const
-    {
-        std::vector<const Attr *> res;
-        res.reserve(size());
-        std::ranges::transform(*this, std::back_inserter(res), [](const Attr & a) { return &a; });
-        std::ranges::sort(res, [&](const Attr * a, const Attr * b) {
-            std::string_view sa = symbols[a->name], sb = symbols[b->name];
-            return sa < sb;
-        });
-        return res;
-    }
+    std::vector<const Attr *> lexicographicOrder(const SymbolTable & symbols) const;
 
     friend class EvalMemory;
 };
