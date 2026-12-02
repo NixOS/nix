@@ -226,7 +226,10 @@ private:
 
 public:
     HashSink(HashAlgorithm ha);
-    HashSink(const HashSink & h);
+    HashSink(const HashSink & h) = delete;
+    HashSink(HashSink && h) = delete;
+    HashSink & operator=(const HashSink & h) = delete;
+    HashSink & operator=(HashSink && h) = delete;
     ~HashSink();
     void writeUnbuffered(std::string_view data) override;
     HashResult finish() override;
