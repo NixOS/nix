@@ -209,11 +209,22 @@ inline CallDepth EvalState::addCallDepth(const PosIdx pos)
 
 namespace detail {
 
-[[noreturn]]
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold, noreturn]]
 void throwToStringReturnError(EvalState & state, FormatString<2> fs, Value & v, const PosIdx pos);
 
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
 void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, std::string_view s);
 
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
 void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, FormatString<1> fs, Value & v);
 
 /**
