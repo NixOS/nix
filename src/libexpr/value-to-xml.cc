@@ -116,7 +116,10 @@ static void writeListAsXML(
         printValueAsXML(state, strict, location, *v2, doc, context, drvsSeen, pos);
 }
 
-static void printValueAsXML(
+/**
+ * `v` is not an attribute set or a list.
+ */
+static void writeLeafAsXML(
     EvalState & state,
     bool strict,
     bool location,
@@ -126,13 +129,6 @@ static void printValueAsXML(
     StringSet & drvsSeen,
     const PosIdx pos)
 {
-    checkInterrupt();
-
-    auto _level = state.addCallDepth(pos);
-
-    if (strict)
-        state.forceValue(v, pos);
-
     switch (v.type()) {
 
     case nInt:
@@ -167,12 +163,8 @@ static void printValueAsXML(
         break;
 
     case nAttrs:
-        writeAttrsAsXML(state, strict, location, v, doc, context, drvsSeen);
-        break;
-
     case nList:
-        writeListAsXML(state, strict, location, v, doc, context, drvsSeen, pos);
-        break;
+        unreachable();
 
     case nFunction: {
         if (!v.isLambda()) {
@@ -215,6 +207,32 @@ static void printValueAsXML(
         doc.writeEmptyElement("unevaluated");
         break;
     }
+}
+
+static void printValueAsXML(
+    EvalState & state,
+    bool strict,
+    bool location,
+    Value & v,
+    XMLWriter & doc,
+    NixStringContext & context,
+    StringSet & drvsSeen,
+    const PosIdx pos)
+{
+    checkInterrupt();
+
+    auto _level = state.addCallDepth(pos);
+
+    if (strict)
+        state.forceValue(v, pos);
+
+    if (v.type() == nAttrs)
+        return writeAttrsAsXML(state, strict, location, v, doc, context, drvsSeen);
+
+    if (v.type() == nList)
+        return writeListAsXML(state, strict, location, v, doc, context, drvsSeen, pos);
+
+    writeLeafAsXML(state, strict, location, v, doc, context, drvsSeen, pos);
 }
 
 void ExternalValueBase::printValueAsXML(
