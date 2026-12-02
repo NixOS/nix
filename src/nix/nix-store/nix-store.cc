@@ -25,6 +25,7 @@
 #include "nix/store/build.hh"
 
 #include "man-pages.hh"
+#include "stdio-descriptors-private.hh"
 
 #ifndef _WIN32 // TODO implement on Windows or provide allowed-to-noop interface
 #  include "nix/util/monitor-fd.hh"
@@ -890,8 +891,9 @@ static void opServe(Strings opFlags, Strings opArgs)
     if (!opArgs.empty())
         throw UsageError("no arguments expected");
 
-    FdSource in(STDIN_FILENO);
-    FdSink out(getStandardOutput());
+    auto [fromFd, toFd] = takeStdioDescriptors();
+    FdSource in(fromFd.get());
+    FdSink out(toFd.get());
 
     /* Exchange the greeting. */
     ServeProto::Version clientVersion = ServeProto::BasicServerConnection::handshake(out, in, ServeProto::latest);
