@@ -9,6 +9,49 @@
 namespace nix {
 using json = nlohmann::json;
 
+static json
+leafToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
+{
+    switch (v.type()) {
+
+    case nInt:
+        return v.integer().value;
+
+    case nBool:
+        return v.boolean();
+
+    case nString:
+        copyContext(v, context);
+        return v.string_view();
+
+    case nPath:
+        if (copyToStore)
+            return state.store->printStorePath(state.copyPathToStore(context, v.path()));
+        else
+            return v.path().path.abs();
+
+    case nNull:
+        return nullptr;
+
+    case nExternal:
+        return v.external()->printValueAsJSON(state, strict, context, copyToStore);
+
+    case nFloat:
+        return v.fpoint();
+
+    case nAttrs:
+    case nList:
+        // `printValueAsJSON` handles these before it calls this function.
+        unreachable();
+
+    case nThunk:
+    case nFailed:
+    case nFunction:
+        state.error<TypeError>("cannot convert %1% to JSON", showType(v)).atPos(v.determinePos(pos)).debugThrow();
+    }
+    unreachable();
+}
+
 static void addAttrTrace(EvalState & state, Error & e, const Attr & a)
 {
     e.addTrace(state.positions[a.pos], HintFmt("while evaluating attribute '%1%'", state.symbols[a.name]));
@@ -47,28 +90,7 @@ json printValueAsJSON(
     if (strict)
         state.forceValue(v, pos);
 
-    switch (v.type()) {
-
-    case nInt:
-        return v.integer().value;
-
-    case nBool:
-        return v.boolean();
-
-    case nString:
-        copyContext(v, context);
-        return v.string_view();
-
-    case nPath:
-        if (copyToStore)
-            return state.store->printStorePath(state.copyPathToStore(context, v.path()));
-        else
-            return v.path().path.abs();
-
-    case nNull:
-        return nullptr;
-
-    case nAttrs:
+    if (v.type() == nAttrs)
         return state.peelToStringOutPath(
             pos, v, /*checkToStringReturn=*/true, [&](Value * peeled, bool cameThroughToString) -> json {
                 if (peeled->type() != nAttrs) {
@@ -95,21 +117,10 @@ json printValueAsJSON(
                 return obj;
             });
 
-    case nList:
+    if (v.type() == nList)
         return listToJSON(state, strict, v, pos, context, copyToStore);
 
-    case nExternal:
-        return v.external()->printValueAsJSON(state, strict, context, copyToStore);
-
-    case nFloat:
-        return v.fpoint();
-
-    case nThunk:
-    case nFailed:
-    case nFunction:
-        state.error<TypeError>("cannot convert %1% to JSON", showType(v)).atPos(v.determinePos(pos)).debugThrow();
-    }
-    unreachable();
+    return leafToJSON(state, strict, v, pos, context, copyToStore);
 }
 
 void JSONSerializationError::anchor() {}
