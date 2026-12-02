@@ -257,18 +257,15 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 
         auto handleException = [&](const std::exception & e) {
             try {
-                std::cerr << options.errorPrefix << e.what() << "\n";
-            } catch (...) {
-                /* The above code likely can't throw, but let's be safe. */
-            }
-
-            try {
                 std::rethrow_exception(std::current_exception());
             } catch (const Error & error) {
                 /* Fish out the exit code. This is used by spawnProgram to report
                    a 127 exit code for housekeeping errors to match posix_spawn. */
                 exitCode = error.info().status;
                 assert(exitCode); /* It really shouldn't be zero. */
+                logError(error.info());
+            } catch (const std::exception & e) {
+                printError(ANSI_RED "error:" ANSI_NORMAL " %s", e.what());
             } catch (...) {
             }
         };

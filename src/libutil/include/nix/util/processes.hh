@@ -115,7 +115,15 @@ void killUser(uid_t uid);
  */
 struct ProcessOptions
 {
-    std::string errorPrefix = "";
+    /**
+     * @brief (Linux-only) whether to have the process die when its parent (us) exists.
+     *
+     * Note that this makes the child receive the signal when the caller *thread* exits.
+     * Make sure that you don't spawn processes that are intended to outlive the caller
+     * thread from worker threads with this flag.
+     *
+     * Implemented on best-effort basis and ignored if not implemented.
+     */
     bool dieWithParent = true;
     /**
      * use clone() with the specified flags (Linux only)
@@ -160,6 +168,10 @@ struct SpawnOptions
     std::optional<OsStringMap> environment;
     /**
      * @brief (Linux-only) whether to have the process die when its parent (us) exists.
+     *
+     * Note that this makes the child receive the signal when the caller *thread* exits.
+     * Make sure that you don't spawn processes that are intended to outlive the caller
+     * thread from worker threads with this flag.
      *
      * Implemented on best-effort basis and ignored if not implemented.
      */
