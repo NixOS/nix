@@ -47,36 +47,29 @@ json printValueAsJSON(
     if (strict)
         state.forceValue(v, pos);
 
-    json out;
-
     switch (v.type()) {
 
     case nInt:
-        out = v.integer().value;
-        break;
+        return v.integer().value;
 
     case nBool:
-        out = v.boolean();
-        break;
+        return v.boolean();
 
     case nString:
         copyContext(v, context);
-        out = v.string_view();
-        break;
+        return v.string_view();
 
     case nPath:
         if (copyToStore)
-            out = state.store->printStorePath(state.copyPathToStore(context, v.path()));
+            return state.store->printStorePath(state.copyPathToStore(context, v.path()));
         else
-            out = v.path().path.abs();
-        break;
+            return v.path().path.abs();
 
     case nNull:
-        // already initialized as null
-        break;
+        return nullptr;
 
-    case nAttrs: {
-        out = state.peelToStringOutPath(
+    case nAttrs:
+        return state.peelToStringOutPath(
             pos, v, /*checkToStringReturn=*/true, [&](Value * peeled, bool cameThroughToString) -> json {
                 if (peeled->type() != nAttrs) {
                     // Historical quirk preserved here for reproducibility:
@@ -101,27 +94,22 @@ json printValueAsJSON(
                 }
                 return obj;
             });
-        break;
-    }
 
     case nList:
-        out = listToJSON(state, strict, v, pos, context, copyToStore);
-        break;
+        return listToJSON(state, strict, v, pos, context, copyToStore);
 
     case nExternal:
         return v.external()->printValueAsJSON(state, strict, context, copyToStore);
-        break;
 
     case nFloat:
-        out = v.fpoint();
-        break;
+        return v.fpoint();
 
     case nThunk:
     case nFailed:
     case nFunction:
         state.error<TypeError>("cannot convert %1% to JSON", showType(v)).atPos(v.determinePos(pos)).debugThrow();
     }
-    return out;
+    unreachable();
 }
 
 void JSONSerializationError::anchor() {}
