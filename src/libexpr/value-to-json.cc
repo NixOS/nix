@@ -14,6 +14,11 @@ static void addAttrTrace(EvalState & state, Error & e, const Attr & a)
     e.addTrace(state.positions[a.pos], HintFmt("while evaluating attribute '%1%'", state.symbols[a.name]));
 }
 
+static void addListElementTrace(EvalState & state, Error & e, const PosIdx pos, int i)
+{
+    e.addTrace(state.positions[pos], HintFmt("while evaluating list element at index %1%", i));
+}
+
 // TODO: rename. It doesn't print.
 json printValueAsJSON(
     EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
@@ -89,7 +94,7 @@ json printValueAsJSON(
             try {
                 out.push_back(printValueAsJSON(state, strict, *elem, pos, context, copyToStore));
             } catch (Error & e) {
-                e.addTrace(state.positions[pos], HintFmt("while evaluating list element at index %1%", i));
+                addListElementTrace(state, e, pos, i);
                 throw;
             }
             i++;
