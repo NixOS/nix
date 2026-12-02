@@ -161,13 +161,6 @@ Hash hashString(
     HashAlgorithm ha, std::string_view s, const ExperimentalFeatureSettings & xpSettings = experimentalFeatureSettings);
 
 /**
- * Compute the hash of the given file, hashing its contents directly.
- *
- * (Metadata, such as the executable permission bit, is ignored.)
- */
-Hash hashFile(HashAlgorithm ha, const std::filesystem::path & path);
-
-/**
  * The final hash and the number of bytes digested.
  */
 struct HashResult
