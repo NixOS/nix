@@ -9,6 +9,10 @@
 namespace nix {
 using json = nlohmann::json;
 
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static json
 leafToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
 {
@@ -52,16 +56,28 @@ leafToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStrin
     unreachable();
 }
 
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
 static void addAttrTrace(EvalState & state, Error & e, const Attr & a)
 {
     e.addTrace(state.positions[a.pos], HintFmt("while evaluating attribute '%1%'", state.symbols[a.name]));
 }
 
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
 static void addListElementTrace(EvalState & state, Error & e, const PosIdx pos, int i)
 {
     e.addTrace(state.positions[pos], HintFmt("while evaluating list element at index %1%", i));
 }
 
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static json
 listToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
 {
@@ -80,6 +96,10 @@ listToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStrin
 }
 
 // TODO: rename. It doesn't print.
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 json printValueAsJSON(
     EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
 {
@@ -92,7 +112,13 @@ json printValueAsJSON(
 
     if (v.type() == nAttrs)
         return state.peelToStringOutPath(
-            pos, v, /*checkToStringReturn=*/true, [&](Value * peeled, bool cameThroughToString) -> json {
+            pos,
+            v,
+            /*checkToStringReturn=*/true,
+            // This function is part of the recursion.
+            // It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+            // See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+            [&] [[gnu::noinline]] (Value * peeled, bool cameThroughToString) -> json {
                 if (peeled->type() != nAttrs) {
                     // Historical quirk preserved here for reproducibility:
                     // In some coercions, Nix would coerce paths to a raw string
