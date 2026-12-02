@@ -2583,6 +2583,16 @@ void throwToStringReturnError(EvalState & state, FormatString<2> fs, Value & v, 
     state.error<TypeError>(fs, showType(v), ValuePrinter(state, v, errorPrintOptions)).atPos(pos).debugThrow();
 }
 
+void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, std::string_view s)
+{
+    e.addTrace(state.positions[pos], s);
+}
+
+void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, FormatString<1> fs, Value & v)
+{
+    e.addTrace(state.positions[pos], fs, WhileTryingToUse{v});
+}
+
 } // namespace detail
 
 BackedStringView EvalState::coerceToString(

@@ -212,6 +212,10 @@ namespace detail {
 [[noreturn]]
 void throwToStringReturnError(EvalState & state, FormatString<2> fs, Value & v, const PosIdx pos);
 
+void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, std::string_view s);
+
+void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, FormatString<1> fs, Value & v);
+
 } // namespace detail
 
 template<typename Cb>
@@ -243,7 +247,7 @@ EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringRe
             try {
                 state.callFunction(*i->value, v, v1, i->pos);
             } catch (Error & e) {
-                e.addTrace(state.positions[i->pos], "while calling the `__toString` attribute");
+                detail::addPeelTrace(state, e, i->pos, "while calling the `__toString` attribute");
                 throw;
             }
             cameThroughToString = true;
@@ -251,8 +255,7 @@ EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringRe
                 auto _level = state.addCallDepth(pos);
                 return peel(i->pos, v1);
             } catch (Error & e) {
-                e.addTrace(
-                    state.positions[i->pos], "while %s the result of the `__toString` attribute", WhileTryingToUse{v1});
+                detail::addPeelTrace(state, e, i->pos, "while %s the result of the `__toString` attribute", v1);
                 throw;
             }
         }
@@ -262,7 +265,7 @@ EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringRe
                 auto _level = state.addCallDepth(pos);
                 return peel(i->pos, *i->value);
             } catch (Error & e) {
-                e.addTrace(state.positions[i->pos], "while %s the `outPath` attribute", WhileTryingToUse{*i->value});
+                detail::addPeelTrace(state, e, i->pos, "while %s the `outPath` attribute", *i->value);
                 throw;
             }
         }
