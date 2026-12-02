@@ -216,11 +216,13 @@ void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, std::string_vi
 
 void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, FormatString<1> fs, Value & v);
 
+/**
+ * Follow the `__toString` and `outPath` attributes of `v`. `v` must be forced.
+ */
 template<typename Cb>
 std::invoke_result_t<Cb, Value *, bool>
 peel(EvalState & state, const PosIdx pos, Value & v, bool checkToStringReturn, bool cameThroughToString, Cb && cb)
 {
-    state.forceValue(v, pos);
     auto vType = v.type();
     if (vType != nAttrs) {
         /* Trivially string-coercible types (i.e. coerceMore = false compatible)
@@ -245,6 +247,7 @@ peel(EvalState & state, const PosIdx pos, Value & v, bool checkToStringReturn, b
         }
         try {
             auto _level = state.addCallDepth(pos);
+            state.forceValue(v1, i->pos);
             return peel(state, i->pos, v1, checkToStringReturn, /*cameThroughToString=*/true, std::forward<Cb>(cb));
         } catch (Error & e) {
             addPeelTrace(state, e, i->pos, "while %s the result of the `__toString` attribute", v1);
@@ -275,6 +278,7 @@ template<typename Cb>
 std::invoke_result_t<Cb, Value *, bool>
 EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringReturn, Cb && cb)
 {
+    forceValue(v, pos);
     return detail::peel(*this, pos, v, checkToStringReturn, /*cameThroughToString=*/false, std::forward<Cb>(cb));
 }
 
