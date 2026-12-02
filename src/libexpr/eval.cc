@@ -2576,6 +2576,15 @@ bool EvalState::isDerivation(Value & v)
     return i->value->string_view().compare("derivation") == 0;
 }
 
+namespace detail {
+
+void throwToStringReturnError(EvalState & state, FormatString<2> fs, Value & v, const PosIdx pos)
+{
+    state.error<TypeError>(fs, showType(v), ValuePrinter(state, v, errorPrintOptions)).atPos(pos).debugThrow();
+}
+
+} // namespace detail
+
 BackedStringView EvalState::coerceToString(
     const PosIdx pos,
     Value & v,

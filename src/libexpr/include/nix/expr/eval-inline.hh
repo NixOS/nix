@@ -207,6 +207,13 @@ inline CallDepth EvalState::addCallDepth(const PosIdx pos)
     return CallDepth(callDepth);
 };
 
+namespace detail {
+
+[[noreturn]]
+void throwToStringReturnError(EvalState & state, FormatString<2> fs, Value & v, const PosIdx pos);
+
+} // namespace detail
+
 template<typename Cb>
 std::invoke_result_t<Cb, Value *, bool>
 EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringReturn, Cb && cb)
@@ -227,13 +234,8 @@ EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringRe
                string" contract.
                */
             if (checkToStringReturn && cameThroughToString && vType != nString && vType != nPath && vType != nExternal)
-                state
-                    .error<TypeError>(
-                        "`__toString` should return a string, but got %1%: %2%",
-                        showType(v),
-                        ValuePrinter(state, v, errorPrintOptions))
-                    .atPos(pos)
-                    .debugThrow();
+                detail::throwToStringReturnError(
+                    state, "`__toString` should return a string, but got %1%: %2%", v, pos);
             return std::forward<Cb>(cb)(&v, cameThroughToString);
         }
         if (auto i = v.attrs()->get(state.s.toString)) {
@@ -268,13 +270,7 @@ EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringRe
            If we came through a `__toString` call at any depth, this violates
            the string-return contract. (usually not enforced) */
         if (checkToStringReturn && cameThroughToString)
-            state
-                .error<TypeError>(
-                    "`__toString` must return a string, but got %1%: %2%",
-                    showType(v),
-                    ValuePrinter(state, v, errorPrintOptions))
-                .atPos(pos)
-                .debugThrow();
+            detail::throwToStringReturnError(state, "`__toString` must return a string, but got %1%: %2%", v, pos);
         return std::forward<Cb>(cb)(&v, cameThroughToString);
     };
     return peel(pos, v);
