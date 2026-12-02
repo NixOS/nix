@@ -32,6 +32,16 @@ static void posToXML(EvalState & state, XMLAttrs & xmlAttrs, const Pos & pos)
     xmlAttrs["column"] = fmt("%1%", pos.column);
 }
 
+static XMLOpenElement openAttrElement(EvalState & state, bool location, XMLWriter & doc, const Attr & a)
+{
+    XMLAttrs xmlAttrs;
+    xmlAttrs["name"] = state.symbols[a.name];
+    if (location && a.pos)
+        posToXML(state, xmlAttrs, state.positions[a.pos]);
+
+    return XMLOpenElement(doc, "attr", xmlAttrs);
+}
+
 static void showAttrs(
     EvalState & state,
     bool strict,
@@ -42,12 +52,7 @@ static void showAttrs(
     StringSet & drvsSeen)
 {
     for (auto & a : attrs.lexicographicOrder(state.symbols)) {
-        XMLAttrs xmlAttrs;
-        xmlAttrs["name"] = state.symbols[a->name];
-        if (location && a->pos)
-            posToXML(state, xmlAttrs, state.positions[a->pos]);
-
-        XMLOpenElement _(doc, "attr", xmlAttrs);
+        XMLOpenElement _ = openAttrElement(state, location, doc, *a);
         printValueAsXML(state, strict, location, *a->value, doc, context, drvsSeen, a->pos);
     }
 }
