@@ -5,11 +5,10 @@
 #include "nix/util/base-n.hh"
 #include "nix/util/signature/local-keys.hh"
 #include "nix/util/json-utils.hh"
+#include "nix/util/split.hh"
 #include "nix/util/util.hh"
 
 namespace nix {
-
-namespace {
 
 /**
  * Parse a colon-separated string where the second part is Base64-encoded.
@@ -18,19 +17,17 @@ namespace {
  * @param typeName Name of the type being parsed (for error messages).
  * @return A pair of (name, decoded-data).
  */
-std::pair<std::string, std::string> parseColonBase64(std::string_view s, std::string_view typeName)
+static std::pair<std::string, std::string> parseColonBase64(std::string_view s, std::string_view typeName)
 {
-    size_t colon = s.find(':');
-    if (colon == std::string::npos || colon == 0)
-        throw FormatError("%s is corrupt", typeName);
+    auto name = splitPrefixTo(s, ':');
+    if (!name || name->empty())
+        throw FormatError("%s is corrupt", Uncolored(typeName));
 
-    auto name = std::string(s.substr(0, colon));
-    auto data = base64::decode(s.substr(colon + 1));
+    auto data = base64::decode(s);
+    if (s.empty() || data.empty())
+        throw FormatError("%s is corrupt", Uncolored(typeName));
 
-    if (name.empty() || data.empty())
-        throw FormatError("%s is corrupt", typeName);
-
-    return {std::move(name), std::move(data)};
+    return {std::string(*name), std::move(data)};
 }
 
 /**
@@ -40,12 +37,10 @@ std::pair<std::string, std::string> parseColonBase64(std::string_view s, std::st
  * @param data The raw data to be Base64-encoded.
  * @return A string in the format `<name>:<base64-data>`.
  */
-std::string serializeColonBase64(std::string_view name, std::string_view data)
+static std::string serializeColonBase64(std::string_view name, std::string_view data)
 {
-    return std::string(name) + ":" + base64::encode(std::as_bytes(std::span<const char>{data.data(), data.size()}));
+    return concatStrings(name, ":", base64::encode(std::as_bytes(std::span(data.data(), data.size()))));
 }
-
-} // anonymous namespace
 
 Signature Signature::parse(std::string_view s)
 {
