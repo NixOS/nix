@@ -301,6 +301,8 @@ unless ($opt->skip_s3) {
     downloadFile("nixInstaller.aarch64-linux", "1", "nix-installer-aarch64-linux");
     downloadFile("nixInstaller.aarch64-darwin", "1", "nix-installer-aarch64-darwin");
     downloadFile("nixInstallerScript", "1");
+    downloadFile("buildStatic.nix-cli.x86_64-linux", "1", "nix-static-x86_64-linux");
+    downloadFile("buildStatic.nix-cli.aarch64-linux", "1", "nix-static-aarch64-linux");
 
     # Upload nix-fallback-paths.nix.
     write_file("$tmpDir/fallback-paths.nix",
