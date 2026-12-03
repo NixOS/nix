@@ -3,7 +3,6 @@
 #include <openssl/md5.h>
 #include <openssl/sha.h>
 #include <openssl/rand.h>
-#include <openssl/err.h>
 
 #include "nix/util/args.hh"
 #include "nix/util/hash.hh"
@@ -13,6 +12,8 @@
 #include "nix/util/base-nix-32.hh"
 #include "nix/util/json-utils.hh"
 #include "nix/util/logging.hh"
+
+#include "openssl-private.hh"
 
 #include <cstring>
 
@@ -24,38 +25,7 @@
 
 namespace nix {
 
-struct OpenSSLError final : public CloneableError<OpenSSLError, Error>
-{
-    static unsigned long captureError()
-    {
-        unsigned long e = ::ERR_get_error();
-        assert(e); /* Just as a precaution. */
-        return e;
-    }
-
-    static std::string getErrorReason(unsigned long e)
-    {
-        const char * reason = ::ERR_reason_error_string(e);
-        if (reason)
-            return reason;
-        return fmt("error code = %d", e);
-    }
-
-    template<typename... Ts>
-    OpenSSLError(unsigned long e, FormatString<sizeof...(Ts) + 1> fs, const Ts &... args)
-        : CloneableError(HintFmt(fs, args..., getErrorReason(e)))
-    {
-    }
-
-    template<typename... Ts>
-    OpenSSLError(FormatString<sizeof...(Ts) + 1> fs, const Ts &... args)
-        : OpenSSLError(captureError(), fs, args...)
-    {
-    }
-
-    void anchor() override;
-};
-
+/* Stuff the vtable anchor somewhere. */
 void OpenSSLError::anchor() {}
 
 void BadHash::anchor() {}
