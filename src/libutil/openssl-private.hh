@@ -12,6 +12,7 @@ struct OpenSSLError final : public CloneableError<OpenSSLError, Error>
     {
         unsigned long e = ::ERR_get_error();
         assert(e); /* Just as a precaution. */
+        ::ERR_clear_error();
         return e;
     }
 
