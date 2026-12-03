@@ -5,6 +5,7 @@
 #include "nix/fetchers/fetchers.hh"
 #include "nix/fetchers/registry.hh"
 #include "nix/util/file-system.hh"
+#include "nix/util/system-error.hh"
 
 namespace nix {
 
@@ -30,7 +31,7 @@ public:
     {
         if (!registry)
             registry = registry_path.empty() ? fetchers::getUserRegistry(fetchSettings)
-                                             : fetchers::getCustomRegistry(fetchSettings, registry_path);
+                                             : fetchers::getCustomRegistry(fetchSettings, getRegistryPath());
         return ref{registry};
     }
 
@@ -39,7 +40,18 @@ public:
         if (registry_path.empty()) {
             return fetchers::getUserRegistryPath();
         } else {
-            return absPath(registry_path);
+            /* Unlike `absPath`, `std::filesystem::absolute` leaves `..` alone,
+               so that `weakly_canonical` can resolve it correctly --- that is
+               to say, through symlinks, rather than "lexically", as
+               `std::filesystem` calls it. The final component stays
+               unresolved, so a symlinked registry file is still written
+               through. */
+            try {
+                auto path = std::filesystem::absolute(registry_path);
+                return std::filesystem::weakly_canonical(path.parent_path()) / path.filename();
+            } catch (std::filesystem::filesystem_error & e) {
+                throw SystemError(e.code(), "resolving registry path %1%", PathFmt(registry_path));
+            }
         }
     }
 };
