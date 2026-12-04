@@ -66,6 +66,7 @@ headers = [ config_pub_h ] + files(
   'memo.hh',
   'memory-source-accessor.hh',
   'merkle-files.hh',
+  'mounted-source-accessor-impl.hh',
   'mounted-source-accessor.hh',
   'muxable-pipe.hh',
   'nar-accessor.hh',
