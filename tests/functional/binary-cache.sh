@@ -45,6 +45,12 @@ nix copy --to "file://$cacheDir2" "$outPath" && [[ -d "$cacheDir2" ]]
 basicDownloadTests() {
     # No uploading tests because upload with force HTTP doesn't work.
 
+    # A missing path is reported as null alongside a present one.
+    missingPath=$NIX_STORE_DIR/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-missing
+    nix path-info --json --json-format 2 --store "file://$cacheDir" "$outPath" "$missingPath" \
+        | jq -e --arg present "$(basename "$outPath")" --arg missing "$(basename "$missingPath")" \
+            '.info | has($missing) and .[$missing] == null and .[$present] != null'
+
     # By default, a binary cache doesn't support "nix-env -qas", but does
     # support installation.
     clearStore
