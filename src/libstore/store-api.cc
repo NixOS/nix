@@ -920,6 +920,42 @@ makeCopyPathMessage(const StoreConfig & srcCfg, const StoreConfig & dstCfg, std:
         "copying path '%s' from '%s' to '%s'", storePath, srcCfg.getHumanReadableURI(), dstCfg.getHumanReadableURI());
 }
 
+/**
+ * Return the path under which the path described by `info` (obtained
+ * from `srcStore`) is to be added to `dstStore`. This differs from
+ * `info.path` only for content-addressed paths without references
+ * when the two stores have different store directories.
+ */
+static StorePath computeStorePathForDst(const Store & srcStore, const Store & dstStore, const ValidPathInfo & info)
+{
+    if (!info.ca || !info.references.empty())
+        return info.path;
+
+    auto storePathForDst =
+        dstStore.makeFixedOutputPathFromCA(info.path.name(), info.contentAddressWithReferences().value());
+
+    if (storePathForDst != info.path) {
+        /* With the same store directory, the content address must
+           produce the same path. If it doesn't, the source store's
+           metadata is corrupt (e.g. a .narinfo with a wrong 'CA'
+           field). */
+        if (dstStore.storeDir == srcStore.storeDir)
+            throw Error(
+                "path '%s' in '%s' claims to be content-addressed but isn't: its content address '%s' corresponds to path '%s'",
+                srcStore.printStorePath(info.path),
+                srcStore.config.getHumanReadableURI(),
+                renderContentAddress(info.ca),
+                dstStore.printStorePath(storePathForDst));
+        debug(
+            "replaced path '%s' to '%s' for substituter '%s'",
+            srcStore.printStorePath(info.path),
+            dstStore.printStorePath(storePathForDst),
+            dstStore.config.getHumanReadableURI());
+    }
+
+    return storePathForDst;
+}
+
 void copyStorePath(
     Store & srcStore, Store & dstStore, const StorePath & storePath, RepairFlag repair, CheckSigsFlag checkSigs)
 {
@@ -944,12 +980,9 @@ void copyStorePath(
     uint64_t total = 0;
 
     // recompute store path on the chance dstStore does it differently
-    if (info->ca && info->references.empty()) {
+    if (auto storePathForDst = computeStorePathForDst(srcStore, dstStore, *info); storePathForDst != info->path) {
         auto info2 = make_ref<ValidPathInfo>(*info);
-        info2->path =
-            dstStore.makeFixedOutputPathFromCA(info->path.name(), info->contentAddressWithReferences().value());
-        if (dstStore.storeDir == srcStore.storeDir)
-            assert(info->path == info2->path);
+        info2->path = storePathForDst;
         info = info2;
     }
 
@@ -1056,28 +1089,10 @@ std::map<StorePath, StorePath> copyPaths(
 
     Store::PathsSource pathsToCopy;
 
-    auto computeStorePathForDst = [&](const ValidPathInfo & currentPathInfo) -> StorePath {
-        auto storePathForSrc = currentPathInfo.path;
-        auto storePathForDst = storePathForSrc;
-        if (currentPathInfo.ca && currentPathInfo.references.empty()) {
-            storePathForDst = dstStore.makeFixedOutputPathFromCA(
-                currentPathInfo.path.name(), currentPathInfo.contentAddressWithReferences().value());
-            if (dstStore.storeDir == srcStore.storeDir)
-                assert(storePathForDst == storePathForSrc);
-            if (storePathForDst != storePathForSrc)
-                debug(
-                    "replaced path '%s' to '%s' for substituter '%s'",
-                    srcStore.printStorePath(storePathForSrc),
-                    dstStore.printStorePath(storePathForDst),
-                    dstStore.config.getHumanReadableURI());
-        }
-        return storePathForDst;
-    };
-
     for (auto & missingPath : sortedMissing | std::views::reverse) {
         auto info = srcStore.queryPathInfo(missingPath);
 
-        auto storePathForDst = computeStorePathForDst(*info);
+        auto storePathForDst = computeStorePathForDst(srcStore, dstStore, *info);
         pathsMap.insert_or_assign(missingPath, storePathForDst);
 
         ValidPathInfo infoForDst = *info;
