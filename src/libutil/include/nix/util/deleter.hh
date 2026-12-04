@@ -16,4 +16,31 @@ struct Deleter
     };
 };
 
+/**
+ * A helper for working with C API functions that accept an out-parameter pointer that should
+ * be stored in a unique_ptr.
+ */
+template<typename T>
+struct Setter
+{
+    T & t;
+    typename T::pointer p = nullptr;
+
+    Setter(T & t)
+        : t(t)
+    {
+    }
+
+    ~Setter()
+    {
+        if (p)
+            t = T(p);
+    }
+
+    operator typename T::pointer *()
+    {
+        return &p;
+    }
+};
+
 } // namespace nix

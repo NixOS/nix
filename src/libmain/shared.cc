@@ -32,8 +32,6 @@
 #  include <features.h>
 #endif
 
-#include <openssl/crypto.h>
-
 #include "nix/util/exit.hh"
 #include "nix/util/strings.hh"
 

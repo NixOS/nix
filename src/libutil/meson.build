@@ -117,9 +117,6 @@ if get_option('default_library') == 'static'
   add_project_arguments('-lz', language : 'cpp')
 endif
 
-sodium = dependency('libsodium', 'sodium')
-deps_private += sodium
-
 brotli = [
   dependency('libbrotlicommon'),
   dependency('libbrotlidec'),

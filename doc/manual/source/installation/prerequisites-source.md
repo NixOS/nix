@@ -32,9 +32,6 @@
   - The `editline` library of version 1.14.0 or higher.
     It can be obtained from the its repository <https://github.com/troglobit/editline>.
 
-  - The `libsodium` library for verifying cryptographic signatures of contents fetched from binary caches.
-    It can be obtained from the official web site <https://libsodium.org>.
-
   - Recent versions of Bison and Flex to build the parser.
     (This is because Nix needs C++ template support in Bison and reentrancy support in Flex.)
 

@@ -161,13 +161,6 @@ Hash hashString(
     HashAlgorithm ha, std::string_view s, const ExperimentalFeatureSettings & xpSettings = experimentalFeatureSettings);
 
 /**
- * Compute the hash of the given file, hashing its contents directly.
- *
- * (Metadata, such as the executable permission bit, is ignored.)
- */
-Hash hashFile(HashAlgorithm ha, const std::filesystem::path & path);
-
-/**
  * The final hash and the number of bytes digested.
  */
 struct HashResult
@@ -233,7 +226,10 @@ private:
 
 public:
     HashSink(HashAlgorithm ha);
-    HashSink(const HashSink & h);
+    HashSink(const HashSink & h) = delete;
+    HashSink(HashSink && h) = delete;
+    HashSink & operator=(const HashSink & h) = delete;
+    HashSink & operator=(HashSink && h) = delete;
     ~HashSink();
     void writeUnbuffered(std::string_view data) override;
     HashResult finish() override;

@@ -8,7 +8,6 @@
   libarchive,
   libblake3,
   libcpuid,
-  libsodium,
   nlohmann_json,
   openssl,
   zstd,
@@ -52,7 +51,6 @@ mkMesonLibrary (finalAttrs: {
   buildInputs = [
     brotli
     libblake3
-    libsodium
     openssl
     zstd
   ]
