@@ -926,7 +926,7 @@ makeCopyPathMessage(const StoreConfig & srcCfg, const StoreConfig & dstCfg, std:
  * `info.path` only for content-addressed paths without references
  * when the two stores have different store directories.
  */
-static StorePath computeStorePathForDst(Store & srcStore, Store & dstStore, const ValidPathInfo & info)
+static StorePath computeStorePathForDst(const Store & srcStore, const Store & dstStore, const ValidPathInfo & info)
 {
     if (!info.ca || !info.references.empty())
         return info.path;
