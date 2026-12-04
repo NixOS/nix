@@ -67,6 +67,7 @@ public:
           > **Note**
           >
           > The number of CPU cores to use for each build job is independently determined by the [`cores`](#conf-cores) setting.
+          > See that setting for guidance on tuning `cores` and `max-jobs` together.
 
           <!-- TODO(@fricklerhandwerk): would be good to have those shorthands for common options as part of the specification -->
           The setting can be overridden using the `--max-jobs` (`-j`) command line switch.
