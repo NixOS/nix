@@ -91,7 +91,7 @@ void HttpBinaryCacheStore::init()
 
 StorePaths HttpBinaryCacheStore::topoSortPaths(const StorePathSet & paths)
 {
-    std::unordered_map<StorePath, ref<const ValidPathInfo>> pathInfos;
+    std::unordered_map<StorePath, StorePathSet> references;
     StorePathSet referencesClosureSet;
 
     /* Traverse the references closure that is also present in the starting set
@@ -99,23 +99,27 @@ StorePaths HttpBinaryCacheStore::topoSortPaths(const StorePathSet & paths)
     computeClosure<StorePath>(
         paths,
         referencesClosureSet,
-        [this, &paths, &pathInfos](const StorePath & path) -> asio::awaitable<StorePathSet> {
+        [this, &paths, &references](const StorePath & path) -> asio::awaitable<StorePathSet> {
             StorePathSet res;
-            auto info = co_await callbackToAwaitable<ref<const ValidPathInfo>>(
-                [this, path](Callback<ref<const ValidPathInfo>> cb) { queryPathInfo(path, std::move(cb)); });
+            try {
+                auto info = co_await callbackToAwaitable<ref<const ValidPathInfo>>(
+                    [this, path](Callback<ref<const ValidPathInfo>> cb) { queryPathInfo(path, std::move(cb)); });
 
-            for (auto & ref : info->references)
-                /* Don't traverse into items that don't exist in our starting set. */
-                if (ref != path && paths.count(ref))
-                    res.insert(ref);
+                for (auto & ref : info->references)
+                    /* Don't traverse into items that don't exist in our starting set. */
+                    if (ref != path && paths.count(ref))
+                        res.insert(ref);
 
-            /* Fill the map. */
-            pathInfos.emplace(path, info);
+                references.emplace(path, info->references);
+            } catch (InvalidPath &) {
+                /* Like `Store::topoSortPaths`, treat a missing path as having no references. */
+                references.emplace(path, StorePathSet());
+            }
 
             co_return res;
         });
 
-    auto result = topoSort(paths, [&](const StorePath & path) { return pathInfos.at(path)->references; });
+    auto result = topoSort(paths, [&](const StorePath & path) { return references.at(path); });
 
     return std::visit(
         overloaded{
