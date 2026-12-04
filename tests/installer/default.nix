@@ -26,6 +26,80 @@ let
       stat "$bad_mtime"
       exit 1
     fi
+
+    assert_no_nix_duplicates() {
+      var_name="$1"
+      eval "val=\"\$$var_name\""
+      dups=$(printf '%s\n' "$val" | tr ':' '\n' | { grep -F 'nix' || true; } | sort | uniq -d)
+      if [ -n "$dups" ]; then
+        echo "Duplicate Nix entries in $var_name: $dups (full value: $val)" >&2
+        exit 1
+      fi
+    }
+
+    assert_no_nix_duplicates PATH
+    assert_no_nix_duplicates XDG_DATA_DIRS
+
+    # Nested login shell should still have nix on PATH (even when PATH is reset,
+    # e.g. by Debian's /etc/profile) and should not duplicate Nix entries in
+    # PATH or XDG_DATA_DIRS.
+    "$SHELL" -l -c '
+      set -eux
+      nix-env --version
+      for var_name in PATH XDG_DATA_DIRS; do
+        eval "val=\"\$$var_name\""
+        dups=$(printf "%s\n" "$val" | tr ":" "\n" | { grep -F "nix" || true; } | sort | uniq -d)
+        if [ -n "$dups" ]; then
+          echo "Duplicate Nix entries in $var_name in nested login shell: $dups (full value: $val)" >&2
+          exit 1
+        fi
+      done
+    '
+    PATH="/usr/local/bin:/usr/bin:/bin" "$SHELL" -l -c '
+      set -eux
+      nix-env --version
+    '
+
+    # Re-sourcing the profile script must not duplicate entries or override
+    # custom directory priority when Nix entries are already present.
+    if [ -e /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
+      profile_script=/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+    elif [ -e "$HOME/.local/state/nix/profile/etc/profile.d/nix.sh" ]; then
+      profile_script="$HOME/.local/state/nix/profile/etc/profile.d/nix.sh"
+    else
+      profile_script="$HOME/.nix-profile/etc/profile.d/nix.sh"
+    fi
+
+    if [ -e "$HOME/.local/state/nix/profile" ]; then
+      nix_link="$HOME/.local/state/nix/profile"
+    else
+      nix_link="$HOME/.nix-profile"
+    fi
+
+    (
+      export MANPATH="/usr/share/man"
+      unset __ETC_PROFILE_NIX_SOURCED
+      . "$profile_script"
+      unset __ETC_PROFILE_NIX_SOURCED
+      . "$profile_script"
+      assert_no_nix_duplicates PATH
+      assert_no_nix_duplicates XDG_DATA_DIRS
+      assert_no_nix_duplicates MANPATH
+    )
+
+    (
+      expected_path="/custom/first:$nix_link/bin:/nix/var/nix/profiles/default/bin:/usr/bin:/bin"
+      expected_xdg="/custom/first:$nix_link/share:/nix/var/nix/profiles/default/share:/usr/share"
+      expected_man="/custom/first:$nix_link/share/man:/usr/share/man"
+      export PATH="$expected_path"
+      export XDG_DATA_DIRS="$expected_xdg"
+      export MANPATH="$expected_man"
+      unset __ETC_PROFILE_NIX_SOURCED
+      . "$profile_script"
+      [ "$PATH" = "$expected_path" ]
+      [ "$XDG_DATA_DIRS" = "$expected_xdg" ]
+      [ "$MANPATH" = "$expected_man" ]
+    )
   '';
 
   installCases = rec {
