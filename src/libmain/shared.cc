@@ -435,9 +435,9 @@ void printFreed(bool dryRun, const GCResults & results)
 {
     /* bytesFreed cannot be reliably computed without actually deleting store paths because of hardlinking. */
     if (dryRun)
-        printInfo("%d store paths would be deleted", results.paths.size());
+        notice("%d store paths would be deleted", results.paths.size());
     else
-        printInfo("%d store paths deleted, %s freed", results.paths.size(), renderSize(results.bytesFreed));
+        notice("%d store paths deleted, %s freed", results.paths.size(), renderSize(results.bytesFreed));
 }
 
 } // namespace nix
