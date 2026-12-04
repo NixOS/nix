@@ -21,8 +21,6 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 
-#include <sodium.h>
-
 namespace nix {
 
 /* Stuff the vtable anchor somewhere. */

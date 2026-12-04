@@ -8,7 +8,6 @@
 #include <blake3.h>
 #include <openssl/crypto.h>
 #include <archive.h>
-#include <sodium/version.h>
 #include <brotli/encode.h>
 #include <zstd.h>
 #include <boost/version.hpp>
@@ -51,8 +50,6 @@ static RegisterLibraryVersion rLibcrypto{
     "libcrypto", [] { return std::string(OpenSSL_version(OPENSSL_VERSION_STRING)); }};
 
 static RegisterLibraryVersion rLibarchive{"libarchive", libarchiveVersion};
-
-static RegisterLibraryVersion rLibsodium{"libsodium", [] { return std::string(sodium_version_string()); }};
 
 static RegisterLibraryVersion rLibbrotli{"libbrotli", libbrotliVersion};
 

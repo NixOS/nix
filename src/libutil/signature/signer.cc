@@ -1,7 +1,5 @@
 #include "nix/util/signature/signer.hh"
 
-#include <sodium.h>
-
 namespace nix {
 
 void Signer::anchor() {}

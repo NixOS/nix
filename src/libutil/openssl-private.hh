@@ -1,8 +1,12 @@
 #pragma once
 
 #include "nix/util/error.hh"
+#include "nix/util/deleter.hh"
 
 #include <openssl/err.h>
+#include <openssl/evp.h>
+
+#include <memory>
 
 namespace nix {
 
@@ -38,5 +42,13 @@ struct OpenSSLError final : public CloneableError<OpenSSLError, Error>
 
     void anchor() override;
 };
+
+namespace openssl {
+
+using EVPMdCtx = std::unique_ptr<::EVP_MD_CTX, Deleter<::EVP_MD_CTX_free>>;
+using EVPPKeyCtx = std::unique_ptr<::EVP_PKEY_CTX, Deleter<::EVP_PKEY_CTX_free>>;
+using EVPPKey = std::unique_ptr<::EVP_PKEY, Deleter<::EVP_PKEY_free>>;
+
+} // namespace openssl
 
 } // namespace nix
