@@ -25,7 +25,7 @@ struct ChrootFreeBSDDerivationBuilder : ChrootDerivationBuilder, FreeBSDDerivati
 
     void prepareSandbox() override;
 
-    void startChild() override;
+    void startChild(Descriptor builderOut) override;
 
     void enterChroot() override;
 

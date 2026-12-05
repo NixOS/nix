@@ -94,6 +94,34 @@ inline void checkInterrupt()
 }
 
 /**
+ * Make `isInterrupted()` on the current thread also true whenever `check`
+ * says so, for the lifetime of this object (on top of whatever it was
+ * checking before). This is the cancellation token for blocking code:
+ * until such code is asynchronous itself, cancelling it means making its
+ * `checkInterrupt()` calls throw.
+ */
+struct ScopedInterruptCheck
+{
+    std::function<bool()> previous;
+
+    ScopedInterruptCheck(std::function<bool()> check)
+        : previous(std::move(unix::interruptCheck))
+    {
+        unix::interruptCheck = [previous = previous, check = std::move(check)] {
+            return (previous && previous()) || check();
+        };
+    }
+
+    ~ScopedInterruptCheck()
+    {
+        unix::interruptCheck = std::move(previous);
+    }
+
+    ScopedInterruptCheck(const ScopedInterruptCheck &) = delete;
+    ScopedInterruptCheck & operator=(const ScopedInterruptCheck &) = delete;
+};
+
+/**
  * A RAII class that causes the current thread to receive NIX_SIG_MULTI_INT when
  * the signal handler thread receives SIGINT. That is, this allows
  * SIGINT to be multiplexed to multiple threads.
