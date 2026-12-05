@@ -23,7 +23,6 @@
 namespace nix {
 
 Worker::Worker(Store & store, Store & evalStore)
-    /* Can't use make_ref, because the constructor is private. */
     : settings(nix::settings.getWorkerSettings())
     , buildSemaphore(ex, settings.maxBuildJobs)
     , substitutionSemaphore(ex, std::max<std::size_t>(settings.maxSubstitutionJobs, 1))
