@@ -5,7 +5,7 @@ error:
              | ^
             2|
 
-       error: while parsing TOML: [error] toml::parse_dec_integer: too large integer: current max digits = 2^63
+       error: while parsing TOML: toml::parse_dec_integer: too large integer: current max digits = 2^63
         --> fromTOML
           |
         1 | attr = 9223372036854775808

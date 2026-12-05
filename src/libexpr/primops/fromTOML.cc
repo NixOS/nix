@@ -76,8 +76,15 @@ static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * 
                 toml::spec::v(1, 0, 0) // Be explicit that we are parsing TOML 1.0.0 without extensions
 #endif
                 ));
-    } catch (std::exception & e) { // TODO: toml::syntax_error
-        state.error<EvalError>("while parsing TOML: %s", e.what()).atPos(noPos).debugThrow();
+    } catch (toml::syntax_error & e) {
+        const auto & errors = e.errors();
+        assert(!errors.empty()); /* Seems to be the documented toml11 invariant. */
+        const auto & ei = errors.front();
+        state.error<EvalError>("while parsing TOML: %s", Uncolored(toml::format_error(/*errkind=*/"", ei)))
+            .atPos(noPos)
+            .debugThrow();
+    } catch (std::exception & e) {
+        state.error<EvalError>("while parsing TOML: %s", Uncolored(e.what())).atPos(noPos).debugThrow();
     }
 }
 
