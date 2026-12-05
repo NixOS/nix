@@ -1,6 +1,6 @@
 #include "nix/store/store-api.hh"
 #include "nix/expr/eval.hh"
-#include "nix/util/mounted-source-accessor.hh"
+#include "nix/util/mounted-source-accessor-impl.hh"
 #include "nix/fetchers/fetch-to-store.hh"
 
 #ifdef _WIN32
@@ -8,6 +8,10 @@
 #endif
 
 namespace nix {
+
+template struct MountedSourceAccessor<StoreMountInfo>;
+template ref<MountedSourceAccessor<StoreMountInfo>>
+makeMountedSourceAccessor<StoreMountInfo>(std::map<CanonPath, MountedSourceAccessor<StoreMountInfo>::Mount> mounts);
 
 SourcePath EvalState::rootPath(CanonPath path)
 {
@@ -47,20 +51,26 @@ SourcePath EvalState::storePath(const StorePath & path)
     return {rootFS, CanonPath{store->printStorePath(path)}};
 }
 
+bool EvalState::isLazyStorePath(const StorePath & path) const
+{
+    auto mount = storeFS->getMount(CanonPath(path.to_string()));
+    return mount && mount->info.lazy;
+}
+
 void EvalState::ensureLazyPathCopied(const StorePath & path)
 {
     if (settings.isReadOnly())
         return;
 
-    auto mount = storeFS->getMount(CanonPath(store->printStorePath(path)));
-    if (!mount)
+    auto mount = storeFS->getMount(CanonPath(path.to_string()));
+    if (!mount || !mount->info.lazy)
         return;
 
     /* TODO: We could memoise this in-memory if necessary. */
     auto storePath = fetchToStore(
         fetchSettings,
         *store,
-        SourcePath{ref(mount)},
+        SourcePath{mount->accessor},
         /* Force a copy. mountInput does a dryRun to just calculate the storePath and narHash. */
         FetchMode::Copy,
         path.name());
@@ -97,9 +107,16 @@ EvalState::mountInput(fetchers::Input & input, const fetchers::Input & originalI
        also become a lazy app/thunk that shares the state with the storePath delayed computation. */
     auto [storePath, narHash] = fetchToStore2(fetchSettings, *store, accessor, FetchMode::DryRun, input.getName());
 
-    allowPath(storePath); // FIXME: should just whitelist the entire virtual store
+    /* Mounting the input's accessor is what makes it visible in pure
+       eval mode, so don't use `allowPath()`: if the store object is
+       already valid (e.g. copied by an earlier evaluation), it would
+       mount that first, and since `mount()` keeps the first mount, the
+       lazy one would be lost. Restricted mode still needs telling.
 
-    storeFS->mount(CanonPath(store->printStorePath(storePath)), accessor);
+       FIXME: should just whitelist the entire virtual store */
+    allowPathRestricted(storePath);
+
+    storeFS->mount(CanonPath(storePath.to_string()), accessor, {.lazy = true});
 
     input.attrs.insert_or_assign("narHash", narHash.to_string(HashFormat::SRI, true));
 
