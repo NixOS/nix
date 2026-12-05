@@ -1353,6 +1353,19 @@ Env * ExprAttrs::buildInheritFromEnv(EvalState & state, Env & up)
     return &inheritEnv;
 }
 
+ExprLambda & EvalState::namedLambda(ExprLambda & lambda, Symbol name)
+{
+    auto copy = mem.exprs.add<ExprLambda>(lambda);
+    copy->name = name;
+    if (auto body = dynamic_cast<ExprLambda *>(copy->body))
+        copy->body = &namedLambda(*body, name);
+    if (debugRepl)
+        if (auto env = getStaticEnv(lambda))
+            exprEnvs.insert(std::make_pair(copy, env));
+
+    return *copy;
+}
+
 void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
 {
     auto bindings = state.buildBindings(attrs->size() + dynamicAttrs->size());
@@ -1439,9 +1452,11 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
                 .withFrame(env, *this)
                 .debugThrow();
 
-        i.valueExpr->setName(nameSym);
+        Expr * valueExpr = i.valueExpr;
+        if (auto lambda = dynamic_cast<ExprLambda *>(valueExpr))
+            valueExpr = &state.namedLambda(*lambda, nameSym);
         /* Keep sorted order so find can catch duplicates */
-        bindings.insert(nameSym, i.valueExpr->maybeThunk(state, *dynamicEnv), i.pos);
+        bindings.insert(nameSym, valueExpr->maybeThunk(state, *dynamicEnv), i.pos);
         sort = true;
     }
 

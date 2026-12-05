@@ -487,6 +487,18 @@ public:
         ;
     }
 
+    /**
+     * Get a copy of `lambda` with its name set to `name`.
+     *
+     * Dynamic attributes name their lambdas during evaluation, and the
+     * same lambda can end up under several names, so we can't call
+     * `setName()` on the shared node. The copy lives in `mem.exprs` and
+     * shares the body and formals with the original. Like
+     * `ExprLambda::setName()`, this also names the inner lambda of a
+     * curried function.
+     */
+    ExprLambda & namedLambda(ExprLambda & lambda, Symbol name);
+
     /** Whether a debug repl can be started. If `false`, `runDebugRepl(error)` will return without starting a repl. */
     bool canDebug();
 
