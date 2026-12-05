@@ -4,7 +4,8 @@
 
 #include "expr-config-private.hh"
 
-#include <sstream>
+#include <boost/iostreams/device/array.hpp>
+#include <boost/iostreams/stream.hpp>
 
 #include <toml.hpp>
 
@@ -13,8 +14,6 @@ namespace nix {
 static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * args, Value & val)
 {
     auto toml = state.forceStringNoCtx(*args[0], noPos, "while evaluating the argument passed to builtins.fromTOML");
-
-    std::istringstream tomlStream(std::string{toml});
 
     auto visit = [&](this auto & self, Value & v, toml::value t) -> void {
         switch (t.type()) {
@@ -64,6 +63,9 @@ static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * 
             break;
         }
     };
+
+    /* Until C++26 P2495R3 is supported. */
+    boost::iostreams::stream<boost::iostreams::array_source> tomlStream(toml.data(), toml.size());
 
     try {
         visit(
