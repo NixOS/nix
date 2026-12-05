@@ -16,6 +16,7 @@
 #include "nix/util/callback.hh"
 #include "nix/store/store-registration.hh"
 #include "nix/store/globals.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 

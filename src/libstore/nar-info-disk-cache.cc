@@ -3,6 +3,7 @@
 #include "nix/util/sync.hh"
 #include "nix/store/sqlite.hh"
 #include "nix/store/globals.hh"
+#include "nix/util/logging.hh"
 
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>

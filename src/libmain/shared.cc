@@ -11,6 +11,7 @@
 #include "nix/util/util.hh"
 #include "nix/util/terminal.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <algorithm>
 #include <iostream>

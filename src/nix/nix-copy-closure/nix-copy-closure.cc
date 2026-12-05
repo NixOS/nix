@@ -3,6 +3,8 @@
 #include "nix/store/legacy-ssh-store.hh"
 #include "nix/store/store-open.hh"
 #include "nix/cmd/legacy.hh"
+#include "nix/util/logging.hh"
+
 #include "man-pages.hh"
 
 namespace nix {

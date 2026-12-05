@@ -9,6 +9,8 @@
 #include "nix/main/shared.hh"
 #include "nix/store/globals.hh"
 #include "nix/cmd/legacy.hh"
+#include "nix/util/logging.hh"
+
 #include "man-pages.hh"
 
 #include <cerrno>

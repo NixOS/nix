@@ -1,5 +1,7 @@
 #include "chroot-derivation-builder.hh"
 
+#include "nix/util/logging.hh"
+
 namespace nix {
 
 void ChrootDerivationBuilder::anchor() {}

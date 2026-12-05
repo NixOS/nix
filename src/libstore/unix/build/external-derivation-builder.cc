@@ -1,6 +1,8 @@
+#include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
+
 #include "unix-derivation-builder-impl.hh"
 #include "child-impl.hh"
-#include "nix/util/system-error.hh"
 
 namespace nix {
 

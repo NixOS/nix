@@ -13,6 +13,7 @@
 #include "nix/util/serialise.hh"
 #include "nix/util/file-system.hh"
 #include "nix/util/util.hh"
+#include "nix/util/logging.hh"
 
 #include <cerrno>
 #include <cstdlib>

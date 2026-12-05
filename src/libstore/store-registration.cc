@@ -6,6 +6,7 @@
 #include "nix/util/environment-variables.hh"
 #include "nix/util/thread-pool.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <filesystem>
 
