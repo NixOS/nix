@@ -230,7 +230,7 @@ private:
          */
         uint64_t availAfterGC = std::numeric_limits<uint64_t>::max();
 
-        std::unique_ptr<PublicKeys> publicKeys;
+        std::unique_ptr<NamedPublicKeys> publicKeys;
     };
 
     /**
@@ -250,7 +250,7 @@ public:
 
 private:
 
-    const PublicKeys & getPublicKeys();
+    const NamedPublicKeys & getPublicKeys();
 
 public:
 
@@ -451,7 +451,7 @@ public:
 
     void vacuumDB();
 
-    void addSignatures(const StorePath & storePath, const std::set<Signature> & sigs) override;
+    void addSignatures(const StorePath & storePath, const NamedSignatures & sigs) override;
 
     /**
      * If free disk space in /nix/store if below minFree, delete
