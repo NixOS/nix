@@ -13,6 +13,31 @@
 
 namespace nix {
 
+void BorrowedKeyName::throwInvalid(std::string_view s, KeyNameProblem problem)
+{
+    switch (problem) {
+    case KeyNameProblem::Empty:
+        throw FormatError("key name must not be empty");
+    case KeyNameProblem::Colon:
+        throw FormatError("key name '%s' must not contain ':'", s);
+    case KeyNameProblem::Space:
+        throw FormatError("key name '%s' must not contain spaces", s);
+    case KeyNameProblem::Control:
+        /* Don't print the name itself, since it would contain the
+           control character. */
+        for (unsigned char c : s)
+            if (c < 0x20 || c == 0x7f)
+                throw FormatError("key name must not contain control characters (found byte 0x%02x)", (unsigned int) c);
+        break;
+    }
+    unreachable();
+}
+
+std::ostream & operator<<(std::ostream & str, BorrowedKeyName name)
+{
+    return str << name.view();
+}
+
 /**
  * Parse a colon-separated string where the second part is Base64-encoded.
  *
@@ -20,13 +45,23 @@ namespace nix {
  * @param typeName Name of the type being parsed (for error messages).
  * @return A pair of (name, decoded-data).
  */
-static std::pair<std::string, std::string> parseColonBase64(std::string_view s, std::string_view typeName)
+static std::pair<KeyName, std::string> parseColonBase64(std::string_view s, std::string_view typeName)
 {
     auto name = splitPrefixTo(s, ':');
     if (!name)
         throw FormatError("%s is missing a key name (expected `<key-name>:<Base64>`)", Uncolored(typeName));
     if (name->empty())
         throw FormatError("%s has an empty key name", Uncolored(typeName));
+
+    auto keyName = [&] {
+        try {
+            return KeyName::parse(*name);
+        } catch (Error & e) {
+            e.addTrace({}, "while parsing the key name of %s", Uncolored(typeName));
+            throw;
+        }
+    }();
+
     if (s.empty())
         throw FormatError("%s with key name '%s' has no base64-encoded data after the ':'", Uncolored(typeName), *name);
 
@@ -43,7 +78,7 @@ static std::pair<std::string, std::string> parseColonBase64(std::string_view s, 
             Uncolored(typeName),
             *name);
 
-    return {std::string(*name), std::move(data)};
+    return {std::move(keyName), std::move(data)};
 }
 
 /**
@@ -66,7 +101,7 @@ std::pair<KeyName, Signature> parseNamedSignature(std::string_view s)
 
 std::string to_string(BorrowedKeyName keyName, const Signature & sig)
 {
-    return serializeColonBase64(keyName, sig.sig);
+    return serializeColonBase64(keyName.view(), sig.sig);
 }
 
 NamedSignatures::NamedSignatures(std::initializer_list<std::pair<KeyName, Signature>> sigs)
@@ -170,12 +205,12 @@ std::pair<KeyName, PublicKey> parseNamedPublicKey(std::string_view s)
 
 std::string to_string(BorrowedKeyName name, const SecretKey & key)
 {
-    return serializeColonBase64(name, key.key);
+    return serializeColonBase64(name.view(), key.key);
 }
 
 std::string to_string(BorrowedKeyName name, const PublicKey & key)
 {
-    return serializeColonBase64(name, key.key);
+    return serializeColonBase64(name.view(), key.key);
 }
 
 void addSigner(NamedSigners & signers, KeyName keyName, std::unique_ptr<Signer> signer)
@@ -229,6 +264,16 @@ NamedPublicKeys getDefaultPublicKeys()
 } // namespace nix
 
 namespace nlohmann {
+void adl_serializer<nix::KeyName>::to_json(json & j, const nix::KeyName & keyName)
+{
+    j = keyName.view();
+}
+
+nix::KeyName adl_serializer<nix::KeyName>::from_json(const json & j)
+{
+    return nix::KeyName::parse(nix::getString(j));
+}
+
 void adl_serializer<nix::NamedSignatures>::to_json(json & j, const nix::NamedSignatures & sigs)
 {
     j = json::array();
@@ -250,7 +295,7 @@ nix::NamedSignatures adl_serializer<nix::NamedSignatures>::from_json(const json 
             sigs.insert(parseNamedSignature(getString(sig)));
         } else {
             auto & obj = getObject(sig);
-            sigs.insert(getString(valueAt(obj, "keyName")), valueAt(obj, "sig").get<Signature>());
+            sigs.insert(valueAt(obj, "keyName").get<KeyName>(), valueAt(obj, "sig").get<Signature>());
         }
     }
     return sigs;

@@ -25,7 +25,7 @@ UnkeyedRealisation unkeyedWithSignature{
     .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
     .signatures =
         {
-            {"asdf", {.sig = std::string(64, '\0')}},
+            {"asdf"_keyName, {.sig = std::string(64, '\0')}},
         },
 };
 
@@ -166,12 +166,6 @@ static void to_json(json & j, const TestNamedSignature & s)
     };
 }
 
-static void from_json(const json & j, TestNamedSignature & s)
-{
-    s.keyName = j.at("keyName");
-    s.sig = j.at("sig");
-}
-
 struct RealisationSigningTest : RealisationTest, ::testing::WithParamInterface<std::pair<std::string_view, Realisation>>
 {};
 
@@ -208,7 +202,11 @@ TEST_P(RealisationSigningTest, verify)
     publicKeys.emplace(testKeyName, testSecretKey.toPublicKey());
 
     readTest(std::string{name} + "-sig.json", [&](const auto & encoded) {
-        TestNamedSignature sig = json::parse(encoded);
+        auto j = json::parse(encoded);
+        TestNamedSignature sig{
+            .keyName = j.at("keyName").template get<KeyName>(),
+            .sig = j.at("sig").template get<Signature>(),
+        };
         ASSERT_TRUE(realisation.checkSignature(realisation.id, publicKeys, sig.keyName, sig.sig));
     });
 }
@@ -218,7 +216,7 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace("wrong-key", SecretKey::generate().toPublicKey());
+    publicKeys.emplace("wrong-key"_keyName, SecretKey::generate().toPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     NamedSigners signers;

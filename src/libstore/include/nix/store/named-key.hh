@@ -5,22 +5,216 @@
 #include "nix/util/signature/local-keys.hh"
 #include "nix/util/signature/signer.hh"
 
+#include <algorithm>
+#include <compare>
+#include <iosfwd>
 #include <map>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <set>
 
 namespace nix {
 
-/**
- * The name of a key, used to say which key produced a signature.
- */
-using KeyName = std::string;
+struct KeyName;
 
 /**
- * A borrowed `KeyName`.
+ * Why a string is not a valid key name; see `KeyName`.
  */
-using BorrowedKeyName = std::string_view;
+enum class KeyNameProblem {
+    Empty,
+    Colon,
+    Space,
+    Control,
+};
+
+/**
+ * Why @p s is not a valid key name, or `std::nullopt` if it is.
+ *
+ * In the header and `constexpr` so that `operator""_keyName` can check
+ * literals at compile time.
+ */
+constexpr std::optional<KeyNameProblem> whyKeyNameInvalid(std::string_view s) noexcept
+{
+    if (s.empty())
+        return KeyNameProblem::Empty;
+    for (unsigned char c : s) {
+        if (c == ':')
+            return KeyNameProblem::Colon;
+        if (c == ' ')
+            return KeyNameProblem::Space;
+        if (c < 0x20 || c == 0x7f)
+            return KeyNameProblem::Control;
+    }
+    return std::nullopt;
+}
+
+/**
+ * A borrowed `KeyName`: a view of a valid key name.
+ *
+ * See `KeyName` for what makes a key name valid.
+ */
+struct BorrowedKeyName
+{
+    /**
+     * The owning counterpart of this view.
+     */
+    using Owned = KeyName;
+
+    /**
+     * @throws FormatError if `s` is not a valid key name.
+     *
+     * `constexpr` so that `operator""_keyName` can use it.
+     */
+    static constexpr BorrowedKeyName parse(std::string_view s)
+    {
+        if (auto problem = whyKeyNameInvalid(s))
+            throwInvalid(s, *problem);
+        return BorrowedKeyName{s};
+    }
+
+    constexpr std::string_view view() const
+    {
+        return name;
+    }
+
+    auto operator<=>(const BorrowedKeyName &) const = default;
+
+private:
+
+    explicit constexpr BorrowedKeyName(std::string_view name)
+        : name(name)
+    {
+    }
+
+    /**
+     * The branch of `parse` which doesn't need to go in the header.
+     */
+    [[noreturn]] static void throwInvalid(std::string_view s, KeyNameProblem problem);
+
+    std::string_view name;
+
+    friend struct KeyName;
+};
+
+std::ostream & operator<<(std::ostream & str, BorrowedKeyName name);
+
+/**
+ * A string literal for `operator""_keyName`.
+ */
+template<size_t N>
+struct KeyNameLiteral
+{
+    char data[N];
+
+    consteval KeyNameLiteral(const char (&s)[N])
+    {
+        static_assert(N > 0);
+        std::copy_n(s, N, data);
+    }
+
+    constexpr std::string_view view() const
+    {
+        return {data, N - 1};
+    }
+
+    /**
+     * Whether this is a valid key name.
+     */
+    constexpr bool valid() const
+    {
+        return !whyKeyNameInvalid(view());
+    }
+};
+
+/**
+ * A `BorrowedKeyName` of a string literal, checked at compile time. For
+ * example, `"cache.nixos.org-1"_keyName`. It refers to the literal
+ * itself, so needs no copying or allocation; it converts to a `KeyName`
+ * where one is needed.
+ */
+template<KeyNameLiteral L>
+    requires(L.valid())
+consteval BorrowedKeyName operator""_keyName()
+{
+    /* Checked by a constraint, like `operator""_filename`, so that the
+       compiler reports the unsatisfied `L.valid()`. */
+    return BorrowedKeyName::parse(L.view());
+}
+
+/**
+ * The name of a key, used to say which key produced a signature.
+ *
+ * Invariants:
+ *
+ * - It is non-empty.
+ *
+ * - It contains no `:`, because `<key-name>:<Base64>` is split at the
+ *   first `:`.
+ *
+ * - It contains no whitespace or other ASCII control characters,
+ *   because key names are stored in whitespace-separated lists (the
+ *   `sigs` database column, the key settings) and line-based files
+ *   (`.narinfo`), and are printed in messages.
+ *
+ * Other bytes, including non-ASCII ones, are allowed.
+ *
+ * @note These invariants are enforced at the byte, not character, level.
+ * Decoding is not necessary. Like our `Filename` type (and Linux filenames in
+ * general), key names are arbitrary byte strings subject to certain byte-level
+ * rules; any human-readability of key names as ASCII or UTF-8 is only
+ * "conventional" and not a formal criterion.
+ */
+struct KeyName
+{
+    /**
+     * The borrowed counterpart of this type.
+     */
+    using Borrowed = BorrowedKeyName;
+
+    /**
+     * @throws FormatError if `s` is not a valid key name.
+     */
+    static KeyName parse(std::string_view s)
+    {
+        return KeyName(BorrowedKeyName::parse(s));
+    }
+
+    KeyName(BorrowedKeyName name)
+        : name(name.view())
+    {
+    }
+
+    operator BorrowedKeyName() const
+    {
+        return BorrowedKeyName(name);
+    }
+
+    std::string_view view() const
+    {
+        return name;
+    }
+
+    auto operator<=>(const KeyName &) const = default;
+
+    /* Needed explicitly, since declaring the `BorrowedKeyName` overload
+       below stops this from being implicitly declared. */
+    bool operator==(const KeyName &) const = default;
+
+    friend bool operator==(const KeyName & a, BorrowedKeyName b)
+    {
+        return a.view() == b.view();
+    }
+
+    friend std::strong_ordering operator<=>(const KeyName & a, BorrowedKeyName b)
+    {
+        return a.view() <=> b.view();
+    }
+
+private:
+
+    std::string name;
+};
 
 /**
  * Parse a signature in the format `<key-name>:<signature-in-Base64>`.
@@ -179,4 +373,5 @@ NamedPublicKeys getDefaultPublicKeys();
 
 } // namespace nix
 
+JSON_IMPL(nix::KeyName)
 JSON_IMPL(nix::NamedSignatures)

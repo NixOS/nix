@@ -173,7 +173,7 @@ struct CmdKeyGenerateSecret : Command
     void run() override
     {
         logger->stop();
-        writeFull(getStandardOutput(), to_string(keyName, SecretKey::generate()));
+        writeFull(getStandardOutput(), to_string(BorrowedKeyName::parse(keyName), SecretKey::generate()));
     }
 };
 
