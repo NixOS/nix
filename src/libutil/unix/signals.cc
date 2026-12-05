@@ -121,11 +121,11 @@ void unix::saveSignalMask()
     savedSignalMaskIsSet = true;
 }
 
-void unix::startSignalHandlerThread()
+void startSignalHandlerThread()
 {
     updateWindowSize();
 
-    saveSignalMask();
+    unix::saveSignalMask();
 
     sigset_t set;
     sigemptyset(&set);

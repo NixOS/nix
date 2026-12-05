@@ -19,14 +19,6 @@ namespace nix {
 namespace unix {
 
 /**
- * Start a thread that handles various signals. Also block those signals
- * on the current thread (and thus any threads created by it).
- * Saves the signal mask before changing the mask to block those signals.
- * See saveSignalMask().
- */
-void startSignalHandlerThread();
-
-/**
  * Saves the signal mask, which is the signal mask that nix will restore
  * before creating child processes.
  */

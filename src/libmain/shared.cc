@@ -171,9 +171,9 @@ void initNix(bool loadConfig)
 
     initLibStore(loadConfig);
 
-#ifndef _WIN32
-    unix::startSignalHandlerThread();
+    startSignalHandlerThread();
 
+#ifndef _WIN32
     /* Reset SIGCHLD to its default. */
     struct sigaction act;
     sigemptyset(&act.sa_mask);
