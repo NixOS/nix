@@ -2,7 +2,6 @@
 #include "nix/util/url-parts.hh"
 #include "nix/util/util.hh"
 #include "nix/util/split.hh"
-#include "nix/util/canon-path.hh"
 #include "nix/util/strings-inline.hh"
 #include "nix/util/file-system.hh"
 #include "nix/util/logging.hh"
@@ -116,6 +115,7 @@ static std::string percentEncodeCharSet(std::string_view s, auto charSet)
 }
 
 static ParsedURL fromBoostUrlView(boost::urls::url_view url, bool lenient);
+static ParsedRelativeUrl fromBoostUrlViewRelative(boost::urls::url_view urlView, bool lenient);
 
 ParsedURL parseURL(std::string_view url, bool lenient)
 try {
@@ -163,6 +163,70 @@ try {
     throw BadURL("'%s' is not a valid URL: %s", url, e.code().message());
 }
 
+ParsedRelativeUrl ParsedRelativeUrl::parse(std::string_view raw)
+{
+    auto parsed = boost::urls::parse_relative_ref(raw);
+    if (!parsed)
+        throw BadURL("invalid relative URL '%s': %s", raw, parsed.error().message());
+
+    return fromBoostUrlViewRelative(*parsed, /*lenient=*/false);
+}
+
+/**
+ * Decode a percent-encoded URL path into path segments.
+ */
+static std::vector<std::string> decodeUrlPath(std::string_view encodedPath)
+{
+    return std::views::transform(splitString<std::vector<std::string_view>>(encodedPath, "/"), percentDecode)
+           | std::ranges::to<std::vector<std::string>>();
+}
+
+/**
+ * Extract path, query, and fragment from a boost url_view into a ParsedRelativeUrl.
+ */
+static ParsedRelativeUrl fromBoostUrlViewRelative(boost::urls::url_view urlView, bool lenient)
+{
+    return ParsedRelativeUrl{
+        .authority = urlView.has_authority() ? std::optional{ParsedURL::Authority::parse(urlView.authority().buffer())}
+                                             : std::nullopt,
+        .path = decodeUrlPath(urlView.encoded_path()),
+        /* Get the raw query. Store URI supports smuggling doubly nested queries, where
+           the inner &/? are pct-encoded. */
+        .query = urlView.has_query() ? std::optional{decodeQuery(urlView.encoded_query(), lenient)} : std::nullopt,
+        .fragment = urlView.has_fragment() ? std::optional{std::string{urlView.fragment()}} : std::nullopt,
+    };
+}
+
+/**
+ * Check if a URL path is empty (no path or just a single empty segment).
+ */
+static bool isEmptyPath(const std::vector<std::string> & path)
+{
+    return path.empty() || (path.size() == 1 && path[0].empty());
+}
+
+/**
+ * Check that a URL with scheme @p scheme may have @p authority.
+ *
+ * @param shown The URL, for the error message.
+ * @return Whether @p scheme has the `file` transport.
+ */
+static bool checkFileAuthority(
+    std::string_view scheme, const std::optional<ParsedURL::Authority> & authority, std::string_view shown)
+{
+    /* 3.2.2. Host (RFC3986):
+     * If the URI scheme defines a default for host, then that default
+     * applies when the host subcomponent is undefined or when the
+     * registered name is empty (zero length).  For example, the "file" URI
+     * scheme is defined so that no authority, an empty host, and
+     * "localhost" all mean the end-user's machine, whereas the "http"
+     * scheme considers a missing authority or empty host invalid. */
+    auto transportIsFile = parseUrlScheme(scheme).transport == "file";
+    if (authority && authority->host.size() && transportIsFile)
+        throw BadURL("file:// URL '%s' has unexpected authority '%s'", shown, *authority);
+    return transportIsFile;
+}
+
 static ParsedURL fromBoostUrlView(boost::urls::url_view urlView, bool lenient)
 {
     if (!urlView.has_scheme())
@@ -175,70 +239,174 @@ static ParsedURL fromBoostUrlView(boost::urls::url_view urlView, bool lenient)
         return std::nullopt;
     }();
 
-    /* 3.2.2. Host (RFC3986):
-     * If the URI scheme defines a default for host, then that default
-     * applies when the host subcomponent is undefined or when the
-     * registered name is empty (zero length).  For example, the "file" URI
-     * scheme is defined so that no authority, an empty host, and
-     * "localhost" all mean the end-user's machine, whereas the "http"
-     * scheme considers a missing authority or empty host invalid. */
-    auto transportIsFile = parseUrlScheme(scheme).transport == "file";
-    if (authority && authority->host.size() && transportIsFile)
-        throw BadURL("file:// URL '%s' has unexpected authority '%s'", urlView.buffer(), *authority);
+    auto transportIsFile = checkFileAuthority(scheme, authority, urlView.buffer());
 
-    auto fragment = urlView.fragment(); /* Does pct-decoding */
+    ParsedRelativeUrl relative = fromBoostUrlViewRelative(urlView, lenient);
 
-    boost::core::string_view encodedPath = urlView.encoded_path();
-    if (transportIsFile && encodedPath.empty())
-        encodedPath = "/";
-
-    auto path = std::views::transform(splitString<std::vector<std::string_view>>(encodedPath, "/"), percentDecode)
-                | std::ranges::to<std::vector<std::string>>();
-
-    /* Get the raw query. Store URI supports smuggling doubly nested queries, where
-       the inner &/? are pct-encoded. */
-    auto query = std::string_view(urlView.encoded_query());
+    // Handle empty path for file:// URLs
+    if (transportIsFile && isEmptyPath(relative.path))
+        relative.path = {"", ""};
 
     return ParsedURL{
         .scheme = scheme,
         .authority = authority,
-        .path = std::move(path),
-        .query = decodeQuery(query, lenient),
-        .fragment = fragment,
+        .path = std::move(relative.path),
+        .query = std::move(relative.query).value_or(StringMap{}),
+        .fragment = std::move(relative.fragment).value_or(""),
+    };
+}
+
+std::variant<ParsedRelativeUrl, ParsedURL> parsePossiblyRelativeURL(std::string_view url)
+{
+    auto parsed = boost::urls::parse_uri_reference(url);
+    if (!parsed)
+        throw BadURL("'%s' is not a valid URL: %s", url, parsed.error().message());
+
+    if (parsed->has_scheme())
+        return fromBoostUrlView(*parsed, /*lenient=*/false);
+    else
+        return fromBoostUrlViewRelative(*parsed, /*lenient=*/false);
+}
+
+/**
+ * Remove dot segments from a path per RFC 3986 Section 5.2.4.
+ */
+static std::vector<std::string> canonicalizeDotSegments(std::vector<std::string> path)
+{
+    std::vector<std::string> output;
+    for (auto & segment : path) {
+        if (segment == ".") {
+            // Skip "." segments, but preserve trailing slash
+            if (&segment == &path.back())
+                output.push_back("");
+        } else if (segment == "..") {
+            // Go up one level: remove the last segment, empty or not, but
+            // never the leading empty segment of an absolute path
+            if (output.size() > 1 || (output.size() == 1 && !output[0].empty())) {
+                output.pop_back();
+                // Rule 2C keeps the `/` that followed the removed
+                // segment, so removing the first segment of a rootless
+                // path leaves it absolute (`a/../b` becomes `/b`)
+                if (output.empty())
+                    output.push_back("");
+            }
+            // Preserve trailing slash
+            if (&segment == &path.back() && !output.empty())
+                output.push_back("");
+        } else {
+            output.push_back(std::move(segment));
+        }
+    }
+    return output;
+}
+
+/**
+ * Whether @p path starts with `//`, which section 3.3 of RFC 3986 does
+ * not allow without an authority, since it would be read as one.
+ */
+static bool startsWithTwoSlashes(const std::vector<std::string> & path)
+{
+    return path.size() >= 3 && path[0].empty() && path[1].empty();
+}
+
+/**
+ * `canonicalizeDotSegments`, for a URL with or without an authority.
+ *
+ * Removing dot segments can leave a path starting with `//` (`/.//x`
+ * becomes `//x`), so without an authority a `.` segment is kept in front
+ * of it (giving `/.//x` back), as Boost.URL does.
+ */
+static std::vector<std::string> canonicalizeDotSegments(std::vector<std::string> path, bool hasAuthority)
+{
+    auto res = canonicalizeDotSegments(std::move(path));
+    if (!hasAuthority && startsWithTwoSlashes(res))
+        res.insert(res.begin() + 1, ".");
+    return res;
+}
+
+/**
+ * Merge a relative path with a base path per RFC 3986 Section 5.2.3.
+ */
+static std::vector<std::string>
+mergePaths(const std::vector<std::string> & base, const std::vector<std::string> & ref, bool baseHasAuthority)
+{
+    // If base has authority and empty path, result is "/" + ref
+    if (baseHasAuthority && isEmptyPath(base)) {
+        std::vector<std::string> result = {""};
+        result.insert(result.end(), ref.begin(), ref.end());
+        return result;
+    }
+
+    // Remove everything after last "/" in base (i.e., remove last segment) and append ref
+    std::vector<std::string> result = base;
+    if (!result.empty())
+        result.pop_back();
+    result.insert(result.end(), ref.begin(), ref.end());
+    return result;
+}
+
+ParsedURL resolveParsedRelativeUrl(const ParsedRelativeUrl & ref, const ParsedURL & base)
+{
+    // RFC 3986 Section 5.2.2 - Transform References
+    // Since we only handle relative references here (no scheme), we follow the R.scheme undefined branch
+
+    std::vector<std::string> targetPath;
+    StringMap targetQuery;
+
+    // Path representations:
+    // - "" parses to [""] (one empty segment)
+    // - "/" parses to ["", ""] (two empty segments)
+    // - "/foo" parses to ["", "foo"]
+    // - "foo" parses to ["foo"]
+    bool hasEmptyPath = isEmptyPath(ref.path);
+    bool hasAbsolutePath = ref.path.size() >= 2 && ref.path[0].empty();
+
+    auto & targetAuthority = ref.authority ? ref.authority : base.authority;
+
+    if (ref.authority) {
+        // Network-path reference: its own authority and path, and no merging
+        checkFileAuthority(base.scheme, ref.authority, ref.to_string());
+        targetPath = canonicalizeDotSegments(ref.path, true);
+        targetQuery = ref.query.value_or(StringMap{});
+    } else if (hasEmptyPath) {
+        // Empty path: use base path
+        targetPath = base.path;
+        // If ref has query, use it; otherwise use base query
+        targetQuery = ref.query.value_or(base.query);
+    } else if (hasAbsolutePath) {
+        // Absolute path (starts with "/"): use ref path directly
+        targetPath = canonicalizeDotSegments(ref.path, targetAuthority.has_value());
+        targetQuery = ref.query.value_or(StringMap{});
+    } else {
+        // Relative path: merge with base
+        targetPath = canonicalizeDotSegments(
+            mergePaths(base.path, ref.path, base.authority.has_value()), targetAuthority.has_value());
+        targetQuery = ref.query.value_or(StringMap{});
+    }
+
+    return ParsedURL{
+        .scheme = base.scheme,
+        .authority = targetAuthority,
+        .path = targetPath,
+        .query = targetQuery,
+        .fragment = ref.fragment.value_or(""),
     };
 }
 
 ParsedURL parseURLRelative(std::string_view urlS, const ParsedURL & base)
 try {
-
-    boost::urls::url resolved;
-
-    try {
-        resolved.set_scheme(base.scheme);
-        if (base.authority) {
-            auto & authority = *base.authority;
-            resolved.set_host_address(authority.host);
-            if (authority.user)
-                resolved.set_user(*authority.user);
-            if (authority.password)
-                resolved.set_password(*authority.password);
-            if (authority.port)
-                resolved.set_port_number(*authority.port);
-        }
-        resolved.set_encoded_path(encodeUrlPath(base.path));
-        resolved.set_encoded_query(encodeQuery(base.query));
-        resolved.set_fragment(base.fragment);
-    } catch (boost::system::system_error & e) {
-        throw BadURL("'%s' is not a valid URL: %s", base.to_string(), e.code().message());
-    }
-
-    try {
-        resolved.resolve(boost::urls::url_view{urlS}).value();
-    } catch (boost::system::system_error & e) {
-        throw BadURL("'%s' is not a valid URL: %s", urlS, e.code().message());
-    }
-
-    return fromBoostUrlView(resolved, /*lenient=*/false);
+    auto parsed = parsePossiblyRelativeURL(urlS);
+    return std::visit(
+        overloaded{
+            [&](ParsedRelativeUrl & relative) { return resolveParsedRelativeUrl(relative, base); },
+            [&](ParsedURL & absolute) {
+                /* Section 5.2.2 of RFC 3986 removes dot segments from a
+                   reference with a scheme too. */
+                absolute.path = canonicalizeDotSegments(std::move(absolute.path), absolute.authority.has_value());
+                return std::move(absolute);
+            },
+        },
+        parsed);
 } catch (BadURL & e) {
     e.addTrace({}, "while resolving possibly-relative url '%s' against base URL '%s'", urlS, base);
     throw;
@@ -322,23 +490,54 @@ std::string ParsedURL::renderPath(bool encode) const
     return renderUrlPathNoPctEncoding(path);
 }
 
-std::string ParsedURL::renderAuthorityAndPath() const
+std::string ParsedRelativeUrl::renderPath(bool encode) const
 {
-    std::string res;
-    /* The following assertions correspond to 3.3. Path [rfc3986]. URL parser
-       will never violate these properties, but hand-constructed ParsedURLs might. */
+    if (encode)
+        return encodeUrlPath(path);
+    return renderUrlPathNoPctEncoding(path);
+}
+
+/**
+ * Render the authority component, validating path constraints per RFC 3986 Section 3.3.
+ *
+ * Parsing never violates these properties, and neither do resolution and
+ * `canonicalise`, which keep a `.` segment in front of a `//` without an
+ * authority; but hand-constructed ParsedURLs might.
+ */
+static std::string
+renderAuthority(const std::optional<ParsedURL::Authority> & authority, const std::vector<std::string> & path)
+{
     if (authority.has_value()) {
         /* If a URI contains an authority component, then the path component
            must either be empty or begin with a slash ("/") character. */
         assert(path.empty() || path.front().empty());
-        res += authority->to_string();
-    } else if (std::ranges::equal(std::views::take(path, 3), std::views::repeat("", 3))) {
+        return authority->to_string();
+    } else if (startsWithTwoSlashes(path)) {
         /* If a URI does not contain an authority component, then the path cannot begin
            with two slash characters ("//") */
         unreachable();
     }
-    res += encodeUrlPath(path);
+    return "";
+}
+
+static std::string
+renderPathQueryFragment(const std::vector<std::string> & path, const StringMap * query, const std::string * fragment)
+{
+    std::string res = encodeUrlPath(path);
+    if (query) {
+        res += '?';
+        res += encodeQuery(*query);
+    }
+    if (fragment) {
+        res += '#';
+        res += percentEncode(*fragment);
+    }
     return res;
+}
+
+std::string ParsedURL::renderAuthorityAndPath() const
+{
+    return renderAuthority(authority, path) + encodeUrlPath(path);
 }
 
 std::string ParsedURL::to_string() const
@@ -348,15 +547,16 @@ std::string ParsedURL::to_string() const
     res += ":";
     if (authority.has_value())
         res += "//";
-    res += renderAuthorityAndPath();
-    if (!query.empty()) {
-        res += "?";
-        res += encodeQuery(query);
-    }
-    if (!fragment.empty()) {
-        res += "#";
-        res += percentEncode(fragment);
-    }
+    res += renderAuthority(authority, path);
+    res += renderPathQueryFragment(path, query.empty() ? nullptr : &query, fragment.empty() ? nullptr : &fragment);
+    return res;
+}
+
+std::string ParsedRelativeUrl::to_string() const
+{
+    auto res = renderPathQueryFragment(path, get(query), get(fragment));
+    if (authority)
+        res = "//" + authority->to_string() + res;
     return res;
 }
 
@@ -366,10 +566,16 @@ std::ostream & operator<<(std::ostream & os, const ParsedURL & url)
     return os;
 }
 
+std::ostream & operator<<(std::ostream & os, const ParsedRelativeUrl & url)
+{
+    os << url.to_string();
+    return os;
+}
+
 ParsedURL ParsedURL::canonicalise()
 {
     ParsedURL res(*this);
-    res.path = splitString<std::vector<std::string>>(CanonPath(renderPath()).abs(), "/");
+    res.path = canonicalizeDotSegments(path, authority.has_value());
     return res;
 }
 
