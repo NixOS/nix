@@ -8,6 +8,7 @@
 #  include "nix/store/build/derivation-builder.hh"
 #endif
 #include "nix/util/async/timeout.hh"
+#include "nix/util/async/stream-descriptor.hh"
 #include "nix/util/fun.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/environment-variables.hh"
@@ -35,11 +36,6 @@
 #include <boost/asio/as_tuple.hpp>
 #include <boost/asio/deferred.hpp>
 #include <boost/asio/experimental/parallel_group.hpp>
-#ifndef _WIN32
-#  include <boost/asio/posix/stream_descriptor.hpp>
-#else
-#  include <boost/asio/windows/stream_handle.hpp>
-#endif
 
 #include "nix/util/strings.hh"
 
@@ -147,6 +143,7 @@ struct PostBuildHookState
 
     void complete()
     {
+        /* TODO: Make this asynchronous. */
         if (int ret = pid.wait()) {
             throw Error("program \"%s\" %s", hook, statusToString(ret));
         }
@@ -154,28 +151,6 @@ struct PostBuildHookState
 };
 
 namespace {
-
-/**
- * One of a child process's pipes, registered for asynchronous reads.
- * On Windows it must have been opened for overlapped I/O.
- *
- * A stream owns its descriptor and closes it; see @ref takeOver.
- */
-#ifndef _WIN32
-using ChildStream = asio::posix::stream_descriptor;
-#else
-using ChildStream = asio::windows::stream_handle;
-#endif
-
-/**
- * Make `stream` the owner of `fd`, which only gives up its ownership
- * once the stream has taken it.
- */
-void takeOver(ChildStream & stream, AutoCloseFD & fd)
-{
-    stream.assign(fd.get());
-    fd.release();
-}
 
 /**
  * The timeouts to enforce while reading a child's output: every read
@@ -192,7 +167,7 @@ class ChildTimeouts
     Clock::time_point timeStarted = Clock::now();
     Clock::time_point lastOutput = timeStarted;
 
-    friend asio::awaitable<size_t> readChild(ChildStream &, asio::mutable_buffer, ChildTimeouts *);
+    friend asio::awaitable<size_t> readChild(AutoCloseStreamFD &, asio::mutable_buffer, ChildTimeouts *);
 
     /**
      * The nearest timeout deadline, paired with the number of seconds
@@ -244,7 +219,8 @@ bool isChildEOF(const boost::system::error_code & ec)
  * @ref TimedOut if one of `timeouts` passes first; the timeout is part
  * of the read's completion token, see @ref Timeout.
  */
-asio::awaitable<size_t> readChild(ChildStream & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
+asio::awaitable<size_t>
+readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
 {
     const auto token = asio::as_tuple(asio::use_awaitable);
     auto deadline = timeouts ? timeouts->deadline() : std::nullopt;
@@ -297,7 +273,7 @@ static asio::awaitable<void> runPostBuildHook(
     /* The hook's standard output/error. Declared before `state` so
        that it outlives it: destroying the state kills the hook, and
        that should happen while its output still has somewhere to go. */
-    ChildStream out(co_await asio::this_coro::executor);
+    AutoCloseStreamFD out(co_await asio::this_coro::executor);
 
     auto state =
         std::make_unique<PostBuildHookState>(logger, workerSettings.postBuildHook.get(), store.printStorePath(drvPath));
@@ -332,11 +308,10 @@ static asio::awaitable<void> runPostBuildHook(
         }));
 
     outPipe.writeSide.close();
-    takeOver(out, outPipe.readSide);
-
-    std::array<char, 4096> buf;
-    while (auto n = co_await readChild(out, asio::buffer(buf)))
-        (*state->sink)(std::string_view(buf.data(), n));
+    out = outPipe.readSide;
+    /* TODO: Pray to dear lord that writing the log won't block.
+       We should make logging asynchronous too. */
+    co_await out.drainInto(*state->sink);
     state->complete();
 }
 
@@ -386,7 +361,7 @@ struct LogFile
  * log gets larger than `maxLogSize`.
  */
 static asio::awaitable<void> readBuilderLog(
-    ChildStream & stream,
+    AutoCloseStreamFD & stream,
     ChildTimeouts * timeouts,
     uint64_t maxLogSize,
     BuildLog & buildLog,
@@ -843,8 +818,8 @@ asio::awaitable<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWit
        `hook` so that they outlive it: destroying the hook kills it,
        and that should happen while its output still has somewhere to
        go. */
-    ChildStream fromHook(ex);
-    ChildStream builderOut(ex);
+    AutoCloseStreamFD fromHook(ex);
+    AutoCloseStreamFD builderOut(ex);
 
     std::unique_ptr<HookInstance> hook = std::move(worker.hook);
 
@@ -879,8 +854,8 @@ asio::awaitable<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWit
     hook->sink = FdSink();
     hook->toHook.writeSide.close();
 
-    takeOver(fromHook, hook->fromHook.readSide);
-    takeOver(builderOut, hook->builderOut.readSide);
+    fromHook = hook->fromHook.readSide;
+    builderOut = hook->builderOut.readSide;
 
     /* Create the log file and pipe. */
     std::unique_ptr<LogFile> logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
@@ -1082,7 +1057,7 @@ asio::awaitable<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoa
        over to us. Declared before `builder` so that it outlives it:
        destroying the builder kills the child, and that should happen
        while the child's output still has somewhere to go. */
-    ChildStream builderOut(co_await asio::this_coro::executor);
+    AutoCloseStreamFD builderOut(co_await asio::this_coro::executor);
 
     DerivationBuilderUnique builder;
 
@@ -1237,7 +1212,7 @@ asio::awaitable<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoa
             continue;
         }
 
-        takeOver(builderOut, *builderOutFd);
+        builderOut = *builderOutFd;
 
         break;
     }
