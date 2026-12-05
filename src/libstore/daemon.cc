@@ -227,7 +227,7 @@ struct ClientSettings
     Verbosity verbosity;
     unsigned int maxBuildJobs;
     time_t maxSilentTime;
-    bool verboseBuild;
+    bool printBuildLogs;
     unsigned int buildCores;
     bool useSubstitutes;
     StringMap overrides;
@@ -240,10 +240,20 @@ struct ClientSettings
         nix::verbosity = verbosity;
         settings.getWorkerSettings().maxBuildJobs.assign(maxBuildJobs);
         settings.getWorkerSettings().maxSilentTime = maxSilentTime;
-        settings.verboseBuild = verboseBuild;
+        settings.printBuildLogs = printBuildLogs;
         settings.getLocalSettings().buildCores = buildCores;
         settings.getWorkerSettings().useSubstitutes = useSubstitutes;
 
+        applyOverrides(trusted);
+    }
+
+    /**
+     * Apply `overrides`, the settings the client set. An untrusted client
+     * may change only some settings, and some overrides are ignored for every
+     * client. The `trusted-users` setting documents what trust means.
+     */
+    void applyOverrides(TrustedFlag trusted)
+    {
         for (auto & i : overrides) {
             auto & name(i.first);
             auto & value(i.second);
@@ -285,8 +295,9 @@ struct ClientSettings
                 if (name == "ssh-auth-sock") // obsolete
                     ;
                 else if (name == experimentalFeatureSettings.experimentalFeatures.name) {
-                    // We don’t want to forward the experimental features to
-                    // the daemon, as that could cause some pretty weird stuff
+                    // We don’t want the client to change the experimental
+                    // features of the daemon, as that could cause some pretty
+                    // weird stuff
                     if (parseFeatures(tokenizeString<StringSet>(value))
                         != experimentalFeatureSettings.experimentalFeatures.get())
                         debug("Ignoring the client-specified experimental features");
@@ -844,7 +855,8 @@ static void performOp(
         clientSettings.maxBuildJobs = readInt(conn.from);
         clientSettings.maxSilentTime = readInt(conn.from);
         readInt(conn.from); // obsolete useBuildHook
-        clientSettings.verboseBuild = (readInt(conn.from) == 0);
+        clientSettings.printBuildLogs =
+            WorkerProto::Serialise<PrintBuildLogsFlag>::read(*store, rconn) == PrintBuildLogsFlag::Print;
         readInt(conn.from); // obsolete logType
         readInt(conn.from); // obsolete printBuildTrace
         clientSettings.buildCores = readInt(conn.from);

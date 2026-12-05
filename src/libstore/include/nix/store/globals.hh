@@ -198,9 +198,10 @@ public:
     Setting<bool> keepFailed{this, false, "keep-failed", "Whether to keep temporary directories of failed builds."};
 
     /**
-     * Whether to show build log output in real time.
+     * Whether to ask the daemon to print build logs. `RemoteStore::setOptions`
+     * sends it, and a daemon of Nix 2.0 to 2.3 then prints each build log line.
      */
-    bool verboseBuild = true;
+    bool printBuildLogs = true;
 
     /**
      * Read-only mode.  Don't copy stuff to the store, don't change

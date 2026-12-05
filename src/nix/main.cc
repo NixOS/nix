@@ -431,7 +431,10 @@ void mainWrapped(int argc, char ** argv)
 #ifndef _WIN32
     setLogFormat("bar");
 #endif
-    settings.verboseBuild = false;
+    // The logger decides whether to print build logs, as set by
+    // `--print-build-logs`. This asks any daemon not to print them itself,
+    // which only a daemon of Nix 2.0 to 2.3 does.
+    settings.printBuildLogs = false;
 
     // If on a terminal, progress will be displayed via progress bars etc. (thus verbosity=notice)
     if (nix::isOutputARealTerminal(StandardOutputStream::Stderr)) {
