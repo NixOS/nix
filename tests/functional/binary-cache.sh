@@ -95,10 +95,18 @@ basicDownloadTests
 # Test that multiple concurrent substitutions do only one download.
 clearStore
 nix-store --init # needed because concurrent creation of the store can give SQLite errors
-_NIX_TEST_CONCURRENT_SUBSTITUTION=1 nix-store -r "$depPath" --substituters "file://$cacheDir" --no-require-sigs -vvvv 2> "$TEST_ROOT/log1" &
+# Both processes wait for this file before they copy the path.
+copyStart="$TEST_ROOT/copy-start"
+_NIX_TEST_COPY_STORE_PATH_WAIT_FOR="$copyStart" nix-store -r "$depPath" --substituters "file://$cacheDir" --no-require-sigs -vvvv 2> "$TEST_ROOT/log1" &
 pid1="$!"
-_NIX_TEST_CONCURRENT_SUBSTITUTION=1 nix-store -r "$depPath" --substituters "file://$cacheDir" --no-require-sigs -vvvv 2> "$TEST_ROOT/log2" &
+_NIX_TEST_COPY_STORE_PATH_WAIT_FOR="$copyStart" nix-store -r "$depPath" --substituters "file://$cacheDir" --no-require-sigs -vvvv 2> "$TEST_ROOT/log2" &
 pid2="$!"
+# Let them go on once both have found the path missing.
+until grepQuiet "copying path " "$TEST_ROOT/log1" && grepQuiet "copying path " "$TEST_ROOT/log2"; do
+    kill -0 "$pid1" "$pid2"
+    sleep 0.1
+done
+touch "$copyStart"
 wait "$pid1"
 wait "$pid2"
 [[ $(cat "$TEST_ROOT/log1" "$TEST_ROOT/log2" | grep -c "copying path ") -eq 2 ]]

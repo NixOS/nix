@@ -127,10 +127,18 @@ expectStderr 1 nix store prefetch-file --unpack "file://$TEST_ROOT/empty" | grep
 rm -rf "$TEST_HOME/.cache"
 store="$TEST_ROOT/prefetch-store"
 nix-store --store "$store" --init # needed because concurrent creation of the store can give SQLite errors
-_NIX_TEST_CONCURRENT_FETCHES=1 _NIX_FORCE_HTTP=1 nix flake prefetch --store "$store" -v "tarball+file://$TEST_ROOT/tar.tar" 2> "$TEST_ROOT/log1" &
+# The process that gets the fetch lock holds it until this file exists.
+lockRelease="$TEST_ROOT/fetch-lock-release"
+_NIX_TEST_FETCH_LOCK_HELD_UNTIL="$lockRelease" _NIX_FORCE_HTTP=1 nix flake prefetch --store "$store" -v "tarball+file://$TEST_ROOT/tar.tar" 2> "$TEST_ROOT/log1" &
 pid1="$!"
-_NIX_TEST_CONCURRENT_FETCHES=1 _NIX_FORCE_HTTP=1 nix flake prefetch --store "$store" -v "tarball+file://$TEST_ROOT/tar.tar" 2> "$TEST_ROOT/log2" &
+_NIX_TEST_FETCH_LOCK_HELD_UNTIL="$lockRelease" _NIX_FORCE_HTTP=1 nix flake prefetch --store "$store" -v "tarball+file://$TEST_ROOT/tar.tar" 2> "$TEST_ROOT/log2" &
 pid2="$!"
+# Release the lock once the other process has found it taken.
+until cat "$TEST_ROOT/log1" "$TEST_ROOT/log2" | grepQuiet "waiting for another Nix process to finish fetching input"; do
+    kill -0 "$pid1" "$pid2"
+    sleep 0.1
+done
+touch "$lockRelease"
 wait "$pid1"
 wait "$pid2"
 [[ $(cat "$TEST_ROOT/log1" "$TEST_ROOT/log2" | grep -c "Download.*to") -eq 2 ]]
