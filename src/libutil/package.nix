@@ -44,6 +44,7 @@ mkMesonLibrary (finalAttrs: {
     ./darwin/meson.build
     ./windows/meson.build
     ./windows/include/nix/util/meson.build
+    ./async/meson.build
     (fileset.fileFilter (file: file.hasExt "cc") ./.)
     (fileset.fileFilter (file: file.hasExt "hh") ./.)
   ];
