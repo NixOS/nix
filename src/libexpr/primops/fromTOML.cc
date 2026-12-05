@@ -15,7 +15,7 @@ static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * 
 {
     auto toml = state.forceStringNoCtx(*args[0], noPos, "while evaluating the argument passed to builtins.fromTOML");
 
-    auto visit = [&](this auto & self, Value & v, toml::value t) -> void {
+    auto visit = [&state](this auto & self, Value & v, toml::value t) -> void {
         switch (t.type()) {
         case toml::value_t::table: {
             auto table = toml::get<toml::table>(t);
