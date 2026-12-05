@@ -166,14 +166,6 @@ void Worker::removeGoal(GoalPtr goal)
     } else {
         unreachable();
     }
-
-    if (topGoals.find(goal) != topGoals.end()) {
-        topGoals.erase(goal);
-        /* If a top-level goal failed, then kill all other goals
-           (unless keepGoing was set). */
-        if (goal->exitCode == Goal::ecFailed && !settings.keepGoing)
-            topGoals.clear();
-    }
 }
 
 asio::awaitable<void> Worker::awaitTopGoals()
