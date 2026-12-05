@@ -40,9 +40,7 @@ Worker::Worker(Store & store, Store & evalStore)
 Worker::~Worker()
 {
     /* Explicitly get rid of all strong pointers now.  After this all
-       goals that refer to this worker should be gone.  (Otherwise we
-       are in trouble, since goals may call childTerminated() etc. in
-       their destructors). */
+       goals that refer to this worker should be gone. */
     topGoals.clear();
 
     assert(expectedSubstitutions == 0);
