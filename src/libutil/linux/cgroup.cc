@@ -12,6 +12,7 @@
 #include <regex>
 #include <thread>
 
+#include <signal.h>
 #include <dirent.h>
 #include <mntent.h>
 

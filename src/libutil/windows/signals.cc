@@ -4,13 +4,14 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include "../signals-private.hh"
+
 namespace nix {
 
 void triggerInterrupt()
 {
     _isInterrupted.store(true, std::memory_order_relaxed);
-    /* TODO: Also invoke callbacks here. ReceiveInterrupts can probably use CancelSynchronousIo
-       as an equivalent to pthread_kill to some extent? */
+    detail::triggerSignalCallbacks(SignalType::Int);
 }
 
 BOOL WINAPI controlEventHandler(DWORD fdwCtrlType)
@@ -39,6 +40,11 @@ void startSignalHandlerThread()
         throw windows::WinError("installing a control event handler");
 
     /* TODO: Spin up a thread to read WINDOW_BUFFER_SIZE_EVENT events. */
+}
+
+ReceiveInterrupts::ReceiveInterrupts()
+    : callback(createInterruptCallback([target = ::GetCurrentThread()]() { ::CancelSynchronousIo(target); }))
+{
 }
 
 } // namespace nix

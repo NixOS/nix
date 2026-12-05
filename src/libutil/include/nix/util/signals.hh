@@ -100,16 +100,12 @@ enum class SignalType {
 /**
  * Register a function that gets called from the signal handler thread
  * (in a non-signal context) when the given signal type is received.
- *
- * @note Does nothing on Windows
  */
 std::unique_ptr<InterruptCallback> createSignalCallback(SignalType type, fun<void()> callback);
 
 /**
  * Register a function that gets called on SIGINT (in a non-signal
  * context).
- *
- * @note Does nothing on Windows
  */
 std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback);
 
@@ -117,10 +113,14 @@ std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback)
  * A RAII class that causes the current thread to receive NIX_SIG_MULTI_INT when
  * the signal handler thread receives SIGINT. That is, this allows
  * SIGINT to be multiplexed to multiple threads.
- *
- * @note Does nothing on Windows
  */
-struct ReceiveInterrupts;
+class ReceiveInterrupts
+{
+    std::unique_ptr<InterruptCallback> callback;
+
+public:
+    ReceiveInterrupts();
+};
 
 } // namespace nix
 

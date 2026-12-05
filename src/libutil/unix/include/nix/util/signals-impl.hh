@@ -10,11 +10,7 @@
  * downstream code.)
  */
 
-#include <signal.h>
-
 namespace nix {
-
-/* User interruption. */
 
 namespace unix {
 
@@ -31,22 +27,5 @@ void saveSignalMask();
 void restoreSignals();
 
 } // namespace unix
-
-/**
- * A RAII class that causes the current thread to receive NIX_SIG_MULTI_INT when
- * the signal handler thread receives SIGINT. That is, this allows
- * SIGINT to be multiplexed to multiple threads.
- */
-struct ReceiveInterrupts
-{
-    pthread_t target;
-    std::unique_ptr<InterruptCallback> callback;
-
-    ReceiveInterrupts()
-        : target(pthread_self())
-        , callback(createInterruptCallback([&]() { pthread_kill(target, NIX_SIG_MULTI_INT); }))
-    {
-    }
-};
 
 } // namespace nix
