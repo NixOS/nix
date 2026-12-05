@@ -992,8 +992,14 @@ void copyStorePath(
         info = info2;
     }
 
-    if (getEnv("_NIX_TEST_CONCURRENT_SUBSTITUTION"))
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+    /* Synchronisation point for testing, see tests/functional/binary-cache.sh:
+       do not start copying until the test creates this file. */
+    if (auto p = getEnv("_NIX_TEST_COPY_STORE_PATH_WAIT_FOR")) {
+        while (!pathExists(*p)) {
+            checkInterrupt();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
 
     auto source = sinkToSource(
         [&](Sink & sink) {
