@@ -4,6 +4,7 @@
 #include "nix/util/callback.hh"
 #include "nix/util/ref.hh"
 #include "nix/util/signals.hh"
+#include "nix/util/async/util.hh"
 
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/io_context.hpp>
@@ -11,12 +12,17 @@
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/associated_cancellation_slot.hpp>
+#include <boost/asio/this_coro.hpp>
+#include <boost/asio/error.hpp>
+#include <boost/system/system_error.hpp>
 
+#include <atomic>
 #include <concepts>
+#include <memory>
+#include <type_traits>
+#include <utility>
 
 namespace nix {
-
-namespace asio = boost::asio;
 
 template<typename T, std::invocable<Callback<T>> F, typename CompletionToken>
 auto callbackToAwaitable(F && initiate, CompletionToken && token)
@@ -35,9 +41,14 @@ auto callbackToAwaitable(F && initiate, CompletionToken && token)
                     auto done = wdone.lock();
                     if (!h || !done || done->exchange(true))
                         return; /* Gracefully die. */
+                    /* The operation itself cannot be cancelled (that would take
+                       e.g. a `FileTransfer` handle to cancel by): it runs on, and
+                       only this completion is faked, with its result thrown away. */
                     /* Doesn't need to be kept alive for get_future() since it shares the ownership. */
                     std::promise<T> p;
-                    p.set_exception(std::make_exception_ptr(Interrupted("interrupted by user")));
+                    p.set_exception(
+                        getInterrupted() ? std::make_exception_ptr(Interrupted("interrupted by user"))
+                                         : std::make_exception_ptr(Cancelled("operation cancelled")));
                     asio::post(executor, [h, fut = p.get_future()]() mutable { std::move (*h)(std::move(fut)); });
                 });
             }
@@ -85,6 +96,39 @@ asio::awaitable<T> callbackToAwaitable(F && initiate)
 {
     auto fut = co_await callbackToAwaitable<T>(std::forward<F>(initiate), asio::use_awaitable);
     co_return fut.get();
+}
+
+/**
+ * Run the blocking function `f` on `executor` (meant to be a thread pool,
+ * not the executor the awaiting coroutine runs on), resuming the awaiting
+ * coroutine with its result.
+ *
+ * Cancelling the awaiting coroutine makes `isInterrupted()` true on the
+ * thread running `f`, so that its `checkInterrupt()` calls throw: the
+ * interrupt mechanism is the cancellation token for blocking code, until
+ * that code is asynchronous itself (see `ScopedInterruptCheck`). An `f`
+ * that never checks is not cut short.
+ */
+template<typename Executor, typename F>
+asio::awaitable<std::invoke_result_t<F>> runBlocking(Executor && executor, F f)
+{
+    using R = std::invoke_result_t<F>;
+    co_return co_await asio::co_spawn(
+        std::forward<Executor>(executor),
+        [f = std::move(f)]() mutable -> asio::awaitable<R> {
+            /* `co_spawn` forwards the awaiting coroutine's cancellation to
+               this one, whose only suspension point is right here, so the
+               handler stays installed while `f` runs. */
+            auto cancelled = std::make_shared<std::atomic<bool>>(false);
+            auto cs = co_await asio::this_coro::cancellation_state;
+            if (cs.cancelled() != asio::cancellation_type::none)
+                throw boost::system::system_error(asio::error::operation_aborted);
+            if (auto slot = cs.slot(); slot.is_connected())
+                slot.assign([cancelled](asio::cancellation_type) { cancelled->store(true); });
+            ScopedInterruptCheck check([cancelled] { return cancelled->load(); });
+            co_return f();
+        },
+        asio::use_awaitable);
 }
 
 template<typename Range, typename F>
