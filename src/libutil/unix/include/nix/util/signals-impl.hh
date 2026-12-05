@@ -38,8 +38,6 @@ void saveSignalMask();
  */
 void restoreSignals();
 
-void triggerInterrupt();
-
 } // namespace unix
 
 /**

@@ -51,6 +51,11 @@ inline void checkInterrupt()
         _interrupted();
 }
 
+/**
+ * Set the global nix::_isInterrupted flag and invoke SignalType::Int callbacks.
+ */
+void triggerInterrupt();
+
 MakeError(Interrupted, BaseError);
 MakeError(Cancelled, BaseError);
 

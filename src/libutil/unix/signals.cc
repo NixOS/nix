@@ -104,10 +104,9 @@ static void signalHandlerThread(sigset_t set)
     }
 }
 
-void unix::triggerInterrupt()
+void triggerInterrupt()
 {
-    _isInterrupted = true;
-
+    _isInterrupted.store(true, std::memory_order_relaxed);
     triggerSignalCallbacks(SignalType::Int);
 }
 

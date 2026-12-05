@@ -91,7 +91,7 @@ inline void MonitorFdHup::runThread(int watchFd, int notifyFd)
 
         if (numEvents > 0 && (event.flags & EV_EOF)) {
             if (event.ident == uintptr_t(watchFd)) {
-                unix::triggerInterrupt();
+                triggerInterrupt();
             }
             // Either watched fd or notify fd closed, exit
             return;
@@ -118,7 +118,7 @@ inline void MonitorFdHup::runThread(int watchFd, int notifyFd)
         }
 
         if (fds[0].revents & POLLHUP) {
-            unix::triggerInterrupt();
+            triggerInterrupt();
             break;
         }
 
