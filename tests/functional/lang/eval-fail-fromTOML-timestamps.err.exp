@@ -5,4 +5,8 @@ error:
              | ^
             2|   key = "value"
 
-       error: while parsing TOML: Dates and times are not supported
+       error: while parsing TOML: dates and times cannot be represented as Nix values
+        --> fromTOML
+           |
+        53 | odt1 = 1979-05-27T07:32:00Z
+           |        ^^^^^^^^^^^^^^^^^^^^-- encountered here

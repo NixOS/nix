@@ -201,14 +201,6 @@ constexpr std::array<ExperimentalFeatureDetails, numXpFeatures> xpFeatureDetails
         .trackingUrl = "https://github.com/NixOS/nix/milestone/39",
     },
     {
-        .tag = Xp::ParseTomlTimestamps,
-        .name = "parse-toml-timestamps",
-        .description = R"(
-            Allow parsing of timestamps in builtins.fromTOML.
-        )",
-        .trackingUrl = "https://github.com/NixOS/nix/milestone/45",
-    },
-    {
         .tag = Xp::ReadOnlyLocalStore,
         .name = "read-only-local-store",
         .description = R"(

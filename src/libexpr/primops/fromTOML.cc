@@ -4,96 +4,18 @@
 
 #include "expr-config-private.hh"
 
-#include <sstream>
+#include <boost/iostreams/device/array.hpp>
+#include <boost/iostreams/stream.hpp>
 
 #include <toml.hpp>
 
 namespace nix {
 
-#if HAVE_TOML11_4
-
-/**
- * This is what toml11 < 4.0 did when choosing the subsecond precision.
- * TOML 1.0.0 spec doesn't define how sub-millisecond ranges should be handled and calls it
- * implementation defined behavior. For a lack of a better choice we stick with what older versions
- * of toml11 did [1].
- *
- * [1]: https://github.com/ToruNiina/toml11/blob/dcfe39a783a94e8d52c885e5883a6fbb21529019/toml/datetime.hpp#L282
- */
-static size_t normalizeSubsecondPrecision(toml::local_time lt)
-{
-    auto millis = lt.millisecond;
-    auto micros = lt.microsecond;
-    auto nanos = lt.nanosecond;
-    if (millis != 0 || micros != 0 || nanos != 0) {
-        if (micros != 0 || nanos != 0) {
-            if (nanos != 0)
-                return 9;
-            return 6;
-        }
-        return 3;
-    }
-    return 0;
-}
-
-/**
- * Normalize date/time formats to serialize to the same strings as versions prior to toml11 4.0.
- *
- * Several things to consider:
- *
- * 1. Sub-millisecond range is represented the same way as in toml11 versions prior to 4.0. Precisioun is rounded
- *    towards the next multiple of 3 or capped at 9 digits.
- * 2. Seconds must be specified. This may become optional in (yet unreleased) TOML 1.1.0, but 1.0.0 defined local time
- *    in terms of RFC3339 [1].
- * 3. date-time separator (`t`, `T` or space ` `) is canonicalized to an upper T. This is compliant with RFC3339
- *    [1] 5.6:
- *    > Applications that generate this format SHOULD use upper case letters.
- *
- * [1]: https://datatracker.ietf.org/doc/html/rfc3339#section-5.6
- */
-static void normalizeDatetimeFormat(toml::value & t)
-{
-    if (t.is_local_datetime()) {
-        auto & ldt = t.as_local_datetime();
-        t.as_local_datetime_fmt() = {
-            .delimiter = toml::datetime_delimiter_kind::upper_T,
-            // https://datatracker.ietf.org/doc/html/rfc3339#section-5.6
-            .has_seconds = true, // Mandated by TOML 1.0.0
-            .subsecond_precision = normalizeSubsecondPrecision(ldt.time),
-        };
-        return;
-    }
-
-    if (t.is_offset_datetime()) {
-        auto & odt = t.as_offset_datetime();
-        t.as_offset_datetime_fmt() = {
-            .delimiter = toml::datetime_delimiter_kind::upper_T,
-            // https://datatracker.ietf.org/doc/html/rfc3339#section-5.6
-            .has_seconds = true, // Mandated by TOML 1.0.0
-            .subsecond_precision = normalizeSubsecondPrecision(odt.time),
-        };
-        return;
-    }
-
-    if (t.is_local_time()) {
-        auto & lt = t.as_local_time();
-        t.as_local_time_fmt() = {
-            .has_seconds = true, // Mandated by TOML 1.0.0
-            .subsecond_precision = normalizeSubsecondPrecision(lt),
-        };
-        return;
-    }
-}
-
-#endif
-
 static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * args, Value & val)
 {
     auto toml = state.forceStringNoCtx(*args[0], noPos, "while evaluating the argument passed to builtins.fromTOML");
 
-    std::istringstream tomlStream(std::string{toml});
-
-    auto visit = [&](this auto & self, Value & v, toml::value t) -> void {
+    auto visit = [&state](this auto & self, Value & v, toml::value t) -> void {
         switch (t.type()) {
         case toml::value_t::table: {
             auto table = toml::get<toml::table>(t);
@@ -132,27 +54,18 @@ static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * 
         case toml::value_t::offset_datetime:
         case toml::value_t::local_date:
         case toml::value_t::local_time: {
-            if (experimentalFeatureSettings.isEnabled(Xp::ParseTomlTimestamps)) {
-#if HAVE_TOML11_4
-                normalizeDatetimeFormat(t);
-#endif
-                auto attrs = state.buildBindings(2);
-                attrs.alloc("_type").mkStringNoCopy("timestamp"_sds);
-                std::ostringstream s;
-                s << t;
-                auto str = s.view();
-                forceNoNullByte(str);
-                attrs.alloc("value").mkString(str, state.mem);
-                v.mkAttrs(attrs);
-            } else {
-                throw std::runtime_error("Dates and times are not supported");
-            }
+            auto ei = toml::error_info(
+                "dates and times cannot be represented as Nix values", t.location(), "encountered here");
+            throw toml::syntax_error(toml::format_error(/*errkind=*/"", ei), {ei});
         } break;
         case toml::value_t::empty:
             v.mkNull();
             break;
         }
     };
+
+    /* Until C++26 P2495R3 is supported. */
+    boost::iostreams::stream<boost::iostreams::array_source> tomlStream(toml.data(), toml.size());
 
     try {
         visit(
@@ -165,8 +78,15 @@ static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * 
                 toml::spec::v(1, 0, 0) // Be explicit that we are parsing TOML 1.0.0 without extensions
 #endif
                 ));
-    } catch (std::exception & e) { // TODO: toml::syntax_error
-        state.error<EvalError>("while parsing TOML: %s", e.what()).atPos(noPos).debugThrow();
+    } catch (toml::syntax_error & e) {
+        const auto & errors = e.errors();
+        assert(!errors.empty()); /* Seems to be the documented toml11 invariant. */
+        const auto & ei = errors.front();
+        state.error<EvalError>("while parsing TOML: %s", Uncolored(toml::format_error(/*errkind=*/"", ei)))
+            .atPos(noPos)
+            .debugThrow();
+    } catch (std::exception & e) {
+        state.error<EvalError>("while parsing TOML: %s", Uncolored(e.what())).atPos(noPos).debugThrow();
     }
 }
 
