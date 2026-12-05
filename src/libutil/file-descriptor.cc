@@ -192,10 +192,8 @@ void drainFD(Descriptor fd, Sink & sink, DrainFdSinkOpts opts)
 
 std::string drainFD(Descriptor fd, DrainFdOpts opts)
 {
-    // the parser needs two extra bytes to append terminating characters, other users will
-    // not care very much about the extra memory.
     size_t reserveSize = opts.expected ? 0 : opts.size;
-    StringSink sink(reserveSize + 2);
+    StringSink sink(reserveSize);
     DrainFdSinkOpts sinkOpts{
         .expectedSize = opts.expected ? std::optional<size_t>(opts.size) : std::nullopt,
 #ifndef _WIN32
