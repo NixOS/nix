@@ -700,14 +700,12 @@ static void opGC(Strings opFlags, Strings opArgs)
     }
 
     else {
-        Finally printer([&] {
-            if (options.action != GCOptions::gcDeleteDead)
-                for (auto & i : results.paths)
-                    std::cout << i << std::endl;
-            else
-                printFreed(false, results);
-        });
         gcStore.collectGarbage(options, results);
+        if (options.action != GCOptions::gcDeleteDead)
+            for (auto & i : results.paths)
+                std::cout << i << std::endl;
+        else
+            printFreed(false, results);
     }
 }
 
@@ -735,8 +733,8 @@ static void opDelete(Strings opFlags, Strings opArgs)
     auto & gcStore = require<GcStore>(*store);
 
     GCResults results;
-    Finally printer([&] { printFreed(false, results); });
     gcStore.collectGarbage(options, results);
+    printFreed(false, results);
 }
 
 /* Dump a path as a Nix archive.  The archive is written to stdout */
