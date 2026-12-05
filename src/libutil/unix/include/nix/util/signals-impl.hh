@@ -10,24 +10,10 @@
  * downstream code.)
  */
 
-#include "nix/util/types.hh"
-#include "nix/util/error.hh"
-#include "nix/util/logging.hh"
-#include "nix/util/ansicolor.hh"
-
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <dirent.h>
-#include <unistd.h>
 #include <signal.h>
-
-#include <boost/lexical_cast.hpp>
 
 #include <atomic>
 #include <functional>
-#include <map>
-#include <sstream>
-#include <optional>
 
 namespace nix {
 

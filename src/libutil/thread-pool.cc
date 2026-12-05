@@ -1,6 +1,7 @@
 #include "nix/util/thread-pool.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/util.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 

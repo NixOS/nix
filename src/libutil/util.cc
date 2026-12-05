@@ -3,6 +3,7 @@
 #include "nix/util/fmt.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/error.hh"
+#include "nix/util/logging.hh"
 
 #include <array>
 #include <cctype>

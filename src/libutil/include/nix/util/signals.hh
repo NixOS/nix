@@ -1,12 +1,8 @@
 #pragma once
 ///@file
 
-#include "nix/util/types.hh"
 #include "nix/util/error.hh"
 #include "nix/util/fun.hh"
-#include "nix/util/logging.hh"
-
-#include <functional>
 
 #if defined(__FreeBSD__)
 // SIGUSR1 is used by bdwgc
