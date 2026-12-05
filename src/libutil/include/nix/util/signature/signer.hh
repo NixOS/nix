@@ -3,9 +3,6 @@
 #include "nix/util/types.hh"
 #include "nix/util/signature/local-keys.hh"
 
-#include <map>
-#include <optional>
-
 namespace nix {
 
 /**
@@ -42,8 +39,6 @@ public:
      */
     virtual const PublicKey & getPublicKey() = 0;
 };
-
-using Signers = std::map<std::string, Signer *>;
 
 /**
  * Local signer

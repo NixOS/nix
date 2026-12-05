@@ -870,7 +870,7 @@ bool RemoteStore::verifyStore(bool checkContents, RepairFlag repair)
     return readInt(conn->from);
 }
 
-void RemoteStore::addSignatures(const StorePath & storePath, const std::set<Signature> & sigs)
+void RemoteStore::addSignatures(const StorePath & storePath, const NamedSignatures & sigs)
 {
     auto conn(getConnection());
     conn->to << WorkerProto::Op::AddSignatures;

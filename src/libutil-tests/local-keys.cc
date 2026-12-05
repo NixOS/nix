@@ -7,23 +7,15 @@ namespace nix {
 
 TEST(local_keys, signAndVerify)
 {
-    auto sk = SecretKey::generate("test-key-1");
+    auto sk = SecretKey::generate();
     auto pk = sk.toPublicKey();
 
     auto sig = sk.signDetached("hello world");
     auto sig2 = sk.signDetached("hello world");
     ASSERT_EQ(sig, sig2); // checks idempotence of signing
 
-    ASSERT_EQ(sig.keyName, "test-key-1");
     ASSERT_TRUE(pk.verifyDetached("hello world", sig));
-
-    auto sk2 = SecretKey(sk.to_string());
-    ASSERT_EQ(sk2.name, sk.name);
-    ASSERT_EQ(sk2.key, sk.key);
-
-    auto pk2 = PublicKey(pk.to_string());
-    ASSERT_EQ(pk2.name, pk.name);
-    ASSERT_EQ(pk2.key, pk.key);
+    ASSERT_FALSE(pk.verifyDetached("goodbye world", sig));
 }
 
 TEST(local_keys, rfc8032TestVector)
@@ -47,13 +39,9 @@ TEST(local_keys, rfc8032TestVector)
         "3dca179c138ac17ad9bef1177331a704");
 
     // libsodium's 64-byte secret key format is: seed (32) || public key (32).
-    auto skBytes = seed + pubKeyBytes;
-    auto skString = "test:" + base64::encode(std::as_bytes(std::span<const char>{skBytes.data(), skBytes.size()}));
-
-    auto sk = SecretKey(skString);
+    auto sk = SecretKey::fromRaw(seed + pubKeyBytes);
     auto sig = sk.signDetached(message);
 
-    ASSERT_EQ(sig.keyName, "test");
     ASSERT_EQ(sig.sig, expectedSig);
 
     auto pk = sk.toPublicKey();

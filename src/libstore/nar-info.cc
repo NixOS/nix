@@ -84,7 +84,7 @@ NarInfo::NarInfo(const StoreDirConfig & store, const std::string & s, const std:
             if (value != "unknown-deriver")
                 deriver = StorePath(value);
         } else if (name == "Sig")
-            sigs.insert(Signature::parse(value));
+            sigs.insert(parseNamedSignature(value));
         else if (name == "CA") {
             if (ca)
                 throw corrupt("extra CA");
@@ -132,8 +132,8 @@ std::string NarInfo::to_string(const StoreDirConfig & store) const
     if (deriver)
         res += "Deriver: " + std::string(deriver->to_string()) + "\n";
 
-    for (const auto & sig : sigs)
-        res += "Sig: " + sig.to_string() + "\n";
+    for (const auto & sig : sigs.toStrings())
+        res += "Sig: " + sig + "\n";
 
     if (ca)
         res += "CA: " + renderContentAddress(*ca) + "\n";
