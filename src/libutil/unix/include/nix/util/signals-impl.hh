@@ -12,20 +12,11 @@
 
 #include <signal.h>
 
-#include <atomic>
-#include <functional>
-
 namespace nix {
 
 /* User interruption. */
 
 namespace unix {
-
-extern std::atomic<bool> _isInterrupted;
-
-extern thread_local std::function<bool()> interruptCheck;
-
-void _interrupted();
 
 /**
  * Start a thread that handles various signals. Also block those signals
@@ -50,34 +41,6 @@ void restoreSignals();
 void triggerInterrupt();
 
 } // namespace unix
-
-static inline void setInterrupted(bool isInterrupted)
-{
-    unix::_isInterrupted = isInterrupted;
-}
-
-static inline bool getInterrupted()
-{
-    return unix::_isInterrupted;
-}
-
-static inline bool isInterrupted()
-{
-    using namespace nix::unix;
-    return _isInterrupted || (interruptCheck && interruptCheck());
-}
-
-/**
- * Throw `Interrupted` exception if the process has been interrupted.
- *
- * Call this in long-running loops and between slow operations to terminate
- * them as needed.
- */
-inline void checkInterrupt()
-{
-    if (isInterrupted())
-        unix::_interrupted();
-}
 
 /**
  * A RAII class that causes the current thread to receive NIX_SIG_MULTI_INT when

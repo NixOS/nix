@@ -1,6 +1,5 @@
 #include "nix/util/signals.hh"
 #include "nix/util/util.hh"
-#include "nix/util/error.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/fun.hh"
 #include "nix/util/sync.hh"
@@ -11,26 +10,6 @@
 #include <thread>
 
 namespace nix {
-
-void Interrupted::anchor() {}
-
-void Cancelled::anchor() {}
-
-std::atomic<bool> unix::_isInterrupted = false;
-
-thread_local std::function<bool()> unix::interruptCheck;
-
-void unix::_interrupted()
-{
-    /* Block user interrupts while an exception is being handled.
-       Throwing an exception while another exception is being handled
-       kills the program! */
-    if (!std::uncaught_exceptions()) {
-        throw Interrupted("interrupted by the user");
-    }
-}
-
-//////////////////////////////////////////////////////////////////////
 
 /* We keep track of signal callbacks using integer tokens, so we can iterate
    safely without having to lock the data structure while executing arbitrary

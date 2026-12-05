@@ -10,29 +10,6 @@ namespace nix {
 
 class InterruptCallback;
 
-/* User interruption. */
-
-static inline void setInterrupted(bool isInterrupted)
-{
-    /* Do nothing for now */
-}
-
-static inline bool getInterrupted()
-{
-    return false;
-}
-
-static inline bool isInterrupted()
-{
-    /* Do nothing for now */
-    return false;
-}
-
-inline void checkInterrupt()
-{
-    /* Do nothing for now */
-}
-
 /**
  * Does nothing, unlike Unix counterpart, but allows avoiding C++
  */

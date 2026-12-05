@@ -4,6 +4,9 @@
 #include "nix/util/error.hh"
 #include "nix/util/fun.hh"
 
+#include <atomic>
+#include <functional>
+
 #if defined(__FreeBSD__)
 // SIGUSR1 is used by bdwgc
 #  define NIX_SIG_MULTI_INT SIGTSTP
@@ -13,31 +16,41 @@
 
 namespace nix {
 
-/* User interruption. */
+/* User interruption and per-thread cancellation tokens. */
+
+extern std::atomic<bool> _isInterrupted;
+
+extern thread_local std::function<bool()> interruptCheck;
+
+void _interrupted();
+
+inline void setInterrupted(bool isInterrupted)
+{
+    _isInterrupted = isInterrupted;
+}
+
+inline bool getInterrupted()
+{
+    return _isInterrupted;
+}
+
+inline bool isInterrupted()
+{
+    return _isInterrupted || (interruptCheck && interruptCheck());
+}
 
 /**
- * @note Does nothing on Windows
+ * Throw `Interrupted` exception if the process has been interrupted.
+ *
+ * Call this in long-running loops and between slow operations to terminate
+ * them as needed.
  */
-static inline void setInterrupted(bool isInterrupted);
+inline void checkInterrupt()
+{
+    if (isInterrupted())
+        _interrupted();
+}
 
-/**
- * @note Does nothing on Windows
- */
-static inline bool getInterrupted();
-
-/**
- * @note Does nothing on Windows
- */
-static inline bool isInterrupted();
-
-/**
- * @note Does nothing on Windows
- */
-inline void checkInterrupt();
-
-/**
- * @note Never will happen on Windows
- */
 MakeError(Interrupted, BaseError);
 MakeError(Cancelled, BaseError);
 
