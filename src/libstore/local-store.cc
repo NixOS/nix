@@ -15,7 +15,7 @@
 #include "nix/util/signals.hh"
 #include "nix/store/posix-fs-canonicalise.hh"
 #include "nix/util/source-accessor.hh"
-#include "nix/store/keys.hh"
+#include "nix/store/named-key.hh"
 #include "nix/util/users.hh"
 #include "nix/store/store-registration.hh"
 #include "nix/util/system-error.hh"
@@ -687,9 +687,9 @@ void LocalStore::registerDrvOutputUnchecked(const Realisation & info)
         if (auto oldR = queryRealisation_(*state, info.id)) {
             if (info.isCompatibleWith(*oldR)) {
                 auto combinedSignatures = oldR->signatures;
-                combinedSignatures.insert(info.signatures.begin(), info.signatures.end());
+                combinedSignatures.insert(info.signatures);
                 state->stmts->UpdateRealisedOutput.use()
-                    .apply(concatStringsSep(" ", Signature::toStrings(combinedSignatures)))
+                    .apply(concatStringsSep(" ", combinedSignatures.toStrings()))
                     .apply(info.id.drvPath.to_string())
                     .apply(info.id.outputName)
                     .exec();
@@ -708,7 +708,7 @@ void LocalStore::registerDrvOutputUnchecked(const Realisation & info)
                 .apply(info.id.drvPath.to_string())
                 .apply(info.id.outputName)
                 .apply(printStorePath(info.outPath))
-                .apply(concatStringsSep(" ", Signature::toStrings(info.signatures)))
+                .apply(concatStringsSep(" ", info.signatures.toStrings()))
                 .exec();
         }
     });
@@ -749,7 +749,7 @@ uint64_t LocalStore::addValidPath(State & state, const ValidPathInfo & info)
         .apply(info.deriver ? printStorePath(*info.deriver) : "", (bool) info.deriver)
         .apply(info.narSize, info.narSize != 0)
         .apply(info.ultimate ? 1 : 0, info.ultimate)
-        .apply(concatStringsSep(" ", Signature::toStrings(info.sigs)), !info.sigs.empty())
+        .apply(concatStringsSep(" ", info.sigs.toStrings()), !info.sigs.get().empty())
         .apply(renderContentAddress(info.ca), (bool) info.ca)
         .exec();
     uint64_t id = state.db.getLastInsertedRowId();
@@ -824,7 +824,7 @@ std::shared_ptr<const ValidPathInfo> LocalStore::queryPathInfoInternal(State & s
 
     s = (const char *) sqlite3_column_text(state.stmts->QueryPathInfo, 6);
     if (s)
-        info->sigs = Signature::parseMany(tokenizeString<StringSet>(s, " "));
+        info->sigs = NamedSignatures::parse(tokenizeString<StringSet>(s, " "));
 
     s = (const char *) sqlite3_column_text(state.stmts->QueryPathInfo, 7);
     if (s)
@@ -846,7 +846,7 @@ void LocalStore::updatePathInfo(State & state, const ValidPathInfo & info)
         .apply(info.narSize, info.narSize != 0)
         .apply(info.narHash.to_string(HashFormat::Base16, true))
         .apply(info.ultimate ? 1 : 0, info.ultimate)
-        .apply(concatStringsSep(" ", Signature::toStrings(info.sigs)), !info.sigs.empty())
+        .apply(concatStringsSep(" ", info.sigs.toStrings()), !info.sigs.get().empty())
         .apply(renderContentAddress(info.ca), (bool) info.ca)
         .apply(printStorePath(info.path))
         .exec();
@@ -1062,11 +1062,11 @@ void LocalStore::invalidatePath(State & state, const StorePath & path)
     invalidatePathInfoCacheFor(path);
 }
 
-const PublicKeys & LocalStore::getPublicKeys()
+const NamedPublicKeys & LocalStore::getPublicKeys()
 {
     auto state(_state->lock());
     if (!state->publicKeys)
-        state->publicKeys = std::make_unique<PublicKeys>(getDefaultPublicKeys());
+        state->publicKeys = std::make_unique<NamedPublicKeys>(getDefaultPublicKeys());
     return *state->publicKeys;
 }
 
@@ -1688,7 +1688,7 @@ void LocalStore::vacuumDB()
     _state->lock()->db.exec("vacuum");
 }
 
-void LocalStore::addSignatures(const StorePath & storePath, const std::set<Signature> & sigs)
+void LocalStore::addSignatures(const StorePath & storePath, const NamedSignatures & sigs)
 {
     retrySQLite<void>([&]() {
         auto state(_state->lock());
@@ -1699,7 +1699,7 @@ void LocalStore::addSignatures(const StorePath & storePath, const std::set<Signa
         if (!info)
             throw InvalidPath("path '%s' is not valid", printStorePath(storePath));
 
-        info->sigs.insert(sigs.begin(), sigs.end());
+        info->sigs.insert(sigs);
 
         updatePathInfo(*state, *info);
 
@@ -1725,7 +1725,7 @@ LocalStore::queryRealisationCore_(LocalStore::State & state, const DrvOutput & i
         {realisationDbId,
          UnkeyedRealisation{
              .outPath = outputPath,
-             .signatures = Signature::parseMany(signatures),
+             .signatures = NamedSignatures::parse(signatures),
          }}};
 }
 

@@ -9,7 +9,7 @@
 #include "nix/store/derived-path.hh"
 #include <nlohmann/json_fwd.hpp>
 #include "nix/util/comparator.hh"
-#include "nix/util/signature/signer.hh"
+#include "nix/store/named-key.hh"
 
 namespace nix {
 
@@ -62,23 +62,19 @@ struct UnkeyedRealisation
 {
     StorePath outPath;
 
-    std::set<Signature> signatures;
+    NamedSignatures signatures;
 
     std::string fingerprint(const DrvOutput & key) const;
 
-    /**
-     * Returns a signature but does not modify the stored signatures
-     */
-    Signature sign(const DrvOutput & key, const Signer &) const;
+    void sign(const DrvOutput & key, const NamedSigners & signers);
 
-    /**
-     * Inserts the new signature into the set of stored ones
-     */
-    void sign(const DrvOutput & key, const Signer &);
+    bool checkSignature(
+        const DrvOutput & key,
+        const NamedPublicKeys & publicKeys,
+        BorrowedKeyName keyName,
+        const Signature & sig) const;
 
-    bool checkSignature(const DrvOutput & key, const PublicKeys & publicKeys, const Signature & sig) const;
-
-    size_t checkSignatures(const DrvOutput & key, const PublicKeys & publicKeys) const;
+    size_t checkSignatures(const DrvOutput & key, const NamedPublicKeys & publicKeys) const;
 
     /**
      * Just check the `outPath`. Signatures don't matter for this.

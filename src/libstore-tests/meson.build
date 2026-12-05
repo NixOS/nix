@@ -59,6 +59,7 @@ sources = files(
   'local-store.cc',
   'machines.cc',
   'main.cc',
+  'named-key.cc',
   'nar-info-disk-cache.cc',
   'nar-info.cc',
   'nix_api_store.cc',
