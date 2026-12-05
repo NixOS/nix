@@ -370,9 +370,9 @@ public:
         inner->resume();
     }
 
-    bool isVerbose() override
+    bool printsBuildLogs() override
     {
-        return inner->isVerbose();
+        return inner->printsBuildLogs();
     }
 
     void log(Verbosity lvl, std::string_view s) noexcept override
