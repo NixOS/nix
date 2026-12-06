@@ -166,8 +166,19 @@ bool curlSupportsHttp3()
 struct curlFileTransfer : public FileTransfer
 {
     const FileTransferSettings & settings;
-
-    const bool http3Supported = curlSupportsHttp3();
+    const size_t maxConnections = settings.httpConnections.get();
+    const long httpVersion = [&]() -> long {
+        /* Enable HTTP/3 only on user config and when linked libcurl has support, otherwise fall back. */
+        if (settings.enableHttp3 && curlSupportsHttp3())
+            return CURL_HTTP_VERSION_3;
+        return settings.enableHttp2 ? CURL_HTTP_VERSION_2TLS : CURL_HTTP_VERSION_1_1;
+    }();
+    const size_t maxQueueSize = [&]() -> std::size_t {
+        if (maxConnections)
+            return httpVersion == CURL_HTTP_VERSION_1_1 ? maxConnections : maxConnections * 5;
+        /* Zero means unlimited. See https://curl.se/libcurl/c/CURLMOPT_MAX_TOTAL_CONNECTIONS.html. */
+        return std::numeric_limits<std::size_t>::max();
+    }();
 
     curlMulti curlm;
 
@@ -649,13 +660,7 @@ struct curlFileTransfer : public FileTransfer
                                                                 : ""))
                     .c_str());
             curl_easy_setopt(req, CURLOPT_PIPEWAIT, 1);
-            /* Enable HTTP3 only on user config and linked libcurl have support, o.w. fall back. */
-            if (fileTransfer.settings.enableHttp3 && fileTransfer.http3Supported)
-                curl_easy_setopt(req, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_3);
-            else if (fileTransfer.settings.enableHttp2)
-                curl_easy_setopt(req, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
-            else
-                curl_easy_setopt(req, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+            curl_easy_setopt(req, CURLOPT_HTTP_VERSION, fileTransfer.httpVersion);
             curl_easy_setopt(req, CURLOPT_WRITEFUNCTION, TransferItem::writeCallbackWrapper);
             curl_easy_setopt(req, CURLOPT_WRITEDATA, this);
             curl_easy_setopt(req, CURLOPT_HEADERFUNCTION, TransferItem::headerCallbackWrapper);
@@ -1048,17 +1053,9 @@ struct curlFileTransfer : public FileTransfer
 
     std::thread workerThread;
 
-    const size_t maxQueueSize;
-
     curlFileTransfer(const FileTransferSettings & settings)
         : settings(settings)
         , mt19937(rd())
-        , maxQueueSize([&]() -> std::size_t {
-            if (settings.httpConnections.get())
-                return settings.httpConnections.get() * 5;
-            /* Zero means unlimited. See https://curl.se/libcurl/c/CURLMOPT_MAX_TOTAL_CONNECTIONS.html. */
-            return std::numeric_limits<std::size_t>::max();
-        }())
     {
         static std::once_flag globalInit;
         std::call_once(globalInit, curl_global_init, CURL_GLOBAL_ALL);
@@ -1066,7 +1063,7 @@ struct curlFileTransfer : public FileTransfer
         curlm = curlMulti(curl_multi_init());
 
         curl_multi_setopt(curlm.get(), CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX);
-        curl_multi_setopt(curlm.get(), CURLMOPT_MAX_TOTAL_CONNECTIONS, settings.httpConnections.get());
+        curl_multi_setopt(curlm.get(), CURLMOPT_MAX_TOTAL_CONNECTIONS, maxConnections);
 
         workerThread = std::thread([&]() { workerThreadEntry(); });
     }
@@ -1159,7 +1156,9 @@ struct curlFileTransfer : public FileTransfer
             {
                 auto state(state_.lock());
                 while (!state->incoming.empty()) {
-                    /* Limit the number of active curl handles, since curl doesn't scale well. */
+                    /* Limit the number of active curl handles, since curl doesn't scale well,
+                       and for HTTP/1.1 keep excess handles out of libcurl's queue so their
+                       connect timeout doesn't expire before they get a connection. */
                     if (items.size() + incoming.size() >= maxQueueSize) {
                         auto t = now + std::chrono::milliseconds(100);
                         if (nextWakeup == std::chrono::steady_clock::time_point() || t < nextWakeup)
