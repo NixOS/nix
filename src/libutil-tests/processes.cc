@@ -216,7 +216,7 @@ TEST(spawnProgram, restoresSignalMask)
         sigaddset(&set, SIGPIPE);
         sigprocmask(SIG_UNBLOCK, &set, nullptr);
 
-        unix::startSignalHandlerThread();
+        startSignalHandlerThread();
 
         Pid spawned = spawnProgram(
             {

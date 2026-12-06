@@ -11,6 +11,7 @@
 #include "nix/util/util.hh"
 #include "nix/util/terminal.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <algorithm>
 #include <iostream>
@@ -170,9 +171,9 @@ void initNix(bool loadConfig)
 
     initLibStore(loadConfig);
 
-#ifndef _WIN32
-    unix::startSignalHandlerThread();
+    startSignalHandlerThread();
 
+#ifndef _WIN32
     /* Reset SIGCHLD to its default. */
     struct sigaction act;
     sigemptyset(&act.sa_mask);

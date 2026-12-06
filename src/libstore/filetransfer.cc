@@ -517,19 +517,12 @@ struct curlFileTransfer : public FileTransfer
         }
 
         int progressCallback(curl_off_t dltotal, curl_off_t dlnow) noexcept
-        try {
+        {
             /* Only need to update progress when something changed. */
             needsProgressUpdate |= (std::tie(dltotal, dlnow) != std::tie(progressExpected, progressDone));
             progressExpected = dltotal;
             progressDone = dlnow;
             return getInterrupted();
-        } catch (nix::Interrupted &) {
-            assert(getInterrupted());
-            return 1;
-        } catch (...) {
-            /* Something really bad happened. Crash, nothing should ever throw anything other than
-               nix::Interrupted. */
-            unreachable();
         }
 
         static int progressCallbackWrapper(
@@ -1097,10 +1090,8 @@ struct curlFileTransfer : public FileTransfer
 
     void workerThreadMain()
     {
-/* Cause this thread to be notified on SIGINT. */
-#ifndef _WIN32 // TODO need graceful async exit support on Windows?
+        /* Cause this thread to be notified on SIGINT. */
         auto callback = createInterruptCallback([&]() { stopWorkerThread(); });
-#endif
 
 #ifdef __linux__
         try {

@@ -1,6 +1,7 @@
 #include "unix-derivation-builder-impl.hh"
 #include "darwin-derivation-builder.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <map>
 #include <spawn.h>

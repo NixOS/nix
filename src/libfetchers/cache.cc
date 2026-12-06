@@ -5,6 +5,7 @@
 #include "nix/util/sync.hh"
 #include "nix/store/store-api.hh"
 #include "nix/store/globals.hh"
+#include "nix/util/logging.hh"
 
 #include <nlohmann/json.hpp>
 

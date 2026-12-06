@@ -1,0 +1,129 @@
+#include "nix/util/signals.hh"
+#include "nix/util/sync.hh"
+#include "nix/util/util.hh"
+
+namespace nix {
+
+void Interrupted::anchor() {}
+
+void Cancelled::anchor() {}
+
+std::atomic<bool> _isInterrupted = false;
+
+thread_local std::function<bool()> interruptCheck;
+
+void _interrupted()
+{
+    /* Block user interrupts while an exception is being handled.
+       Throwing an exception while another exception is being handled
+       kills the program! */
+    if (!std::uncaught_exceptions()) {
+        throw Interrupted("interrupted by the user");
+    }
+}
+
+InterruptCallback::~InterruptCallback() {}
+
+namespace {
+
+/* We keep track of signal callbacks using integer tokens, so we can iterate
+   safely without having to lock the data structure while executing arbitrary
+   functions.
+ */
+struct SignalCallbacks
+{
+    typedef int64_t Token;
+
+    /* We use unique tokens so that we can't accidentally delete the wrong
+       handler because of an erroneous double delete. */
+    Token nextToken = 0;
+
+    /* Each per-signal map is used as a list, see SignalCallbacks comment. */
+    std::map<SignalType, std::map<Token, fun<void()>>> callbacks;
+};
+
+/* Required to avoid static initialization order fiasco. This allows global
+   objects to safely register callbacks. */
+static Sync<SignalCallbacks> & getSignalCallbacks()
+{
+    /* Intentionally leak, according to the Construct On First Use Idiom.
+       An alternative is to use the Nifty Counter Idiom, but
+       SignalCallbacks' destructor is not very important. */
+    static Sync<SignalCallbacks> * _signalCallbacks = new Sync<SignalCallbacks>();
+    return *_signalCallbacks;
+}
+
+} // namespace
+
+namespace detail {
+
+void triggerSignalCallbacks(SignalType type)
+{
+    SignalCallbacks::Token i = 0;
+    while (true) {
+        std::function<void()> callback;
+        {
+            auto signalCallbacks(getSignalCallbacks().lock());
+            auto it = signalCallbacks->callbacks.find(type);
+            if (it == signalCallbacks->callbacks.end())
+                break;
+            auto lb = it->second.lower_bound(i);
+            if (lb == it->second.end())
+                break;
+
+            callback = lb->second;
+            i = lb->first + 1;
+        }
+
+        try {
+            callback();
+        } catch (...) {
+            ignoreExceptionInDestructor();
+        }
+    }
+}
+
+} // namespace detail
+
+namespace {
+
+/* RAII helper to automatically deregister a callback. */
+struct InterruptCallbackImpl final : InterruptCallback
+{
+    SignalType type;
+    SignalCallbacks::Token token;
+
+    InterruptCallbackImpl(SignalType type, SignalCallbacks::Token token)
+        : type(type)
+        , token(token)
+    {
+    }
+
+    InterruptCallbackImpl(InterruptCallbackImpl &&) = delete;
+    InterruptCallbackImpl(const InterruptCallbackImpl &) = delete;
+    InterruptCallbackImpl & operator=(InterruptCallbackImpl &&) = delete;
+    InterruptCallbackImpl & operator=(const InterruptCallbackImpl &) = delete;
+
+    ~InterruptCallbackImpl() override
+    {
+        auto signalCallbacks(getSignalCallbacks().lock());
+        signalCallbacks->callbacks[type].erase(token);
+    }
+};
+
+} // namespace
+
+std::unique_ptr<InterruptCallback> createSignalCallback(SignalType type, fun<void()> callback)
+{
+    auto signalCallbacks(getSignalCallbacks().lock());
+    auto token = signalCallbacks->nextToken++;
+    signalCallbacks->callbacks[type].emplace(token, callback);
+    return std::make_unique<InterruptCallbackImpl>(type, token);
+}
+
+std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback)
+{
+    return createSignalCallback(SignalType::Int, std::move(callback));
+}
+
+} // namespace nix

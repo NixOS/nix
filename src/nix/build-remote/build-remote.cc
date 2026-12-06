@@ -30,6 +30,7 @@
 #include "nix/util/experimental-features.hh"
 #include "nix/store/globals.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 

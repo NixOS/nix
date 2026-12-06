@@ -4,6 +4,7 @@
 #include "nix/util/archive.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <sys/stat.h>
 #include <sys/types.h>

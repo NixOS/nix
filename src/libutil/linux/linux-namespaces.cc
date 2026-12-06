@@ -3,6 +3,7 @@
 #include "nix/util/file-system.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include "linux-namespaces-private.hh"
 

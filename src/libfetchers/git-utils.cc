@@ -17,6 +17,7 @@
 #include "nix/util/thread-pool.hh"
 #include "nix/util/pool.hh"
 #include "nix/util/deleter.hh"
+#include "nix/util/logging.hh"
 
 #include <git2/version.h>
 #include <git2/attr.h>

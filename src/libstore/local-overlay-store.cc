@@ -7,6 +7,7 @@
 #include "nix/util/processes.hh"
 #include "nix/store/store-open.hh"
 #include "nix/store/store-registration.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 

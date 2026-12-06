@@ -12,6 +12,7 @@
 #include "nix/util/processes.hh"
 #include "nix/util/source-accessor.hh"
 #include "nix/util/topo-sort.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 

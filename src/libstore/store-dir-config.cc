@@ -3,6 +3,7 @@
 #include "nix/store/store-dir-config.hh"
 #include "nix/store/derivations.hh"
 #include "nix/store/globals.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 

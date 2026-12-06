@@ -4,6 +4,7 @@
 #include "nix/store/globals.hh"
 
 #include "nix/util/archive.hh"
+#include "nix/util/finally.hh"
 #include "nix/util/memory-source-accessor.hh"
 
 #ifdef _WIN32

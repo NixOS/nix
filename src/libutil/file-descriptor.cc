@@ -1,4 +1,5 @@
 #include "nix/util/file-system.hh"
+#include "nix/util/finally.hh"
 #include "nix/util/serialise.hh"
 #include "nix/util/util.hh"
 #include "nix/util/signals.hh"

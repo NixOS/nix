@@ -1,6 +1,7 @@
 #include "nix/util/processes.hh"
 #include "nix/util/serialise.hh"
 #include "nix/util/signals.hh"
+#include "nix/util/logging.hh"
 
 #include "util-config-private.hh"
 

@@ -12,6 +12,7 @@
 #include "nix/store/store-api.hh"
 #include "nix/util/url-parts.hh"
 #include "nix/fetchers/fetch-settings.hh"
+#include "nix/util/logging.hh"
 
 #include <sys/time.h>
 #include <variant>

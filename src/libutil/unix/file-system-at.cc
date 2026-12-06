@@ -4,6 +4,7 @@
 #include "nix/util/source-accessor.hh"
 #include "nix/util/strings.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <fcntl.h>
 #include <unistd.h>

@@ -1,6 +1,7 @@
 #include "nix/util/thread-pool.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/util.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 
@@ -85,10 +86,8 @@ void ThreadPool::doWork(bool mainThread)
 {
     ReceiveInterrupts receiveInterrupts;
 
-#ifndef _WIN32 // Does Windows need anything similar for async exit handling?
     if (!mainThread)
-        unix::interruptCheck = [&]() { return (bool) quit; };
-#endif
+        ::nix::interruptCheck = [&]() { return (bool) quit; };
 
     bool didWork = false;
     std::exception_ptr exc;

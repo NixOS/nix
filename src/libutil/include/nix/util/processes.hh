@@ -1,12 +1,9 @@
 #pragma once
 ///@file
 
-#include "nix/util/types.hh"
 #include "nix/util/error.hh"
 #include "nix/util/fun.hh"
 #include "nix/util/file-descriptor.hh"
-#include "nix/util/logging.hh"
-#include "nix/util/ansicolor.hh"
 #include "nix/util/os-string.hh"
 
 #include <filesystem>
@@ -17,10 +14,6 @@
 #include <unistd.h>
 #include <signal.h>
 
-#include <atomic>
-#include <functional>
-#include <map>
-#include <sstream>
 #include <optional>
 #include <thread>
 

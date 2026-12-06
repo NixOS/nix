@@ -1,12 +1,13 @@
 #include "nix/store/ssh.hh"
-
-#include "store-config-private.hh"
+#include "nix/util/logging.hh"
 #include "nix/util/current-process.hh"
 #include "nix/util/environment-variables.hh"
 #include "nix/util/os-string.hh"
 #include "nix/util/util.hh"
 #include "nix/util/exec.hh"
 #include "nix/util/base-n.hh"
+
+#include "store-config-private.hh"
 
 #include <array>
 #include <vector>

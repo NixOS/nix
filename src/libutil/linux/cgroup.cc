@@ -4,6 +4,7 @@
 #include "nix/util/file-system.hh"
 #include "nix/util/finally.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include <boost/unordered/unordered_flat_set.hpp>
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <regex>
 #include <thread>
 
+#include <signal.h>
 #include <dirent.h>
 #include <mntent.h>
 

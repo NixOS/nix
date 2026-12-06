@@ -167,6 +167,7 @@ sources = [ config_priv_h ] + files(
   'archive.cc',
   'args.cc',
   'base-n.cc',
+  'signals.cc',
   'base-nix-32.cc',
   'bump-memory-resource.cc',
   'caching-source-accessor.cc',

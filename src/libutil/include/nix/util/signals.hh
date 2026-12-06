@@ -1,11 +1,10 @@
 #pragma once
 ///@file
 
-#include "nix/util/types.hh"
 #include "nix/util/error.hh"
 #include "nix/util/fun.hh"
-#include "nix/util/logging.hh"
 
+#include <atomic>
 #include <functional>
 
 #if defined(__FreeBSD__)
@@ -17,33 +16,58 @@
 
 namespace nix {
 
-/* User interruption. */
+/* User interruption and per-thread cancellation tokens. */
+
+extern std::atomic<bool> _isInterrupted;
+
+extern thread_local std::function<bool()> interruptCheck;
+
+void _interrupted();
+
+inline void setInterrupted(bool isInterrupted) noexcept
+{
+    _isInterrupted = isInterrupted;
+}
+
+inline bool getInterrupted() noexcept
+{
+    return _isInterrupted;
+}
+
+inline bool isInterrupted()
+{
+    return _isInterrupted || (interruptCheck && interruptCheck());
+}
 
 /**
- * @note Does nothing on Windows
+ * Throw `Interrupted` exception if the process has been interrupted.
+ *
+ * Call this in long-running loops and between slow operations to terminate
+ * them as needed.
  */
-static inline void setInterrupted(bool isInterrupted);
+inline void checkInterrupt()
+{
+    if (isInterrupted())
+        _interrupted();
+}
 
 /**
- * @note Does nothing on Windows
+ * Set the global nix::_isInterrupted flag and invoke SignalType::Int callbacks.
  */
-static inline bool getInterrupted();
+void triggerInterrupt();
 
-/**
- * @note Does nothing on Windows
- */
-static inline bool isInterrupted();
-
-/**
- * @note Does nothing on Windows
- */
-inline void checkInterrupt();
-
-/**
- * @note Never will happen on Windows
- */
 MakeError(Interrupted, BaseError);
 MakeError(Cancelled, BaseError);
+
+/**
+ * Start a thread that handles various signals.
+ *
+ * Also block those signals on the current thread (and thus any threads created by it).
+ * Saves the signal mask before changing the mask to block those signals.
+ *
+ * See nix::unix::saveSignalMask().
+ */
+void startSignalHandlerThread();
 
 struct InterruptCallback
 {
@@ -76,16 +100,12 @@ enum class SignalType {
 /**
  * Register a function that gets called from the signal handler thread
  * (in a non-signal context) when the given signal type is received.
- *
- * @note Does nothing on Windows
  */
 std::unique_ptr<InterruptCallback> createSignalCallback(SignalType type, fun<void()> callback);
 
 /**
  * Register a function that gets called on SIGINT (in a non-signal
  * context).
- *
- * @note Does nothing on Windows
  */
 std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback);
 
@@ -93,11 +113,33 @@ std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback)
  * A RAII class that causes the current thread to receive NIX_SIG_MULTI_INT when
  * the signal handler thread receives SIGINT. That is, this allows
  * SIGINT to be multiplexed to multiple threads.
- *
- * @note Does nothing on Windows
  */
-struct ReceiveInterrupts;
+class ReceiveInterrupts
+{
+    std::unique_ptr<InterruptCallback> callback;
+
+public:
+    ReceiveInterrupts();
+};
+
+#ifndef _WIN32
+
+namespace unix {
+
+/**
+ * Saves the signal mask, which is the signal mask that nix will restore
+ * before creating child processes.
+ */
+void saveSignalMask();
+
+/**
+ * To use in a process that already called `startSignalHandlerThread()`
+ * or `saveSignalMask()` first.
+ */
+void restoreSignals();
+
+} // namespace unix
+
+#endif
 
 } // namespace nix
-
-#include "nix/util/signals-impl.hh"

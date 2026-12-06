@@ -3,6 +3,7 @@
 #include "nix/store/globals.hh"
 #include "nix/store/local-fs-store.hh"
 #include "nix/util/users.hh"
+#include "nix/util/logging.hh"
 
 #include <sys/types.h>
 #include <sys/stat.h>

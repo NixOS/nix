@@ -13,6 +13,7 @@
 #include "nix/util/file-system.hh"
 #include "nix/store/posix-fs-canonicalise.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 #include "store-config-private.hh"
 

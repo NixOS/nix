@@ -1,11 +1,3 @@
-#include <algorithm>
-#include <cerrno>
-#include <limits>
-#include <fcntl.h>
-#include <map>
-
-#include <strings.h> // for strcasecmp
-
 #include "nix/util/archive.hh"
 #include "nix/util/config-global.hh"
 #include "nix/util/source-accessor.hh"
@@ -13,6 +5,13 @@
 #include "nix/util/file-system.hh"
 #include "nix/util/fs-sink.hh"
 #include "nix/util/signals.hh"
+#include "nix/util/logging.hh"
+
+#include <strings.h> // for strcasecmp
+
+#include <algorithm>
+#include <limits>
+#include <map>
 
 namespace nix {
 
