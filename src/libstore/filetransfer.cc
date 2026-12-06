@@ -1097,10 +1097,8 @@ struct curlFileTransfer : public FileTransfer
 
     void workerThreadMain()
     {
-/* Cause this thread to be notified on SIGINT. */
-#ifndef _WIN32 // TODO need graceful async exit support on Windows?
+        /* Cause this thread to be notified on SIGINT. */
         auto callback = createInterruptCallback([&]() { stopWorkerThread(); });
-#endif
 
 #ifdef __linux__
         try {
