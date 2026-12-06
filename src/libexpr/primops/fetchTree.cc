@@ -3,6 +3,7 @@
 #include "nix/expr/primops.hh"
 #include "nix/expr/eval-inline.hh"
 #include "nix/expr/eval-settings.hh"
+#include "nix/expr/search-path.hh"
 #include "nix/expr/fetch-tree.hh"
 #include "nix/store/store-api.hh"
 #include "nix/store/build.hh"
@@ -514,8 +515,11 @@ fetch(EvalState & state, Value * const * args, Value & v, const std::string & wh
     } else
         url = state.forceStringNoCtx(*args[0], noPos, "while evaluating the url we should fetch");
 
-    if (who == "fetchTarball")
-        url = state.settings.resolvePseudoUrl(*url);
+    if (who == "fetchTarball") {
+        auto path = LookupPath::Path::parse(*url, [](std::string_view) { return false; });
+        if (auto * pseudoUrl = std::get_if<LookupPath::Path::PseudoUrl>(&path.raw))
+            url = pseudoUrl->url().to_string();
+    }
 
     state.checkURI(*url);
 
