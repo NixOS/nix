@@ -85,9 +85,10 @@ void ThreadPool::process()
 void ThreadPool::doWork(bool mainThread)
 {
     ReceiveInterrupts receiveInterrupts;
+    std::optional<ScopedInterruptCheck> checkCancellation;
 
     if (!mainThread)
-        ::nix::interruptCheck = [&]() { return (bool) quit; };
+        checkCancellation.emplace([&quit = quit] { return quit.load(std::memory_order_relaxed); });
 
     bool didWork = false;
     std::exception_ptr exc;
