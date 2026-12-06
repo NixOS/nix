@@ -295,21 +295,21 @@ TEST_F(LocalStorePathInfoCacheTest, cachedInfoMatchesDatabase)
 
 TEST_F(LocalStorePathInfoCacheTest, signatureUpdatesAreVisible)
 {
-    auto sig1 = Signature::parse(
+    auto sig1 = parseNamedSignature(
         "key1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==");
-    auto sig2 = Signature::parse(
+    auto sig2 = parseNamedSignature(
         "key2:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==");
 
     auto info = makeInfo(path);
     store->registerValidPaths({{path, info}});
-    EXPECT_TRUE(store->queryPathInfo(path)->sigs.empty());
+    EXPECT_TRUE(store->queryPathInfo(path)->sigs.get().empty());
 
     info.sigs.insert(sig1);
     store->registerValidPaths({{path, info}});
-    EXPECT_EQ(store->queryPathInfo(path)->sigs, std::set<Signature>{sig1});
+    EXPECT_EQ(store->queryPathInfo(path)->sigs, NamedSignatures{sig1});
 
     store->addSignatures(path, {sig2});
-    EXPECT_EQ(store->queryPathInfo(path)->sigs, (std::set<Signature>{sig1, sig2}));
+    EXPECT_EQ(store->queryPathInfo(path)->sigs, (NamedSignatures{sig1, sig2}));
 }
 
 TEST_F(LocalStorePathInfoCacheTest, addSignaturesToInvalidPath)

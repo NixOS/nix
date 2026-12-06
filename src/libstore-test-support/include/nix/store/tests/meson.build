@@ -7,6 +7,7 @@ headers = files(
   'https-store.hh',
   'libstore-network.hh',
   'libstore.hh',
+  'named-key.hh',
   'nix_api_store.hh',
   'outputs-spec.hh',
   'path.hh',

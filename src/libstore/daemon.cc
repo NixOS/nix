@@ -955,7 +955,7 @@ static void performOp(
 
     case WorkerProto::Op::AddSignatures: {
         auto path = WorkerProto::Serialise<StorePath>::read(*store, rconn);
-        auto sigs = WorkerProto::Serialise<std::set<Signature>>::read(*store, rconn);
+        auto sigs = WorkerProto::Serialise<NamedSignatures>::read(*store, rconn);
         logger->startWork();
         store->addSignatures(path, sigs);
         logger->stopWork();
@@ -980,7 +980,7 @@ static void performOp(
         info.deriver = std::move(deriver);
         info.references = WorkerProto::Serialise<StorePathSet>::read(*store, rconn);
         conn.from >> info.registrationTime >> info.narSize >> info.ultimate;
-        info.sigs = WorkerProto::Serialise<std::set<Signature>>::read(*store, rconn);
+        info.sigs = WorkerProto::Serialise<NamedSignatures>::read(*store, rconn);
         info.ca = ContentAddress::parseOpt(readString(conn.from));
         conn.from >> repair >> dontCheckSigs;
         /* Repairing is not atomic, so disallowed for "untrusted"

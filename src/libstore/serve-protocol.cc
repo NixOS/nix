@@ -129,7 +129,7 @@ UnkeyedValidPathInfo ServeProto::Serialise<UnkeyedValidPathInfo>::read(const Sto
         if (!s.empty())
             info.narHash = Hash::parseAnyPrefixed(s);
         info.ca = ContentAddress::parseOpt(readString(conn.from));
-        info.sigs = ServeProto::Serialise<std::set<Signature>>::read(store, conn);
+        info.sigs = ServeProto::Serialise<NamedSignatures>::read(store, conn);
     }
 
     return info;
@@ -192,7 +192,7 @@ UnkeyedRealisation ServeProto::Serialise<UnkeyedRealisation>::read(const StoreDi
     }
 
     auto outPath = ServeProto::Serialise<StorePath>::read(store, conn);
-    auto signatures = ServeProto::Serialise<std::set<Signature>>::read(store, conn);
+    auto signatures = ServeProto::Serialise<NamedSignatures>::read(store, conn);
 
     return UnkeyedRealisation{
         .outPath = std::move(outPath),

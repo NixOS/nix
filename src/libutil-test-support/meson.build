@@ -44,6 +44,7 @@ subdir('nix-meson-build-support/common')
 
 sources = files(
   'hash.cc',
+  'signature.cc',
   'string_callback.cc',
 )
 
