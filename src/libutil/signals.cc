@@ -126,4 +126,17 @@ std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback)
     return createSignalCallback(SignalType::Int, std::move(callback));
 }
 
+ScopedInterruptCheck::ScopedInterruptCheck(fun<bool()> check)
+    : previous(::nix::interruptCheck)
+{
+    ::nix::interruptCheck = [previous = previous, check = std::move(check)] {
+        return (previous && previous()) || check();
+    };
+}
+
+ScopedInterruptCheck::~ScopedInterruptCheck()
+{
+    ::nix::interruptCheck = std::move(previous);
+}
+
 } // namespace nix
