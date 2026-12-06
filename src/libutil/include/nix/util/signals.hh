@@ -24,12 +24,12 @@ extern thread_local std::function<bool()> interruptCheck;
 
 void _interrupted();
 
-inline void setInterrupted(bool isInterrupted)
+inline void setInterrupted(bool isInterrupted) noexcept
 {
     _isInterrupted = isInterrupted;
 }
 
-inline bool getInterrupted()
+inline bool getInterrupted() noexcept
 {
     return _isInterrupted;
 }
