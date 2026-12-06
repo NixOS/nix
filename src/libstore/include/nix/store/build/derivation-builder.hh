@@ -39,18 +39,16 @@ private:
     void anchor() override;
 
 public:
-    int builderStatus;
-
     std::string extraMsgAfter;
 
     BuilderFailureError(BuildResult::Failure::Status status, int builderStatus, std::string extraMsgAfter)
-        : CloneableError{
-            status,
+        : CloneableError{BuildError::Args{
+              .status = status,
               /* No message for now, because the caller will make for
                  us, with extra context */
-              "",
-          }
-        , builderStatus{std::move(builderStatus)}
+              .msg = HintFmt(std::string{}),
+              .builderStatus = builderStatus,
+          }}
         , extraMsgAfter{std::move(extraMsgAfter)}
     {
     }

@@ -192,6 +192,7 @@ schemas += [
       'success.json',
       'output-rejected.json',
       'not-deterministic.json',
+      'builder-failed.json',
     ],
   },
   # Match exact variant

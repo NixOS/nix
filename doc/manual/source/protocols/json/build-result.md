@@ -19,3 +19,9 @@
 ```json
 {{#include schema/build-result-v1/not-deterministic.json}}
 ```
+
+### Failed build (builder exited unsuccessfully)
+
+```json
+{{#include schema/build-result-v1/builder-failed.json}}
+```

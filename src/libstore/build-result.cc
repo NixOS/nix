@@ -127,7 +127,8 @@ static BuildResult::Failure::Status failureStatusFromString(std::string_view str
 
 bool BuildError::operator==(const BuildError & other) const noexcept
 {
-    return status == other.status && isNonDeterministic == other.isNonDeterministic && message() == other.message();
+    return status == other.status && isNonDeterministic == other.isNonDeterministic
+           && builderStatus == other.builderStatus && message() == other.message();
 }
 
 std::strong_ordering BuildError::operator<=>(const BuildError & other) const noexcept
@@ -135,6 +136,8 @@ std::strong_ordering BuildError::operator<=>(const BuildError & other) const noe
     if (auto cmp = status <=> other.status; cmp != 0)
         return cmp;
     if (auto cmp = isNonDeterministic <=> other.isNonDeterministic; cmp != 0)
+        return cmp;
+    if (auto cmp = builderStatus <=> other.builderStatus; cmp != 0)
         return cmp;
     return message() <=> other.message();
 }
@@ -174,6 +177,8 @@ void adl_serializer<nix::BuildResult>::to_json(json & res, const nix::BuildResul
                 res["status"] = failureStatusToString(failure.status);
                 res["errorMsg"] = failure.message();
                 res["isNonDeterministic"] = failure.isNonDeterministic;
+                if (failure.builderStatus)
+                    res["builderStatus"] = *failure.builderStatus;
             },
         },
         br.inner);
@@ -209,10 +214,14 @@ nix::BuildResult adl_serializer<nix::BuildResult>::from_json(const json & _json)
         s.builtOutputs = valueAt(json, "builtOutputs");
         br.inner = std::move(s);
     } else {
+        std::optional<int> builderStatus;
+        if (auto s = optionalValueAt(json, "builderStatus"))
+            builderStatus = getInteger<int>(*s);
         br.inner = BuildResult::Failure{{
             .status = failureStatusFromString(statusStr),
             .msg = HintFmt(getString(valueAt(json, "errorMsg"))),
             .isNonDeterministic = getBoolean(valueAt(json, "isNonDeterministic")),
+            .builderStatus = builderStatus,
         }};
     }
 

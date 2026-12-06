@@ -1,0 +1,10 @@
+{
+  "builderStatus": 25856,
+  "errorMsg": "builder failed with exit code 101",
+  "isNonDeterministic": false,
+  "startTime": 30,
+  "status": "PermanentFailure",
+  "stopTime": 50,
+  "success": false,
+  "timesBuilt": 1
+}

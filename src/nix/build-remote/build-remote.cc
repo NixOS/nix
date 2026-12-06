@@ -7,6 +7,8 @@
 #include <tuple>
 #include <iostream>
 
+#include <nlohmann/json.hpp>
+
 #ifdef __APPLE__
 #  include <sys/time.h>
 #endif
@@ -376,18 +378,6 @@ static int main_build_remote(int argc, char ** argv)
                 .name = drv.name,
             };
             optResult = sshStore->getBuilder()->buildDerivation(*drvPath, resolvedDrv);
-            auto & result = *optResult;
-            if (auto * failureP = result.tryGetFailure()) {
-                if (settings.keepFailed) {
-                    warn(
-                        "The failed build directory was kept on the remote builder due to `--keep-failed`.%s",
-                        (settings.thisSystem == drv.platform || settings.extraPlatforms.get().count(drv.platform) > 0)
-                            ? " You can re-run the command with `--builders ''` to disable remote building for this invocation."
-                            : "");
-                }
-                throw Error(
-                    "build of '%s' on '%s' failed: %s", store->printStorePath(*drvPath), storeUri, failureP->message());
-            }
         } else {
             copyClosure(*store, *sshStore, StorePathSet{*drvPath}, NoRepair, NoCheckSigs, substitute);
             auto res = sshStore->getBuilder()->buildPathsWithResults({DerivedPath::Built{
@@ -397,6 +387,23 @@ static int main_build_remote(int argc, char ** argv)
             // One path to build should produce exactly one build result
             assert(res.size() == 1);
             optResult = std::move(res[0]);
+        }
+
+        if (auto * failureP = optResult->tryGetFailure()) {
+            if (settings.keepFailed) {
+                warn(
+                    "The failed build directory was kept on the remote builder due to `--keep-failed`.%s",
+                    (settings.thisSystem == drv.platform || settings.extraPlatforms.get().count(drv.platform) > 0)
+                        ? " You can re-run the command with `--builders ''` to disable remote building for this invocation."
+                        : "");
+            }
+            /* Tell Nix how the remote build failed, so that it can
+               report that rather than our exit status. */
+            std::cerr << "# result "
+                      << nlohmann::json(*optResult).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+                      << "\n";
+            throw Error(
+                "build of '%s' on '%s' failed: %s", store->printStorePath(*drvPath), storeUri, failureP->message());
         }
 
         std::set<Realisation> missingRealisations;

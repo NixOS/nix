@@ -534,6 +534,98 @@ VERSIONED_CHARACTERIZATION_TEST(
 
 VERSIONED_CHARACTERIZATION_TEST(
     WorkerProtoTest,
+    buildResult_builder_status,
+    "build-result-builder-status",
+    (WorkerProto::Version{
+        .number =
+            {
+                .major = 1,
+                .minor = 38,
+            },
+        .features = {"realisation-with-path-not-hash", "builder-status"},
+    }),
+    ({
+        using namespace std::literals::chrono_literals;
+        std::tuple<BuildResult, BuildResult, BuildResult> t{
+            BuildResult{.inner{BuildResult::Failure{{
+                .status = BuildResult::Failure::OutputRejected,
+                .msg = HintFmt("no idea why"),
+            }}}},
+            BuildResult{
+                .inner{BuildResult::Failure{{
+                    .status = BuildResult::Failure::PermanentFailure,
+                    .msg = HintFmt("builder failed with exit code 101"),
+                    .builderStatus = 101 << 8,
+                }}},
+                .timesBuilt = 1,
+                .startTime = 30,
+                .stopTime = 50,
+            },
+            BuildResult{
+                .inner{BuildResult::Success{
+                    .status = BuildResult::Success::Built,
+                    .builtOutputs =
+                        {
+                            {
+                                "foo",
+                                {
+                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                },
+                            },
+                        },
+                }},
+                .timesBuilt = 1,
+                .startTime = 30,
+                .stopTime = 50,
+                .cpuUser = std::chrono::microseconds(500s),
+                .cpuSystem = std::chrono::microseconds(604s),
+            },
+        };
+        t;
+    }))
+
+/**
+ * A peer that did not negotiate `builder-status` gets the encoding it
+ * knows, without the builder status.
+ */
+TEST_F(WorkerProtoTest, buildResult_builder_status_not_negotiated)
+{
+    WorkerProto::Version version{
+        .number =
+            {
+                .major = 1,
+                .minor = 38,
+            },
+        .features = {"realisation-with-path-not-hash"},
+    };
+
+    auto encode = [&](const BuildResult & result) {
+        StringSink to;
+        WorkerProto::write(store, WorkerProto::WriteConn{.to = to, .version = version}, result);
+        return std::move(to.s);
+    };
+
+    BuildResult withStatus{.inner{BuildResult::Failure{{
+        .status = BuildResult::Failure::PermanentFailure,
+        .msg = HintFmt("builder failed with exit code 101"),
+        .builderStatus = 101 << 8,
+    }}}};
+    BuildResult withoutStatus{.inner{BuildResult::Failure{{
+        .status = BuildResult::Failure::PermanentFailure,
+        .msg = HintFmt("builder failed with exit code 101"),
+    }}}};
+
+    auto encoded = encode(withStatus);
+    ASSERT_EQ(encoded, encode(withoutStatus));
+
+    StringSource from{encoded};
+    auto got =
+        WorkerProto::Serialise<BuildResult>::read(store, WorkerProto::ReadConn{.from = from, .version = version});
+    ASSERT_EQ(got, withoutStatus);
+}
+
+VERSIONED_CHARACTERIZATION_TEST(
+    WorkerProtoTest,
     keyedBuildResult_1_29,
     "keyed-build-result-1.29",
     (WorkerProto::Version{

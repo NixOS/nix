@@ -31,6 +31,7 @@
 #include <nlohmann/json.hpp>
 
 #include "nix/util/strings.hh"
+#include "nix/util/split.hh"
 
 namespace nix {
 
@@ -715,6 +716,10 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     std::string currentHookLine;
     uint64_t logSize = 0;
 
+    /* The result of the build on the remote machine, if the hook
+       reported it. */
+    std::optional<BuildResult> remoteResult;
+
     while (true) {
         auto event = co_await WaitForChildEvent{};
         if (auto * output = std::get_if<ChildOutput>(&event)) {
@@ -760,6 +765,12 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
                                     }
                                 }
                             }
+                        } else if (std::string_view line = currentHookLine; splitPrefix(line, "# result ")) {
+                            try {
+                                remoteResult = nlohmann::json::parse(line).get<BuildResult>();
+                            } catch (std::exception & e) {
+                                printError("bad build result from the build hook: %s", e.what());
+                            }
                         }
                         currentHookLine.clear();
                     } else
@@ -799,13 +810,17 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 
     /* Check the exit status. */
     if (!statusOk(status)) {
-        auto e = fixupBuilderFailureErrorMessage({BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
-
         outputLocks.unlock();
 
-        /* TODO (once again) support fine-grained error codes, see issue #12641. */
+        /* If the remote build failed, report its failure rather than
+           the exit status of the hook, which is 1 for any failure. The
+           remote failure keeps its status (and thus our exit code),
+           its message and the remote builder's status. */
+        if (remoteResult)
+            if (auto * remoteFailure = remoteResult->tryGetFailure())
+                co_return std::move(*remoteFailure);
 
-        co_return std::move(e);
+        co_return fixupBuilderFailureErrorMessage({BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
     }
 
     /* Compute the FS closure of the outputs and register them as
@@ -1176,7 +1191,7 @@ BuildError DerivationBuildingGoal::fixupBuilderFailureErrorMessage(BuilderFailur
         fmt("Cannot build '%s'.\n"
             "Reason: " ANSI_RED "builder %s" ANSI_NORMAL ".",
             Magenta(worker.store.printStorePath(drvPath)),
-            statusToString(e.builderStatus));
+            statusToString(*e.builderStatus));
 
     msg += showKnownOutputs(worker.store, *drv);
 
@@ -1200,7 +1215,11 @@ BuildError DerivationBuildingGoal::fixupBuilderFailureErrorMessage(BuilderFailur
 
     msg += e.extraMsgAfter;
 
-    return BuildError{e.status, msg};
+    return BuildError{{
+        .status = e.status,
+        .msg = HintFmt(std::move(msg)),
+        .builderStatus = e.builderStatus,
+    }};
 }
 
 HookReply DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOptions)
