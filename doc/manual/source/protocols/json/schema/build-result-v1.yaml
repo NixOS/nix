@@ -134,3 +134,12 @@ properties:
 
           Note that 'isNonDeterministic = false' does not mean the build is deterministic,
           just that we don't have evidence of non-determinism.
+
+      builderStatus:
+        type: integer
+        title: Builder status
+        description: |
+          If the build failed because the builder process exited unsuccessfully, its status as returned by [`waitpid(2)`](https://man7.org/linux/man-pages/man2/waitpid.2.html) on the machine that ran the build.
+          For a builder that exited with code `n`, this is `n * 256`.
+
+          Absent if the failure had another cause, or if the result passed through a Nix that does not carry it.

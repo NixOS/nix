@@ -63,6 +63,7 @@ suites = [
       'build-dry.sh',
       'build-remote-content-addressed-fixed.sh',
       'build-remote-content-addressed-floating.sh',
+      'build-remote-failure-status.sh',
       'build-remote-input-addressed.sh',
       'build-remote-trustless-should-fail-0.sh',
       'build-remote-trustless-should-pass-0.sh',

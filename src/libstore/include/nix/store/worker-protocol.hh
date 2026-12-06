@@ -157,6 +157,11 @@ struct WorkerProto
     static constexpr std::string_view featureAddTempRoots = "addTempRoots";
 
     /**
+     * Feature for transmitting `BuildResult::Failure::builderStatus`.
+     */
+    static constexpr std::string_view featureBuilderStatus = "builder-status";
+
+    /**
      * A unidirectional read connection, to be used by the read half of the
      * canonical serializers below.
      */

@@ -28,6 +28,7 @@ const WorkerProto::Version WorkerProto::latest = {
             std::string{WorkerProto::featureRealisationWithPath},
             std::string{WorkerProto::featureDeleteDeadSpecificReferrers},
             std::string{WorkerProto::featureAddTempRoots},
+            std::string{WorkerProto::featureBuilderStatus},
         },
 };
 
@@ -306,6 +307,7 @@ BuildResult WorkerProto::Serialise<BuildResult>::read(const StoreDirConfig & sto
     // Temp variables for failure fields since BuildError uses methods
     std::string errorMsg;
     bool isNonDeterministic = false;
+    std::optional<int> builderStatus;
 
     auto status = WorkerProto::Serialise<BuildResultStatus>::read(store, conn);
     conn.from >> errorMsg;
@@ -332,6 +334,18 @@ BuildResult WorkerProto::Serialise<BuildResult>::read(const StoreDirConfig & sto
         }
     }
 
+    if (conn.version.features.contains(WorkerProto::featureBuilderStatus)) {
+        switch (readNum<uint8_t>(conn.from)) {
+        case 0:
+            break;
+        case 1:
+            builderStatus = readNum<int>(conn.from);
+            break;
+        default:
+            throw Error("Invalid optional tag from remote");
+        }
+    }
+
     res.inner = std::visit(
         overloaded{
             [&](BuildResult::Success::Status s) -> decltype(res.inner) {
@@ -343,6 +357,7 @@ BuildResult WorkerProto::Serialise<BuildResult>::read(const StoreDirConfig & sto
                     .status = s,
                     .msg = HintFmt(std::move(errorMsg)),
                     .isNonDeterministic = isNonDeterministic,
+                    .builderStatus = builderStatus,
                 }};
             },
         },
@@ -359,7 +374,10 @@ void WorkerProto::Serialise<BuildResult>::write(
        success- or failure-only fields in both cases. This helper
        function helps support this: in each case, we just pass the old
        default value for the fields that don't exist in that case. */
-    auto common = [&](std::string_view errorMsg, bool isNonDeterministic, const auto & builtOutputs) {
+    auto common = [&](std::string_view errorMsg,
+                      bool isNonDeterministic,
+                      std::optional<int> builderStatus,
+                      const auto & builtOutputs) {
         conn.to << errorMsg;
         if (conn.version >= WorkerProto::Version{.number = {1, 29}}) {
             conn.to << res.timesBuilt << isNonDeterministic << res.startTime << res.stopTime;
@@ -387,17 +405,32 @@ void WorkerProto::Serialise<BuildResult>::write(
             }
             WorkerProto::write(store, conn, sm);
         }
+
+        if (conn.version.features.contains(WorkerProto::featureBuilderStatus)) {
+            if (builderStatus)
+                conn.to << uint8_t{1} << *builderStatus;
+            else
+                conn.to << uint8_t{0};
+        }
     };
 
     std::visit(
         overloaded{
             [&](const BuildResult::Failure & failure) {
                 WorkerProto::write(store, conn, BuildResultStatus{failure.status});
-                common(failure.message(), failure.isNonDeterministic, decltype(BuildResult::Success::builtOutputs){});
+                common(
+                    failure.message(),
+                    failure.isNonDeterministic,
+                    failure.builderStatus,
+                    decltype(BuildResult::Success::builtOutputs){});
             },
             [&](const BuildResult::Success & success) {
                 WorkerProto::write(store, conn, BuildResultStatus{success.status});
-                common(/*errorMsg=*/"", /*isNonDeterministic=*/false, success.builtOutputs);
+                common(
+                    /*errorMsg=*/"",
+                    /*isNonDeterministic=*/false,
+                    /*builderStatus=*/std::nullopt,
+                    success.builtOutputs);
             },
         },
         res.inner);

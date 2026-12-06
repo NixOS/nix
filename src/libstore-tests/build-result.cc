@@ -65,6 +65,19 @@ INSTANTIATE_TEST_SUITE_P(
             },
         },
         std::pair{
+            "builder-failed",
+            BuildResult{
+                .inner{BuildResult::Failure{{
+                    .status = BuildResult::Failure::PermanentFailure,
+                    .msg = HintFmt("builder failed with exit code 101"),
+                    .builderStatus = 101 << 8,
+                }}},
+                .timesBuilt = 1,
+                .startTime = 30,
+                .stopTime = 50,
+            },
+        },
+        std::pair{
             "success",
             BuildResult{
                 .inner{BuildResult::Success{

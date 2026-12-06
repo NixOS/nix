@@ -1,0 +1,36 @@
+[
+  {
+    "errorMsg": "no idea why",
+    "isNonDeterministic": false,
+    "startTime": 0,
+    "status": "OutputRejected",
+    "stopTime": 0,
+    "success": false,
+    "timesBuilt": 0
+  },
+  {
+    "builderStatus": 25856,
+    "errorMsg": "builder failed with exit code 101",
+    "isNonDeterministic": false,
+    "startTime": 30,
+    "status": "PermanentFailure",
+    "stopTime": 50,
+    "success": false,
+    "timesBuilt": 1
+  },
+  {
+    "builtOutputs": {
+      "foo": {
+        "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo",
+        "signatures": []
+      }
+    },
+    "cpuSystem": 604000000,
+    "cpuUser": 500000000,
+    "startTime": 30,
+    "status": "Built",
+    "stopTime": 50,
+    "success": true,
+    "timesBuilt": 1
+  }
+]

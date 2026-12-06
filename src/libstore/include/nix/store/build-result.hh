@@ -76,6 +76,18 @@ public:
      */
     bool isNonDeterministic = false;
 
+    /**
+     * If the build failed because the builder process exited
+     * unsuccessfully, its status in the encoding that
+     * `statusToString()` renders.
+     *
+     * This is kept separate from the message so that it survives being
+     * passed on. A build that the build hook places on a remote machine
+     * reports the remote builder's status rather than the build hook's
+     * own.
+     */
+    std::optional<int> builderStatus;
+
 public:
     /**
      * Constructor taking a message that is used literally.
@@ -102,6 +114,7 @@ public:
         Status status;
         HintFmt msg;
         bool isNonDeterministic = false;
+        std::optional<int> builderStatus = std::nullopt;
     };
 
     /**
@@ -112,7 +125,7 @@ public:
         : CloneableError(std::move(args.msg))
         , status{args.status}
         , isNonDeterministic{args.isNonDeterministic}
-
+        , builderStatus{args.builderStatus}
     {
     }
 
