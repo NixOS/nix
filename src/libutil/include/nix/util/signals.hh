@@ -122,6 +122,24 @@ public:
     ReceiveInterrupts();
 };
 
-} // namespace nix
+#ifndef _WIN32
 
-#include "nix/util/signals-impl.hh"
+namespace unix {
+
+/**
+ * Saves the signal mask, which is the signal mask that nix will restore
+ * before creating child processes.
+ */
+void saveSignalMask();
+
+/**
+ * To use in a process that already called `startSignalHandlerThread()`
+ * or `saveSignalMask()` first.
+ */
+void restoreSignals();
+
+} // namespace unix
+
+#endif
+
+} // namespace nix
