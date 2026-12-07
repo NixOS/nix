@@ -53,7 +53,7 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
         throw Error(
             "cannot substitute path '%s' - no write access to the Nix store", worker.store.printStorePath(storePath));
 
-    auto subs = worker.getSubstituters();
+    auto & subs = worker.getSubstituters();
 
     bool substituterFailed = false;
     std::optional<Error> lastStoresException = std::nullopt;
