@@ -19,6 +19,7 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
 
     /* If the derivation already exists, we’re done */
     if ((outputInfo = worker.store.queryRealisation(id))) {
+        buildResult.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid};
         co_return ecSuccess;
     }
 
@@ -52,6 +53,7 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
         }
 
         trace("finished");
+        buildResult.inner = BuildResult::Success{.status = BuildResult::Success::Substituted};
         co_return ecSuccess;
     }
 
@@ -64,6 +66,13 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
         worker.failedSubstitutions++;
         worker.updateProgress();
     }
+
+    buildResult.inner = BuildResult::Failure{{
+        .status = BuildResult::Failure::NoSubstituters,
+        .msg = HintFmt(
+            "derivation output '%s' is required, but there is no substituter that can provide it",
+            id.render(worker.store)),
+    }};
 
     /* Hack: don't indicate failure if there were no substituters.
        In that case the calling derivation should just do a
