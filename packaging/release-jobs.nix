@@ -47,6 +47,8 @@ let
         ;
     };
 
+    buildStatic.nix-cli = hydraJobs.buildStatic.nix-cli;
+
     inherit (hydraJobs)
       manual
       binaryTarball
