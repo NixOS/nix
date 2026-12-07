@@ -1,3 +1,4 @@
+#include <algorithm>
 
 #include "nix/store/build/worker.hh"
 #include "nix/store/build/substitution-goal.hh"
@@ -155,14 +156,23 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
             if (i != storePath) /* ignore self-references */
                 waitees.insert(worker.makePathSubstitutionGoal(i));
 
+        auto refGoals = waitees;
         co_await await(std::move(waitees));
 
         if (nrFailed > 0) {
+            /* If the references are merely not available anywhere, then
+               neither is this path, and the waiter should build instead.
+               Anything worse is a failure in its own right. */
+            bool onlyLackOfSubstituters = std::ranges::all_of(refGoals, [](const GoalPtr & g) {
+                auto * failure = g->buildResult.tryGetFailure();
+                return g->exitCode != ecFailed || (failure && failure->status == BuildResult::Failure::NoSubstituters);
+            });
             co_return Result{
-                nrNoSubstituters > 0 ? ecNoSubstituters : ecFailed,
+                ecFailed,
                 BuildResult{
                     .inner = BuildResult::Failure{{
-                        .status = BuildResult::Failure::DependencyFailed,
+                        .status = onlyLackOfSubstituters ? BuildResult::Failure::NoSubstituters
+                                                         : BuildResult::Failure::DependencyFailed,
                         .msg = HintFmt(
                             "some references of path '%s' could not be realised",
                             worker.store.printStorePath(storePath)),
@@ -204,11 +214,8 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
             logError(lastStoresException->info());
     }
 
-    /* Hack: don't indicate failure if there were no substituters.
-       In that case the calling derivation should just do a
-       build. */
     co_return Result{
-        substituterFailed ? ecFailed : ecNoSubstituters,
+        ecFailed,
         BuildResult{
             .inner =
                 substituterFailed

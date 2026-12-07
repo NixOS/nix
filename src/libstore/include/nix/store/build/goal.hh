@@ -79,7 +79,7 @@ enum struct JobCategory {
 struct Goal : public std::enable_shared_from_this<Goal>
 {
 public:
-    typedef enum { ecSuccess, ecFailed, ecNoSubstituters } ExitCode;
+    typedef enum { ecSuccess, ecFailed } ExitCode;
 
     template<typename T>
     using Co = asio::awaitable<T>;
@@ -183,12 +183,6 @@ public:
      * Number of goals we are/were waiting for that have failed.
      */
     size_t nrFailed = 0;
-
-    /**
-     * Number of substitution goals we are/were waiting for that
-     * failed because there are no substituters.
-     */
-    size_t nrNoSubstituters = 0;
 
     /**
      * Name of this goal for debugging purposes.

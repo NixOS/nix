@@ -82,10 +82,7 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
                       id.render(worker.store)),
               }};
 
-    /* Hack: don't indicate failure if there were no substituters.
-       In that case the calling derivation should just do a
-       build. */
-    co_return substituterFailed ? ecFailed : ecNoSubstituters;
+    co_return ecFailed;
 }
 
 std::string DrvOutputSubstitutionGoal::key()
