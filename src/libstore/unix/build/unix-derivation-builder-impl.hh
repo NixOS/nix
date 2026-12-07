@@ -142,7 +142,7 @@ protected:
 
 public:
 
-    std::optional<AutoCloseFD> startBuild() override;
+    AutoCloseFD startBuild() override;
 
     BuilderExit unprepareBuild() override;
 
