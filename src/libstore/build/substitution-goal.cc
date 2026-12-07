@@ -96,6 +96,7 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
             continue;
         } catch (Error & e) {
             lastStoresException = std::make_optional(std::move(e));
+            substituterFailed = true;
             continue;
         }
 

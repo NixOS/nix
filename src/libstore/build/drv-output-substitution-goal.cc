@@ -1,7 +1,11 @@
 
 #include "nix/store/build/drv-output-substitution-goal.hh"
 #include "nix/store/build/worker.hh"
+#include "nix/store/worker-settings.hh"
 #include "nix/util/callback.hh"
+
+#include <exception>
+#include <utility>
 
 namespace nix {
 
@@ -25,18 +29,30 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
     auto & subs = worker.getSubstituters();
 
     bool substituterFailed = false;
+    /* Kept as an `std::exception_ptr`, not an `Error`, so that it is
+       rethrown with its own type. */
+    std::exception_ptr lastStoresException;
+
+    auto logLastStoresException = [&] {
+        try {
+            std::rethrow_exception(std::exchange(lastStoresException, nullptr));
+        } catch (Error & e) {
+            logError(e.info());
+        }
+    };
 
     for (const auto & sub : subs) {
         trace("trying next substituter");
+        if (lastStoresException)
+            logLastStoresException();
 
         try {
             outputInfo = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(
                 [sub, id = this->id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
-        } catch (std::exception & e) {
-            if (isInterruptionException(std::current_exception()))
-                throw;
-            printError(e.what());
+        } catch (Error &) {
+            lastStoresException = std::current_exception();
             substituterFailed = true;
+            continue;
         }
 
         if (!outputInfo)
@@ -63,6 +79,11 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
     if (substituterFailed) {
         worker.failedSubstitutions++;
         worker.updateProgress();
+    }
+    if (lastStoresException) {
+        if (!worker.settings.tryFallback)
+            std::rethrow_exception(lastStoresException);
+        logLastStoresException();
     }
 
     co_return BuildResult{
