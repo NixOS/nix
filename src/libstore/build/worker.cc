@@ -29,8 +29,9 @@ Worker::Worker(Store & store, Store & evalStore)
     , store(store)
     , evalStore(evalStore)
     , settings(nix::settings.getWorkerSettings())
-    , getSubstituters{[] {
-        return nix::settings.getWorkerSettings().useSubstitutes ? getDefaultSubstituters() : std::list<ref<Store>>{};
+    , getSubstituters{[]() -> const std::list<ref<Store>> & {
+        static const std::list<ref<Store>> none;
+        return nix::settings.getWorkerSettings().useSubstitutes ? getDefaultSubstituters() : none;
     }}
 {
 #ifdef _WIN32

@@ -81,8 +81,8 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a substitution goal for the path
     auto goal = worker.makePathSubstitutionGoal(pathInSubstituter);
@@ -153,8 +153,8 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a substitution goal for the main path only
     // The worker should automatically substitute the dependency as well
@@ -239,8 +239,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a derivation goal for the CA derivation output
     // The worker should substitute the output rather than building
@@ -408,8 +408,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
     Worker worker{*dummyStore, *dummyStore};
 
     // Override the substituters to use our dummy store substituter
-    ref<Store> substituterAsStore = substituter;
-    worker.getSubstituters = [substituterAsStore]() -> std::list<ref<Store>> { return {substituterAsStore}; };
+    std::list<ref<Store>> substituters{substituter};
+    worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a derivation goal for the root derivation output
     // The worker should substitute the output rather than building

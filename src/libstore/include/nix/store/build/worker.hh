@@ -244,7 +244,7 @@ public:
      * Defaults to `getDefaultSubstituters`. This allows tests to
      * inject custom substituters.
      */
-    fun<std::list<ref<Store>>()> getSubstituters;
+    fun<const std::list<ref<Store>> &()> getSubstituters;
 
 #ifndef _WIN32 // TODO Enable building on Windows
     std::unique_ptr<HookInstance> hook;

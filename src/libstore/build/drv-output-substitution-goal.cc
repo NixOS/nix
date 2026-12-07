@@ -23,7 +23,7 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
         co_return ecSuccess;
     }
 
-    auto subs = worker.getSubstituters();
+    auto & subs = worker.getSubstituters();
 
     bool substituterFailed = false;
 
