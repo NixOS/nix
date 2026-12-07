@@ -10,30 +10,52 @@
 
 namespace nix {
 
+namespace {
+
+enum class SubstitutionResult {
+    SubstituterFailed,
+    SubstituteGone,
+    Ok,
+};
+
+Goal::Co<SubstitutionResult> tryToRun(
+    Goal & goal,
+    Worker & worker,
+    StorePath storePath,
+    RepairFlag repair,
+    StorePath subPath,
+    nix::ref<Store> sub,
+    std::shared_ptr<const ValidPathInfo> info,
+    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedNar,
+    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedDownload,
+    std::unique_ptr<MaintainCount<uint64_t>> & maintainExpectedSubstitutions);
+
+} // namespace
+
 PathSubstitutionGoal::PathSubstitutionGoal(
     const StorePath & storePath, Worker & worker, RepairFlag repair, std::optional<ContentAddress> ca)
-    : Goal(worker, init())
+    : Goal(worker, init(repair, std::move(ca)))
     , storePath(storePath)
-    , repair(repair)
-    , ca(ca)
 {
     name = fmt("substitution of '%s'", worker.store.printStorePath(this->storePath));
     trace("created");
-    maintainExpectedSubstitutions = std::make_unique<MaintainCount<uint64_t>>(worker.expectedSubstitutions);
 }
 
 PathSubstitutionGoal::~PathSubstitutionGoal() {}
 
-Goal::Co<Goal::ExitCode> PathSubstitutionGoal::init()
+Goal::Co<Goal::ExitCode> PathSubstitutionGoal::init(RepairFlag repair, std::optional<ContentAddress> ca)
 {
-    auto result = co_await substitute();
+    auto result = co_await substitute(repair, std::move(ca));
     buildResult = std::move(result.second);
     co_return result.first;
 }
 
-Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
+Goal::Co<PathSubstitutionGoal::Result>
+PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
 {
     trace("init");
+
+    auto maintainExpectedSubstitutions = std::make_unique<MaintainCount<uint64_t>>(worker.expectedSubstitutions);
 
     worker.store.addTempRoot(storePath);
 
@@ -105,9 +127,9 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
         /* Update the total expected download size. */
         auto narInfo = std::dynamic_pointer_cast<const NarInfo>(info);
 
-        maintainExpectedNar = std::make_unique<MaintainCount<uint64_t>>(worker.expectedNarSize, info->narSize);
+        auto maintainExpectedNar = std::make_unique<MaintainCount<uint64_t>>(worker.expectedNarSize, info->narSize);
 
-        maintainExpectedDownload =
+        auto maintainExpectedDownload =
             narInfo && narInfo->fileSize
                 ? std::make_unique<MaintainCount<uint64_t>>(worker.expectedDownloadSize, narInfo->fileSize)
                 : nullptr;
@@ -148,7 +170,17 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
             };
         }
 
-        SubstitutionResult res = co_await tryToRun(subPath ? *subPath : storePath, sub, info);
+        SubstitutionResult res = co_await tryToRun(
+            *this,
+            worker,
+            storePath,
+            repair,
+            subPath ? *subPath : storePath,
+            sub,
+            info,
+            std::move(maintainExpectedNar),
+            std::move(maintainExpectedDownload),
+            maintainExpectedSubstitutions);
         if (res == SubstitutionResult::Ok)
             co_return Result{
                 ecSuccess,
@@ -161,10 +193,10 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
     /* None left.  Terminate this goal and let someone else deal
        with it. */
 
-    if (substituterFailed) {
+    if (substituterFailed)
         worker.failedSubstitutions++;
-        worker.updateProgress();
-    }
+    /* Also to account for the expected sizes the last attempt released. */
+    worker.updateProgress();
     if (lastStoresException.has_value()) {
         if (!worker.settings.tryFallback) {
             throw std::move(*lastStoresException);
@@ -187,10 +219,21 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
     };
 }
 
-Goal::Co<PathSubstitutionGoal::SubstitutionResult>
-PathSubstitutionGoal::tryToRun(StorePath subPath, nix::ref<Store> sub, std::shared_ptr<const ValidPathInfo> info)
+namespace {
+
+Goal::Co<SubstitutionResult> tryToRun(
+    Goal & goal,
+    Worker & worker,
+    StorePath storePath,
+    RepairFlag repair,
+    StorePath subPath,
+    nix::ref<Store> sub,
+    std::shared_ptr<const ValidPathInfo> info,
+    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedNar,
+    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedDownload,
+    std::unique_ptr<MaintainCount<uint64_t>> & maintainExpectedSubstitutions)
 {
-    trace("all references realised");
+    goal.trace("all references realised");
 
     for (auto & i : info->references)
         /* ignore self-references */
@@ -203,7 +246,7 @@ PathSubstitutionGoal::tryToRun(StorePath subPath, nix::ref<Store> sub, std::shar
             }
         }
 
-    trace("trying to run");
+    goal.trace("trying to run");
 
     /* Make sure that we are allowed to start a substitution.  Note that even
        if maxSubstitutionJobs == 0, we still allow a substituter to run. This
@@ -214,7 +257,7 @@ PathSubstitutionGoal::tryToRun(StorePath subPath, nix::ref<Store> sub, std::shar
     worker.updateProgress();
 
     try {
-        co_await runBlocking(worker.getSubstitutionThreadPool(), [this, subPath, sub] {
+        co_await runBlocking(worker.getSubstitutionThreadPool(), [&worker, storePath, subPath, sub, repair] {
             Activity act(
                 *logger,
                 actSubstitute,
@@ -235,7 +278,7 @@ PathSubstitutionGoal::tryToRun(StorePath subPath, nix::ref<Store> sub, std::shar
         co_return SubstitutionResult::SubstituterFailed;
     }
 
-    trace("substitute finished");
+    goal.trace("substitute finished");
 
     worker.markContentsGood(storePath);
 
@@ -260,5 +303,7 @@ PathSubstitutionGoal::tryToRun(StorePath subPath, nix::ref<Store> sub, std::shar
 
     co_return SubstitutionResult::Ok;
 }
+
+} // namespace
 
 } // namespace nix

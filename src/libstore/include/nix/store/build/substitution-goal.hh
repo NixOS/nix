@@ -14,29 +14,13 @@ class PathSubstitutionGoal : public Goal
      */
     StorePath storePath;
 
-    /**
-     * Whether to try to repair a valid path.
-     */
-    RepairFlag repair;
-
-    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedSubstitutions, maintainRunningSubstitutions,
-        maintainExpectedNar, maintainExpectedDownload;
-
-    /**
-     * Content address for recomputing store path
-     */
-    std::optional<ContentAddress> ca;
-
-    enum class SubstitutionResult {
-        SubstituterFailed,
-        SubstituteGone,
-        Ok,
-    };
-
     using Result = std::pair<ExitCode, BuildResult>;
 
-    Co<Result> substitute();
-    Co<SubstitutionResult> tryToRun(StorePath subPath, nix::ref<Store> sub, std::shared_ptr<const ValidPathInfo> info);
+    /**
+     * @param repair Whether to try to repair a valid path.
+     * @param ca Content address for recomputing the store path.
+     */
+    Co<Result> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
 
 public:
     PathSubstitutionGoal(
@@ -60,7 +44,7 @@ public:
     /**
      * The states.
      */
-    Co<ExitCode> init();
+    Co<ExitCode> init(RepairFlag repair, std::optional<ContentAddress> ca);
 
     JobCategory jobCategory() const override
     {
