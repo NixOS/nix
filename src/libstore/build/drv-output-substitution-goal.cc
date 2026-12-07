@@ -67,12 +67,20 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
         worker.updateProgress();
     }
 
-    buildResult.inner = BuildResult::Failure{{
-        .status = BuildResult::Failure::NoSubstituters,
-        .msg = HintFmt(
-            "derivation output '%s' is required, but there is no substituter that can provide it",
-            id.render(worker.store)),
-    }};
+    buildResult.inner =
+        substituterFailed
+            ? BuildResult::Failure{{
+                  .status = BuildResult::Failure::TransientFailure,
+                  .msg = HintFmt(
+                      "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
+                      id.render(worker.store)),
+              }}
+            : BuildResult::Failure{{
+                  .status = BuildResult::Failure::NoSubstituters,
+                  .msg = HintFmt(
+                      "derivation output '%s' is required, but there is no substituter that can provide it",
+                      id.render(worker.store)),
+              }};
 
     /* Hack: don't indicate failure if there were no substituters.
        In that case the calling derivation should just do a

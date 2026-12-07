@@ -210,13 +210,20 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
     co_return Result{
         substituterFailed ? ecFailed : ecNoSubstituters,
         BuildResult{
-            .inner = BuildResult::Failure{{
-                .status = BuildResult::Failure::NoSubstituters,
-                .msg = HintFmt(
-                    "path '%s' is required, but there is no substituter that can build it",
-                    worker.store.printStorePath(storePath)),
-            }}},
-    };
+            .inner =
+                substituterFailed
+                    ? BuildResult::Failure{{
+                          .status = BuildResult::Failure::TransientFailure,
+                          .msg = HintFmt(
+                              "some substituters failed to provide path '%s' (usually happens due to networking issues)",
+                              worker.store.printStorePath(storePath)),
+                      }}
+                    : BuildResult::Failure{{
+                          .status = BuildResult::Failure::NoSubstituters,
+                          .msg = HintFmt(
+                              "path '%s' is required, but there is no substituter that can build it",
+                              worker.store.printStorePath(storePath)),
+                      }}}};
 }
 
 namespace {
