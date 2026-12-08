@@ -2,6 +2,7 @@
 
 #include "nix/store/build/worker.hh"
 #include "nix/store/build/substitution-goal.hh"
+#include "substituters.hh"
 #include "nix/store/nar-info.hh"
 #include "nix/store/worker-settings.hh"
 #include "nix/util/signals.hh"
@@ -61,17 +62,10 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
         throw Error(
             "cannot substitute path '%s' - no write access to the Nix store", worker.store.printStorePath(storePath));
 
-    auto & subs = worker.getSubstituters();
-
     bool substituterFailed = false;
-    std::optional<Error> lastStoresException = std::nullopt;
 
-    for (const auto & sub : subs) {
+    auto attempt = [&](ref<Store> sub) -> Co<std::optional<BuildResult>> {
         trace("trying next substituter");
-        if (lastStoresException.has_value()) {
-            logError(lastStoresException->info());
-            lastStoresException.reset();
-        }
 
         /* The path the substituter refers to the path as. This will be
          * different when the stores have different names. */
@@ -86,18 +80,14 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
             if (sub->storeDir == worker.store.storeDir)
                 assert(subPath == storePath);
         } else if (sub->storeDir != worker.store.storeDir) {
-            continue;
+            co_return std::nullopt;
         }
 
         try {
             info = co_await callbackToAwaitable<ref<const ValidPathInfo>>(
                 [sub, path = subPath.value_or(storePath)](auto cb) { sub->queryPathInfo(path, std::move(cb)); });
         } catch (InvalidPath &) {
-            continue;
-        } catch (Error & e) {
-            lastStoresException = std::make_optional(std::move(e));
-            substituterFailed = true;
-            continue;
+            co_return std::nullopt;
         }
 
         if (info->path != storePath) {
@@ -111,7 +101,7 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
                     sub->config.getHumanReadableURI(),
                     worker.store.printStorePath(storePath),
                     sub->printStorePath(info->path));
-                continue;
+                co_return std::nullopt;
             }
         }
 
@@ -135,7 +125,7 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
                 "ignoring substitute for '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
                 worker.store.printStorePath(storePath),
                 sub->config.getHumanReadableURI());
-            continue;
+            co_return std::nullopt;
         }
 
         Goals waitees;
@@ -181,7 +171,17 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
             co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
 
         substituterFailed = substituterFailed || (res == SubstitutionResult::SubstituterFailed);
-    }
+        co_return std::nullopt;
+    };
+
+    auto search = co_await findFromSubstituters<std::optional<BuildResult>>(worker, worker.getSubstituters(), attempt);
+
+    if (search.found)
+        co_return std::move(*search.found);
+
+    /* A substituter that could not even be asked counts as a failed one,
+       just like one that had the path but failed to deliver it. */
+    substituterFailed = substituterFailed || search.someFailed;
 
     /* None left.  Terminate this goal and let someone else deal
        with it. */
@@ -190,12 +190,6 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
         worker.failedSubstitutions++;
     /* Also to account for the expected sizes the last attempt released. */
     worker.updateProgress();
-    if (lastStoresException.has_value()) {
-        if (!worker.settings.tryFallback) {
-            throw std::move(*lastStoresException);
-        } else
-            logError(lastStoresException->info());
-    }
 
     co_return BuildResult{
         .inner =
