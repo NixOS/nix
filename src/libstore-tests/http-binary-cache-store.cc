@@ -65,6 +65,12 @@ TEST_F(HttpsBinaryCacheStoreTest, queryPathInfo)
     EXPECT_NO_THROW(store->queryPathInfo(path));
 }
 
+TEST_F(HttpsBinaryCacheStoreTest, topoSortPathsMissing)
+{
+    auto store = openStore(makeConfig());
+    ASSERT_EQ(store->topoSortPaths({StorePath::dummy}), StorePaths{StorePath::dummy});
+}
+
 TEST_F(HttpsBinaryCacheStoreMtlsTest, queryPathInfo)
 {
     auto config = makeConfig();
