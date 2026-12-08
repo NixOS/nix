@@ -1035,8 +1035,12 @@ std::map<StorePath, StorePath> copyPaths(
             overloaded{
                 [&](const Realisation & realisation) {
                     experimentalFeatureSettings.require(Xp::CaDerivations);
+                    /* Just the build trace entry, not the object it maps
+                       to: that is not needed to use the entry, and would
+                       be copied without the objects it references. Pass
+                       the object's path too to copy it, or use
+                       `copyClosure`. */
                     realisations.push_back(&realisation);
-                    storePaths.insert(realisation.outPath);
                 },
                 [&](const OpaquePath & op) { storePaths.insert(op.path); },
             },
@@ -1158,10 +1162,12 @@ void copyClosure(
     if (&srcStore == &dstStore)
         return;
 
+    /* The closure of the store paths only: as with `copyPaths`, build
+       trace entries are copied without the objects they map to. */
     StorePathSet closure0;
-    for (auto & path : paths) {
-        closure0.insert(path.path());
-    }
+    for (auto & path : paths)
+        if (auto * op = std::get_if<OpaquePath>(&path.raw))
+            closure0.insert(op->path);
 
     StorePathSet closure1;
     srcStore.computeFSClosure(closure0, closure1, false, includeOutputs);
