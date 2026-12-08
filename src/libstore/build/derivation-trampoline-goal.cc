@@ -9,7 +9,7 @@ namespace nix {
 
 DerivationTrampolineGoal::DerivationTrampolineGoal(
     ref<const SingleDerivedPath> drvReq, const OutputsSpec & wantedOutputs, Worker & worker, BuildMode buildMode)
-    : Goal(worker, init(haveToLoadFromStore()))
+    : Goal(worker, haveToLoadFromStore())
     , drvReq(drvReq)
     , wantedOutputs(wantedOutputs)
     , buildMode(buildMode)
@@ -23,7 +23,7 @@ DerivationTrampolineGoal::DerivationTrampolineGoal(
     const Derivation & drv,
     Worker & worker,
     BuildMode buildMode)
-    : Goal(worker, init(haveDerivation(drvPath, drv)))
+    : Goal(worker, haveDerivation(drvPath, drv))
     , drvReq(makeConstantStorePathRef(drvPath))
     , wantedOutputs(wantedOutputs)
     , buildMode(buildMode)
@@ -66,18 +66,11 @@ std::string DerivationTrampolineGoal::key()
     }.to_string(worker.store);
 }
 
-Goal::Co<Goal::ExitCode> DerivationTrampolineGoal::init(Co<Result> work)
-{
-    auto result = co_await std::move(work);
-    buildResult = std::move(result.second);
-    co_return result.first;
-}
-
-Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveToLoadFromStore()
+Goal::Co<BuildResult> DerivationTrampolineGoal::haveToLoadFromStore()
 {
     auto loadResult = co_await loadDerivation();
     if (auto * failure = std::get_if<BuildResult::Failure>(&loadResult))
-        co_return Result{ecFailed, BuildResult{.inner = std::move(*failure)}};
+        co_return BuildResult{.inner = std::move(*failure)};
 
     auto [drvPath, drv] = std::get<LoadedDerivation>(std::move(loadResult));
     co_return co_await haveDerivation(std::move(drvPath), std::move(drv));
@@ -156,7 +149,7 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
     co_return std::pair{std::move(drvPath), std::move(drv)};
 }
 
-Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivation(StorePath drvPath, Derivation drv)
+Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath, Derivation drv)
 {
     trace("have derivation, will kick off derivations goals per wanted output");
 
@@ -202,14 +195,13 @@ Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivat
 
         const Goal * g = gi->get();
         assert(gi != concreteDrvGoals.end() && "expected a failing goal");
-        auto exitCode = *g->exitCode;
         const auto * failure = g->buildResult.tryGetFailure();
         assert(failure && "failing goal does not report a failed build result");
 
         /* Report the exit status of *some* failing goal. This might not be strictly
            correct, since multiple subgoals can fail independently, but this should be
            a good enough heuristic without --keep-going. */
-        co_return Result{exitCode, BuildResult{.inner = *failure}};
+        co_return BuildResult{.inner = *failure};
     }
 
     SingleDrvOutputs outputs;
@@ -249,15 +241,12 @@ Goal::Co<DerivationTrampolineGoal::Result> DerivationTrampolineGoal::haveDerivat
         return toPriority(a) < toPriority(b);
     };
 
-    co_return Result{
-        ecSuccess,
-        BuildResult{
-            .inner =
-                BuildResult::Success{
-                    .status = std::ranges::min(statuses, compareSuccesses),
-                    .builtOutputs = std::move(outputs),
-                },
-        },
+    co_return BuildResult{
+        .inner =
+            BuildResult::Success{
+                .status = std::ranges::min(statuses, compareSuccesses),
+                .builtOutputs = std::move(outputs),
+            },
     };
 }
 

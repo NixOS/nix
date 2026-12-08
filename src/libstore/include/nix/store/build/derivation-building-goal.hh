@@ -78,7 +78,7 @@ private:
 
     using LocalBuildOutcome = std::variant<Result, NeedsSlot>;
 
-    Co<ExitCode> init();
+    Co<BuildResult> init();
     Co<void> realiseInputs();
     Co<Result> tryToBuild();
     Co<Result> buildWithHook(

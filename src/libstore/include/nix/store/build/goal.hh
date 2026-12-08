@@ -79,7 +79,7 @@ enum struct JobCategory {
 struct Goal : public std::enable_shared_from_this<Goal>
 {
 public:
-    typedef enum { ecSuccess, ecFailed, ecNoSubstituters } ExitCode;
+    typedef enum { ecSuccess, ecFailed } ExitCode;
 
     template<typename T>
     using Co = asio::awaitable<T>;
@@ -98,10 +98,10 @@ private:
 
     /**
      * Top-level coroutine of this goal. Saved in a constructor and moved-from in
-     * run(). Produces the goal's exit code; the coroutine is expected to have
-     * set @ref buildResult before returning.
+     * run(). Produces the goal's result, from which @ref finish derives
+     * its exit code.
      */
-    asio::awaitable<ExitCode> topCoroutine;
+    asio::awaitable<BuildResult> topCoroutine;
 
     /**
      * Cancellation signal connected to the cancellation slot of the top-level
@@ -135,14 +135,13 @@ private:
 
     /**
      * Obtain the top-level coroutine that, when driven to completion, will
-     * produce the exit code of this goal.
+     * produce the result of this goal.
      *
      * Must be called only once.
      *
-     * @todo Ideally this would be an awaitable<BuildResult> and it wasn't
-     * smuggled through a member.
+     * @todo Ideally it wasn't smuggled through a member.
      */
-    Co<ExitCode> run()
+    Co<BuildResult> run()
     {
         return std::move(topCoroutine);
     }
@@ -167,10 +166,10 @@ private:
      * all the waiters.
      *
      * @param ex Exception thrown by the top-level coroutine, if any.
-     * @param result Exit code returned by the top-level coroutine (ignored
+     * @param result Result returned by the top-level coroutine (ignored
      * when `ex` is set).
      */
-    void finish(std::exception_ptr ex, ExitCode result);
+    void finish(std::exception_ptr ex, BuildResult result);
 
 
 public:
@@ -185,25 +184,21 @@ public:
     size_t nrFailed = 0;
 
     /**
-     * Number of substitution goals we are/were waiting for that
-     * failed because there are no substituters.
-     */
-    size_t nrNoSubstituters = 0;
-
-    /**
      * Name of this goal for debugging purposes.
      */
     std::string name;
 
     /**
      * How the goal finished, once it has: set exactly once, by @ref
-     * finish. Not set while the goal is still running, or if it never
-     * ran or was cancelled.
+     * finish, from whether @ref buildResult is a success or a failure. Not
+     * set while the goal is still running, or if it never ran or was
+     * cancelled.
      */
     std::optional<ExitCode> exitCode;
 
     /**
-     * Build result.
+     * What the top-level coroutine returned, once it has. Until then,
+     * a default-constructed (failed) result.
      */
     BuildResult buildResult;
 
@@ -243,7 +238,7 @@ public:
      */
     bool preserveFailure = false;
 
-    Goal(Worker & worker, Co<ExitCode> topCoroutine)
+    Goal(Worker & worker, Co<BuildResult> topCoroutine)
         : topCoroutine(std::move(topCoroutine))
         , worker(worker)
     {

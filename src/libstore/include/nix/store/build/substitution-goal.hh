@@ -14,13 +14,11 @@ class PathSubstitutionGoal : public Goal
      */
     StorePath storePath;
 
-    using Result = std::pair<ExitCode, BuildResult>;
-
     /**
      * @param repair Whether to try to repair a valid path.
      * @param ca Content address for recomputing the store path.
      */
-    Co<Result> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
+    Co<BuildResult> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
 
 public:
     PathSubstitutionGoal(
@@ -40,11 +38,6 @@ public:
     {
         return storePath;
     }
-
-    /**
-     * The states.
-     */
-    Co<ExitCode> init(RepairFlag repair, std::optional<ContentAddress> ca);
 
     JobCategory jobCategory() const override
     {

@@ -37,7 +37,7 @@ public:
      */
     std::shared_ptr<const UnkeyedRealisation> outputInfo;
 
-    Co<ExitCode> init();
+    Co<BuildResult> init();
 
     std::string key() override;
 

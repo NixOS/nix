@@ -41,11 +41,12 @@ void Goal::maybeSpawnLazily()
         worker.ex,
         run(),
         asio::bind_cancellation_slot(
-            cancelSignal.slot(),
-            [self = shared_from_this()](std::exception_ptr ex, ExitCode result) { self->finish(ex, result); }));
+            cancelSignal.slot(), [self = shared_from_this()](std::exception_ptr ex, BuildResult result) {
+                self->finish(ex, std::move(result));
+            }));
 }
 
-void Goal::finish(std::exception_ptr ex, ExitCode result)
+void Goal::finish(std::exception_ptr ex, BuildResult result)
 {
     /* Should be finished only once. */
     assert(!error);
@@ -55,17 +56,19 @@ void Goal::finish(std::exception_ptr ex, ExitCode result)
     error = ex;
 
     if (!ex) {
-        exitCode = result;
+        buildResult = std::move(result);
+        exitCode = buildResult.tryGetSuccess() ? ecSuccess : ecFailed;
         trace("done");
     }
 
     /* Log the failure if we have one and shouldn't preserve it.
-       Only log for actual failures (ecFailed), not for ecNoSubstituters
-       which indicates "couldn't substitute, will try building" - that's
-       expected behavior, not an error. Top-level goals are not logged
-       either: their failure is reported by whoever ran the worker. */
+       Not for a mere lack of substituters, which indicates "couldn't
+       substitute, will try building" - that's expected behavior, not an
+       error. Top-level goals are not logged either: their failure is
+       reported by whoever ran the worker. */
     if (const auto * failure = buildResult.tryGetFailure();
-        exitCode == ecFailed && failure && !preserveFailure && !worker.topGoals.count(shared_from_this()))
+        exitCode == ecFailed && failure && failure->status != BuildResult::Failure::NoSubstituters && !preserveFailure
+        && !worker.topGoals.count(shared_from_this()))
         logError(failure->info());
 
     for (auto && waiter : std::exchange(waiters, {}))
@@ -193,8 +196,12 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
                             bool realError = ex && !isCancellationException(ex);
                             if (realError && !error)
                                 error = ex;
-                            /* Without --keep-going, we cancel all other goals on first error. */
-                            if (!keepGoing && (realError || goal->exitCode == ecFailed))
+                            /* Without --keep-going, we cancel all other goals on first error.
+                               A mere lack of substituters is not that kind of failure. */
+                            auto * failure = goal->buildResult.tryGetFailure();
+                            bool failed = goal->exitCode == ecFailed
+                                          && !(failure && failure->status == BuildResult::Failure::NoSubstituters);
+                            if (!keepGoing && (realError || failed))
                                 for (auto & s : cancelSignal)
                                     s.emit(asio::cancellation_type::terminal);
                             /* The last completion handler will complete the whole async op. */
@@ -221,17 +228,8 @@ Goal::Co<void> Goal::await(Goals waitees)
         /* A waitee that was cancelled never finished. */
         if (!w->exitCode)
             continue;
-        switch (*w->exitCode) {
-        case ecFailed:
+        if (*w->exitCode == ecFailed)
             ++nrFailed;
-            break;
-        case ecNoSubstituters:
-            ++nrFailed;
-            ++nrNoSubstituters;
-            break;
-        case ecSuccess:
-            break;
-        }
     }
 }
 

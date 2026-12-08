@@ -1,3 +1,4 @@
+#include <algorithm>
 
 #include "nix/store/build/worker.hh"
 #include "nix/store/build/substitution-goal.hh"
@@ -34,7 +35,7 @@ Goal::Co<SubstitutionResult> tryToRun(
 
 PathSubstitutionGoal::PathSubstitutionGoal(
     const StorePath & storePath, Worker & worker, RepairFlag repair, std::optional<ContentAddress> ca)
-    : Goal(worker, init(repair, std::move(ca)))
+    : Goal(worker, substitute(repair, std::move(ca)))
     , storePath(storePath)
 {
     name = fmt("substitution of '%s'", worker.store.printStorePath(this->storePath));
@@ -43,15 +44,7 @@ PathSubstitutionGoal::PathSubstitutionGoal(
 
 PathSubstitutionGoal::~PathSubstitutionGoal() {}
 
-Goal::Co<Goal::ExitCode> PathSubstitutionGoal::init(RepairFlag repair, std::optional<ContentAddress> ca)
-{
-    auto result = co_await substitute(repair, std::move(ca));
-    buildResult = std::move(result.second);
-    co_return result.first;
-}
-
-Goal::Co<PathSubstitutionGoal::Result>
-PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
+Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
 {
     trace("init");
 
@@ -61,10 +54,7 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
 
     /* If the path already exists we're done. */
     if (!repair && worker.store.isValidPath(storePath)) {
-        co_return Result{
-            ecSuccess,
-            BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
-        };
+        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
     }
 
     if (worker.store.config.getReadOnly())
@@ -106,6 +96,7 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
             continue;
         } catch (Error & e) {
             lastStoresException = std::make_optional(std::move(e));
+            substituterFailed = true;
             continue;
         }
 
@@ -155,19 +146,24 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
             if (i != storePath) /* ignore self-references */
                 waitees.insert(worker.makePathSubstitutionGoal(i));
 
+        auto refGoals = waitees;
         co_await await(std::move(waitees));
 
         if (nrFailed > 0) {
-            co_return Result{
-                nrNoSubstituters > 0 ? ecNoSubstituters : ecFailed,
-                BuildResult{
-                    .inner = BuildResult::Failure{{
-                        .status = BuildResult::Failure::DependencyFailed,
-                        .msg = HintFmt(
-                            "some references of path '%s' could not be realised",
-                            worker.store.printStorePath(storePath)),
-                    }}},
-            };
+            /* If the references are merely not available anywhere, then
+               neither is this path, and the waiter should build instead.
+               Anything worse is a failure in its own right. */
+            bool onlyLackOfSubstituters = std::ranges::all_of(refGoals, [](const GoalPtr & g) {
+                auto * failure = g->buildResult.tryGetFailure();
+                return g->exitCode != ecFailed || (failure && failure->status == BuildResult::Failure::NoSubstituters);
+            });
+            co_return BuildResult{
+                .inner = BuildResult::Failure{{
+                    .status = onlyLackOfSubstituters ? BuildResult::Failure::NoSubstituters
+                                                     : BuildResult::Failure::DependencyFailed,
+                    .msg = HintFmt(
+                        "some references of path '%s' could not be realised", worker.store.printStorePath(storePath)),
+                }}};
         }
 
         SubstitutionResult res = co_await tryToRun(
@@ -182,10 +178,7 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
             std::move(maintainExpectedDownload),
             maintainExpectedSubstitutions);
         if (res == SubstitutionResult::Ok)
-            co_return Result{
-                ecSuccess,
-                BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}},
-            };
+            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
 
         substituterFailed = substituterFailed || (res == SubstitutionResult::SubstituterFailed);
     }
@@ -204,19 +197,21 @@ PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress
             logError(lastStoresException->info());
     }
 
-    /* Hack: don't indicate failure if there were no substituters.
-       In that case the calling derivation should just do a
-       build. */
-    co_return Result{
-        substituterFailed ? ecFailed : ecNoSubstituters,
-        BuildResult{
-            .inner = BuildResult::Failure{{
-                .status = BuildResult::Failure::NoSubstituters,
-                .msg = HintFmt(
-                    "path '%s' is required, but there is no substituter that can build it",
-                    worker.store.printStorePath(storePath)),
-            }}},
-    };
+    co_return BuildResult{
+        .inner =
+            substituterFailed
+                ? BuildResult::Failure{{
+                      .status = BuildResult::Failure::TransientFailure,
+                      .msg = HintFmt(
+                          "some substituters failed to provide path '%s' (usually happens due to networking issues)",
+                          worker.store.printStorePath(storePath)),
+                  }}
+                : BuildResult::Failure{{
+                      .status = BuildResult::Failure::NoSubstituters,
+                      .msg = HintFmt(
+                          "path '%s' is required, but there is no substituter that can build it",
+                          worker.store.printStorePath(storePath)),
+                  }}};
 }
 
 namespace {

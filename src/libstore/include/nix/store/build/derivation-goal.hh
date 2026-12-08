@@ -77,8 +77,7 @@ private:
     /**
      * The states.
      */
-    Co<ExitCode> init(bool storeDerivation);
-    Co<BuildResult> haveDerivation(bool storeDerivation);
+    Co<BuildResult> init(bool storeDerivation);
 
     /**
      * Return `std::nullopt` if the output is unknown, e.g. un unbuilt

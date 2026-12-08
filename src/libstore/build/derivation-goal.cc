@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "nix/store/build/derivation-goal.hh"
 #include "nix/store/build/drv-output-substitution-goal.hh"
 #include "nix/store/build/derivation-building-goal.hh"
@@ -46,13 +48,7 @@ std::string DerivationGoal::key()
     }.to_string(worker.store);
 }
 
-Goal::Co<Goal::ExitCode> DerivationGoal::init(bool storeDerivation)
-{
-    buildResult = co_await haveDerivation(storeDerivation);
-    co_return buildResult.tryGetSuccess() ? ecSuccess : ecFailed;
-}
-
-Goal::Co<BuildResult> DerivationGoal::haveDerivation(bool storeDerivation)
+Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
 {
     trace("have derivation");
 
@@ -88,6 +84,11 @@ Goal::Co<BuildResult> DerivationGoal::haveDerivation(bool storeDerivation)
 
         Goals waitees;
 
+        /* The substitution goals we waited for, kept to tell afterwards
+           whether any failure of theirs was more than a lack of
+           substituters. */
+        Goals substGoals;
+
         /* We are first going to try to create the invalid output paths
            through substitutes.  If that doesn't work, we'll build
            them. */
@@ -95,14 +96,13 @@ Goal::Co<BuildResult> DerivationGoal::haveDerivation(bool storeDerivation)
             if (!checkResult) {
                 DrvOutput id{drvPath, wantedOutput};
                 auto g = worker.makeDrvOutputSubstitutionGoal(id);
-                waitees.insert(g);
-                co_await await(std::move(waitees));
+                substGoals.insert(g);
+                co_await await(Goals{g});
 
                 if (nrFailed == 0) {
-                    // optimization depending on moved containers being empty afterwards
-                    // NOLINTNEXTLINE(bugprone-use-after-move)
-                    waitees.insert(upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath)));
-                    co_await await(std::move(waitees));
+                    auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath));
+                    substGoals.insert(pathGoal);
+                    co_await await(Goals{pathGoal});
 
                     trace("output path substituted");
 
@@ -113,10 +113,12 @@ Goal::Co<BuildResult> DerivationGoal::haveDerivation(bool storeDerivation)
                 }
             } else {
                 auto * cap = getDerivationCA(*drv);
-                waitees.insert(upcast_goal(worker.makePathSubstitutionGoal(
+                auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(
                     checkResult->first.outPath,
                     buildMode == bmRepair ? Repair : NoRepair,
-                    cap ? std::optional{*cap} : std::nullopt)));
+                    cap ? std::optional{*cap} : std::nullopt));
+                substGoals.insert(pathGoal);
+                waitees.insert(pathGoal);
             }
         }
 
@@ -128,14 +130,19 @@ Goal::Co<BuildResult> DerivationGoal::haveDerivation(bool storeDerivation)
 
         assert(!type(*drv).isImpure());
 
-        if (nrFailed > 0 && nrFailed > nrNoSubstituters && !worker.settings.tryFallback) {
+        bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
+            auto * failure = g->buildResult.tryGetFailure();
+            return g->exitCode == ecFailed && !(failure && failure->status == BuildResult::Failure::NoSubstituters);
+        });
+
+        if (substituterFailed && !worker.settings.tryFallback) {
             co_return failure(BuildError(
                 BuildResult::Failure::TransientFailure,
                 "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
                 worker.store.printStorePath(drvPath)));
         }
 
-        nrFailed = nrNoSubstituters = 0;
+        nrFailed = 0;
 
         checkResult = checkPathValidity();
 
