@@ -53,8 +53,6 @@ private:
      */
     StorePath drvPath;
 
-    std::unique_ptr<Activity> act;
-
     std::string key() override;
 
     using InputsGoalMap = std::map<ref<const SingleDerivedPath>, GoalPtr, RefDeepComparator>;
