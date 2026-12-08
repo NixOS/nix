@@ -1,11 +1,8 @@
+#include "substituters.hh"
 
 #include "nix/store/build/drv-output-substitution-goal.hh"
 #include "nix/store/build/worker.hh"
-#include "nix/store/worker-settings.hh"
 #include "nix/util/callback.hh"
-
-#include <exception>
-#include <utility>
 
 namespace nix {
 
@@ -26,47 +23,30 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
         co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
     }
 
-    auto & subs = worker.getSubstituters();
+    auto search = co_await findFromSubstituters<std::shared_ptr<const UnkeyedRealisation>>(
+        worker, worker.getSubstituters(), [&](ref<Store> sub) -> Co<std::shared_ptr<const UnkeyedRealisation>> {
+            trace("trying next substituter");
 
-    bool substituterFailed = false;
-    /* Kept as an `std::exception_ptr`, not an `Error`, so that it is
-       rethrown with its own type. */
-    std::exception_ptr lastStoresException;
-
-    auto logLastStoresException = [&] {
-        try {
-            std::rethrow_exception(std::exchange(lastStoresException, nullptr));
-        } catch (Error & e) {
-            logError(e.info());
-        }
-    };
-
-    for (const auto & sub : subs) {
-        trace("trying next substituter");
-        if (lastStoresException)
-            logLastStoresException();
-
-        try {
-            outputInfo = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(
+            auto info = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(
                 [sub, id = this->id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
-        } catch (Error &) {
-            lastStoresException = std::current_exception();
-            substituterFailed = true;
-            continue;
-        }
 
-        if (!outputInfo)
-            continue;
+            if (!info)
+                co_return nullptr;
 
-        if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{*outputInfo, this->id})) {
-            warn(
-                "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
-                this->id.render(worker.store),
-                worker.store.printStorePath(outputInfo->outPath),
-                sub->config.getHumanReadableURI());
-            continue;
-        }
+            if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{*info, this->id})) {
+                warn(
+                    "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
+                    this->id.render(worker.store),
+                    worker.store.printStorePath(info->outPath),
+                    sub->config.getHumanReadableURI());
+                co_return nullptr;
+            }
 
+            co_return info;
+        });
+
+    if (search.found) {
+        outputInfo = std::move(search.found);
         trace("finished");
         co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
     }
@@ -76,19 +56,14 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
     debug(
         "derivation output '%s' is required, but there is no substituter that can provide it", id.render(worker.store));
 
-    if (substituterFailed) {
+    if (search.someFailed) {
         worker.failedSubstitutions++;
         worker.updateProgress();
-    }
-    if (lastStoresException) {
-        if (!worker.settings.tryFallback)
-            std::rethrow_exception(lastStoresException);
-        logLastStoresException();
     }
 
     co_return BuildResult{
         .inner =
-            substituterFailed
+            search.someFailed
                 ? BuildResult::Failure{{
                       .status = BuildResult::Failure::TransientFailure,
                       .msg = HintFmt(
