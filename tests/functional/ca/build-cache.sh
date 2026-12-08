@@ -30,17 +30,17 @@ copyAttr () {
     # Build the outputs first so all NARs are in the store.
     nix-build "./content-addressed.nix" -A "$derivationPath" --arg seed "$seedValue" --no-out-link
 
-    # TODO: we shouldn't need to copy the entire build closure like this.
-    # After #11928, it should be fine to use a realization referring to an
-    # output that is not uploaded. But until then, it isn't, so we need to
-    # make sure the intermediate shallow realizations have intermediate objects with them,
-    nix --extra-experimental-features nix-command copy --to "file://$cacheDir" --all --no-require-sigs
+    # The output itself, and the build trace entries obtaining it goes
+    # through. The objects along the way are not needed.
     nix copy --to "file://$cacheDir" "${args[@]}"
 }
 
 testRemoteCacheFor () {
     local derivationPath=$1
     clearBinaryCache
+    # Also forget what the cache had before, or `nix copy` skips paths that
+    # are not actually in the cleared cache.
+    clearCacheCache
     copyAttr "$derivationPath" 1
     clearStore
     # Check nothing gets built.
