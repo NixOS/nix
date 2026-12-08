@@ -314,7 +314,8 @@ public:
         ref<const Derivation> drv,
         const OutputName & wantedOutput,
         BuildMode buildMode,
-        bool storeDerivation);
+        bool storeDerivation,
+        std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
 
     /**
      * @ref DerivationResolutionGoal "derivation resolution goal"

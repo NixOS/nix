@@ -112,8 +112,11 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
         co_return BuildResult{.inner = dependenciesFailed(worker.store, drvPath, drv, nrFailed)};
     }
 
-    if (shouldResolve(drv))
-        resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
+    for (auto & [input, goal] : inputGoals)
+        if (goal->outputPath)
+            inputOrigins.insert_or_assign(*goal->outputPath, input);
+
+    resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
     co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
 }
 

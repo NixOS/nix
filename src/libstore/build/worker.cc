@@ -84,7 +84,8 @@ std::shared_ptr<DerivationGoal> Worker::makeDerivationGoal(
     ref<const Derivation> drv,
     const OutputName & wantedOutput,
     BuildMode buildMode,
-    bool storeDerivation)
+    bool storeDerivation,
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
     return initGoalIfNeeded(
         derivationGoals[drvPath][wantedOutput],
@@ -93,7 +94,8 @@ std::shared_ptr<DerivationGoal> Worker::makeDerivationGoal(
         wantedOutput,
         *this,
         buildMode,
-        storeDerivation);
+        storeDerivation,
+        std::move(inputOrigins));
 }
 
 std::shared_ptr<DerivationResolutionGoal>
