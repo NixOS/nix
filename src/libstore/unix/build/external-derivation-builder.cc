@@ -36,7 +36,7 @@ struct ExternalDerivationBuilder : UnixDerivationBuilderImpl
         createDir(tmpDir, 0700);
     }
 
-    void startChild() override
+    void startChild(Descriptor builderOut) override
     {
         if (drvOptions.getRequiredSystemFeatures(drv).count("recursive-nix"))
             throw Error("'recursive-nix' is not supported yet by external derivation builders");
@@ -83,7 +83,7 @@ struct ExternalDerivationBuilder : UnixDerivationBuilderImpl
         writeFile(jsonFile, json.dump());
 
         pid = startProcess([&]() {
-            openSlave();
+            openSlave(builderOut);
             try {
                 commonChildInit();
 

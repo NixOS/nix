@@ -87,6 +87,7 @@ sources = files(
   'topo-sort.cc',
   'url.cc',
   'util.cc',
+  'with-top.cc',
   'xml-writer.cc',
 )
 

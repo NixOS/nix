@@ -257,6 +257,8 @@ else
   subdir('unix')
 endif
 
+subdir('async')
+
 subdir('nix-meson-build-support/export-all-symbols')
 subdir('nix-meson-build-support/windows-version')
 

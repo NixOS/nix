@@ -126,8 +126,6 @@ bool UnixDerivationBuilderImpl::killChild()
         killSandbox(true);
 
         pid.wait();
-
-        miscMethods->childTerminated();
     }
     return ret;
 }
@@ -144,12 +142,6 @@ BuilderExit UnixDerivationBuilderImpl::unprepareBuild()
 
     buildResult.timesBuilt++;
     buildResult.stopTime = time(nullptr);
-
-    /* So the child is gone now. */
-    miscMethods->childTerminated();
-
-    /* Close the read side of the logger pipe. */
-    builderOut.close();
 
     /* Close the log file. */
     miscMethods->closeLogFile();
@@ -246,7 +238,7 @@ static void checkNotWorldWritable(std::filesystem::path path)
     return;
 }
 
-std::optional<Descriptor> UnixDerivationBuilderImpl::startBuild()
+std::optional<AutoCloseFD> UnixDerivationBuilderImpl::startBuild()
 {
     if (useBuildUsers(localSettings)) {
         if (!buildUser)
@@ -370,7 +362,7 @@ std::optional<Descriptor> UnixDerivationBuilderImpl::startBuild()
     miscMethods->openLogFile();
 
     /* Create a pseudoterminal to get the output of the builder. */
-    builderOut = posix_openpt(O_RDWR | O_NOCTTY);
+    AutoCloseFD builderOut = posix_openpt(O_RDWR | O_NOCTTY);
     if (!builderOut)
         throw SysError("opening pseudoterminal master");
 
@@ -394,13 +386,13 @@ std::optional<Descriptor> UnixDerivationBuilderImpl::startBuild()
     buildResult.startTime = time(nullptr);
 
     /* Start a child process to build the derivation. */
-    startChild();
+    startChild(builderOut.get());
 
     pid.setSeparatePG(true);
 
-    processSandboxSetupMessages();
+    processSandboxSetupMessages(builderOut.get());
 
-    return builderOut.get();
+    return builderOut;
 }
 
 PathsInChroot UnixDerivationBuilderImpl::getPathsInSandbox()
@@ -484,25 +476,25 @@ void UnixDerivationBuilderImpl::prepareSandbox()
         throw Error("feature 'uid-range' is not supported on this platform");
 }
 
-void UnixDerivationBuilderImpl::openSlave()
+void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
 {
-    std::string slaveName = getPtsName(builderOut.get());
+    std::string slaveName = getPtsName(builderOut);
 
-    AutoCloseFD builderOut = open(slaveName.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
-    if (!builderOut)
+    AutoCloseFD slave = open(slaveName.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (!slave)
         throw SysError("opening pseudoterminal slave");
 
     // Put the pt into raw mode to prevent \n -> \r\n translation.
     struct termios term;
-    if (tcgetattr(builderOut.get(), &term))
+    if (tcgetattr(slave.get(), &term))
         throw SysError("getting pseudoterminal attributes");
 
     cfmakeraw(&term);
 
-    if (tcsetattr(builderOut.get(), TCSANOW, &term))
+    if (tcsetattr(slave.get(), TCSANOW, &term))
         throw SysError("putting pseudoterminal into raw mode");
 
-    if (dup2(builderOut.get(), STDERR_FILENO) == -1)
+    if (dup2(slave.get(), STDERR_FILENO) == -1)
         throw SysError("cannot pipe standard error into log file");
 }
 
@@ -532,7 +524,7 @@ std::optional<AwsCredentials> UnixDerivationBuilderImpl::preResolveAwsCredential
 }
 #endif
 
-void UnixDerivationBuilderImpl::startChild()
+void UnixDerivationBuilderImpl::startChild(Descriptor builderOut)
 {
     RunChildArgs args{
 #if NIX_WITH_AWS_AUTH
@@ -540,19 +532,19 @@ void UnixDerivationBuilderImpl::startChild()
 #endif
     };
 
-    pid = startProcess([this, args = std::move(args)]() {
-        openSlave();
+    pid = startProcess([this, builderOut, args = std::move(args)]() {
+        openSlave(builderOut);
         runChild(std::move(args));
     });
 }
 
-void UnixDerivationBuilderImpl::processSandboxSetupMessages()
+void UnixDerivationBuilderImpl::processSandboxSetupMessages(Descriptor builderOut)
 {
     std::vector<std::string> msgs;
     while (true) {
         std::string msg = [&]() {
             try {
-                return readLine(builderOut.get());
+                return readLine(builderOut);
             } catch (Error & e) {
                 auto status = pid != unix::INVALID_PID ? pid.wait() : 0;
                 e.addTrace(
@@ -567,7 +559,7 @@ void UnixDerivationBuilderImpl::processSandboxSetupMessages()
         if (msg.substr(0, 1) == "\2")
             break;
         if (msg.substr(0, 1) == "\1") {
-            FdSource source(builderOut.get());
+            FdSource source(builderOut);
             auto ex = readError(source);
             ex.addTrace({}, "while setting up the build environment");
             throw std::move(ex);

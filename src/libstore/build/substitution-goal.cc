@@ -1,4 +1,3 @@
-#include "goal-impl.hh"
 
 #include "nix/store/build/worker.hh"
 #include "nix/store/build/substitution-goal.hh"
@@ -23,10 +22,7 @@ PathSubstitutionGoal::PathSubstitutionGoal(
     maintainExpectedSubstitutions = std::make_unique<MaintainCount<uint64_t>>(worker.expectedSubstitutions);
 }
 
-PathSubstitutionGoal::~PathSubstitutionGoal()
-{
-    cleanup();
-}
+PathSubstitutionGoal::~PathSubstitutionGoal() {}
 
 Goal::Co<Goal::ExitCode> PathSubstitutionGoal::init()
 {
@@ -65,8 +61,6 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
             lastStoresException.reset();
         }
 
-        cleanup();
-
         /* The path the substituter refers to the path as. This will be
          * different when the stores have different names. */
         std::optional<StorePath> subPath;
@@ -84,7 +78,7 @@ Goal::Co<PathSubstitutionGoal::Result> PathSubstitutionGoal::substitute()
         }
 
         try {
-            info = co_await AsyncCallback<ref<const ValidPathInfo>>(
+            info = co_await callbackToAwaitable<ref<const ValidPathInfo>>(
                 [sub, path = subPath.value_or(storePath)](auto cb) { sub->queryPathInfo(path, std::move(cb)); });
         } catch (InvalidPath &) {
             continue;
@@ -209,96 +203,39 @@ PathSubstitutionGoal::tryToRun(StorePath subPath, nix::ref<Store> sub, std::shar
             }
         }
 
-    co_await yield();
-
     trace("trying to run");
 
     /* Make sure that we are allowed to start a substitution.  Note that even
        if maxSubstitutionJobs == 0, we still allow a substituter to run. This
        prevents infinite waiting. */
-    while (worker.getNrSubstitutions() >= std::max(1U, (unsigned int) worker.settings.maxSubstitutionJobs)) {
-        co_await waitForBuildSlot();
-    }
+    auto slot = co_await worker.substitutionSemaphore.asyncAcquire();
 
     auto maintainRunningSubstitutions = std::make_unique<MaintainCount<uint64_t>>(worker.runningSubstitutions);
     worker.updateProgress();
 
-    auto promise = std::promise<void>();
-    auto future = promise.get_future();
-
-    /* Be careful with ownership. cleanup() doesn't signal the worker thread
-       to cleanly shutdown, so the worker can die while the thread is still
-       running. That's why we use weak_ptr for everything that is owned by the
-       Worker. */
-    thr = std::thread([weakGoal = weak_from_this(),
-                       promise = std::move(promise),
-                       subPath,
-                       storePath = storePath,
-                       repair = repair,
-                       sub,
-                       maybeWaker = worker.getCrossThreadWaker(),
-                       maybeWorkerStore = worker.store.weak_from_this()]() mutable {
-        try {
-            ReceiveInterrupts receiveInterrupts;
-
-            /* The Worker might have died while we were starting up. */
-            auto workerStore = maybeWorkerStore.lock();
-            if (!workerStore)
-                return;
-
+    try {
+        co_await runBlocking(worker.getSubstitutionThreadPool(), [this, subPath, sub] {
             Activity act(
                 *logger,
                 actSubstitute,
                 std::to_array<Logger::Field>(
-                    {workerStore->printStorePath(storePath), sub->config.getHumanReadableURI()}));
+                    {worker.store.printStorePath(storePath), sub->config.getHumanReadableURI()}));
             PushActivity pact(act.id);
-
-            copyStorePath(*sub, *workerStore, subPath, repair, sub->config.isTrusted ? NoCheckSigs : CheckSigs);
-
-            promise.set_value();
-        } catch (...) {
-            promise.set_exception(std::current_exception());
-        }
-
-        /* The Worker might have already died (and the waker with it) by the
-           time we finished. N.B. if enqueueing to the waker throws, we better
-           std::terminate, since something has gone very wrong. This intentionally
-           lets the thread crash on exceptions for that reason. */
-        if (auto waker = maybeWaker.lock())
-            waker->enqueue(weakGoal);
-    });
-
-    /* Use up the substitution slot. */
-    worker.childStarted(shared_from_this(), /*channels=*/{}, /*inBuildSlot=*/true, /*respectTimeouts=*/false);
-    /* Suspend until the thread finishes. */
-    co_await waitUntilWoken();
+            copyStorePath(*sub, worker.store, subPath, repair, sub->config.isTrusted ? NoCheckSigs : CheckSigs);
+        });
+    } catch (SubstituteGone & sg) {
+        /* Missing NARs are expected when they've been garbage collected.
+           This is not a failure, so log as a warning instead of an error. */
+        logWarning({.msg = sg.info().msg});
+        co_return SubstitutionResult::SubstituteGone;
+    } catch (std::exception & e) {
+        if (isInterruptionException(std::current_exception()))
+            throw;
+        printError(e.what());
+        co_return SubstitutionResult::SubstituterFailed;
+    }
 
     trace("substitute finished");
-
-    thr.join();
-    worker.childTerminated(this);
-
-    try {
-        future.get();
-    } catch (std::exception & e) {
-        /* Cause the parent build to fail unless --fallback is given,
-           or the substitute has disappeared. The latter case behaves
-           the same as the substitute never having existed in the
-           first place. */
-        try {
-            throw;
-        } catch (SubstituteGone & sg) {
-            /* Missing NARs are expected when they've been garbage collected.
-               This is not a failure, so log as a warning instead of an error. */
-            logWarning({.msg = sg.info().msg});
-            co_return SubstitutionResult::SubstituteGone;
-        } catch (...) {
-            printError(e.what());
-            co_return SubstitutionResult::SubstituterFailed;
-        }
-
-        unreachable();
-    }
 
     worker.markContentsGood(storePath);
 
@@ -322,19 +259,6 @@ PathSubstitutionGoal::tryToRun(StorePath subPath, nix::ref<Store> sub, std::shar
     worker.updateProgress();
 
     co_return SubstitutionResult::Ok;
-}
-
-void PathSubstitutionGoal::cleanup()
-{
-    try {
-        if (thr.joinable()) {
-            // FIXME: signal worker thread to quit.
-            thr.join();
-            worker.childTerminated(this, JobCategory::Substitution);
-        }
-    } catch (...) {
-        ignoreExceptionInDestructor();
-    }
 }
 
 } // namespace nix

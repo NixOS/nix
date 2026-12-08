@@ -1,8 +1,8 @@
 #pragma once
 ///@file
 
+#include "nix/util/async/util.hh"
 #include "nix/util/callback.hh"
-#include "nix/util/ref.hh"
 #include "nix/util/signals.hh"
 
 #include <boost/asio/co_spawn.hpp>
@@ -10,13 +10,34 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/use_awaitable.hpp>
+#include <boost/asio/deferred.hpp>
 #include <boost/asio/associated_cancellation_slot.hpp>
+#include <boost/asio/this_coro.hpp>
+#include <boost/asio/error.hpp>
+#include <boost/system/system_error.hpp>
+#include <boost/asio/as_tuple.hpp>
 
+#include <boost/asio/experimental/parallel_group.hpp>
+
+#include <atomic>
 #include <concepts>
+#include <memory>
+#include <type_traits>
+#include <utility>
+#include <algorithm>
+#include <ranges>
 
 namespace nix {
 
-namespace asio = boost::asio;
+namespace asio {
+
+/* Re-export in our namespace for ease of use. When this inevitably gets changed in boost
+   we can apply compat shims/version-dependent ifdefs easily in one place. */
+using experimental::make_parallel_group;
+using experimental::wait_for_all;
+using experimental::wait_for_one;
+
+} // namespace asio
 
 template<typename T, std::invocable<Callback<T>> F, typename CompletionToken>
 auto callbackToAwaitable(F && initiate, CompletionToken && token)
@@ -37,7 +58,8 @@ auto callbackToAwaitable(F && initiate, CompletionToken && token)
                         return; /* Gracefully die. */
                     /* Doesn't need to be kept alive for get_future() since it shares the ownership. */
                     std::promise<T> p;
-                    p.set_exception(std::make_exception_ptr(Interrupted("interrupted by user")));
+                    p.set_exception(
+                        std::make_exception_ptr(boost::system::system_error(asio::error::operation_aborted)));
                     asio::post(executor, [h, fut = p.get_future()]() mutable { std::move (*h)(std::move(fut)); });
                 });
             }
@@ -87,36 +109,56 @@ asio::awaitable<T> callbackToAwaitable(F && initiate)
     co_return fut.get();
 }
 
+/**
+ * Run the blocking function @p f on @p executor (meant to be a thread pool,
+ * not the executor the awaiting coroutine runs on), resuming the awaiting
+ * coroutine with its result.
+ *
+ * Cancelling the awaiting coroutine makes @ref nix::isInterrupted() true on the
+ * thread running @p f, so that its @ref nix::checkInterrupt() calls throw: the
+ * interrupt mechanism is the cancellation token for blocking code, until
+ * that code is asynchronous itself (see @ref ScopedInterruptCheck).
+ */
+template<typename Executor, typename F>
+asio::awaitable<std::invoke_result_t<F>> runBlocking(Executor && executor, F f)
+{
+    using R = std::invoke_result_t<F>;
+    co_return co_await asio::co_spawn(
+        std::forward<Executor>(executor),
+        [f = std::move(f)]() mutable -> asio::awaitable<R> {
+            auto cancelled = std::make_shared<std::atomic<bool>>(false);
+            auto cs = co_await asio::this_coro::cancellation_state;
+            if (cs.cancelled() != asio::cancellation_type::none)
+                throw boost::system::system_error(asio::error::operation_aborted);
+            if (auto slot = cs.slot(); slot.is_connected())
+                slot.assign(
+                    [cancelled](asio::cancellation_type) { cancelled->store(true, std::memory_order_relaxed); });
+            ScopedInterruptCheck check([cancelled] { return cancelled->load(std::memory_order_relaxed); });
+            co_return f();
+        },
+        asio::use_awaitable);
+}
+
 template<typename Range, typename F>
 asio::awaitable<void> forEachAsync(Range && range, const F & f)
 {
-    /* This code only runs on a strand - we don't do multithreaded executors, so
-       no need for synchronisation. */
     auto pending = std::ranges::size(range);
     if (pending == 0)
         co_return;
     else if (pending == 1)
         co_return co_await f(*range.begin());
 
-    auto executor = co_await asio::this_coro::executor;
-    std::exception_ptr err;
+    auto ex = co_await asio::this_coro::executor;
+    auto ops = std::ranges::views::transform(
+                   std::forward<Range>(range),
+                   [&ex, &f](const auto & val) { return asio::co_spawn(ex, f(val), asio::deferred); })
+               | std::ranges::to<std::vector>();
 
-    /* TODO: Handle cancellation on first error. Not very useful for now since we
-       do all-or-nothing cancellation typically. */
-    co_await asio::async_initiate<decltype(asio::use_awaitable), void(std::exception_ptr)>(
-        [&](auto handler) {
-            auto h = std::make_shared<decltype(handler)>(std::move(handler));
-            for (auto && elt : std::forward<Range>(range)) {
-                asio::co_spawn(executor, f(elt), [executor, h, &err, &pending](std::exception_ptr ex) {
-                    if (ex && !err)
-                        err = ex;
-                    if (--pending == 0)
-                        /* Post the coroutine resumption to the executor. */
-                        asio::post(executor, [h = std::move(h), &err]() mutable { std::move (*h)(err); });
-                });
-            }
-        },
-        asio::use_awaitable);
+    auto [order, exs] =
+        co_await asio::make_parallel_group(std::move(ops)).async_wait(asio::wait_for_all(), asio::use_awaitable);
+    for (std::size_t i : order)
+        if (std::exception_ptr err = exs[i])
+            std::rethrow_exception(err);
 }
 
 } // namespace nix

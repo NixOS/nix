@@ -4,9 +4,6 @@
 #include "nix/store/build/worker.hh"
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
-#include <coroutine>
-#include <future>
-#include <source_location>
 
 namespace nix {
 
@@ -21,11 +18,6 @@ class PathSubstitutionGoal : public Goal
      * Whether to try to repair a valid path.
      */
     RepairFlag repair;
-
-    /**
-     * The substituter thread.
-     */
-    std::thread thr;
 
     std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedSubstitutions, maintainRunningSubstitutions,
         maintainExpectedNar, maintainExpectedDownload;
@@ -69,9 +61,6 @@ public:
      * The states.
      */
     Co<ExitCode> init();
-
-    /* Called by destructor, can't be overridden */
-    void cleanup() override final;
 
     JobCategory jobCategory() const override
     {

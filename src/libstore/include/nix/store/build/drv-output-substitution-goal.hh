@@ -1,13 +1,9 @@
 #pragma once
 ///@file
 
-#include <thread>
-#include <future>
-
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
 #include "nix/store/realisation.hh"
-#include "nix/util/muxable-pipe.hh"
 
 namespace nix {
 
