@@ -74,6 +74,16 @@ void Goal::finish(std::exception_ptr ex, ExitCode result)
             (std::move(completionHandler))(boost::system::error_code{});
         });
 
+    /* Only now let go of what other goals may be waiting for, and behind
+       the notifications just posted: by the time the next goal in line is
+       granted it, it has been told of our outcome, and if that was a
+       failure without `--keep-going`, has been cancelled, so that its
+       pending acquisition is no longer there to be granted anything. */
+    asio::post(worker.ex, [finalizers = std::move(finalizers)]() mutable {
+        for (auto & f : finalizers)
+            f();
+    });
+
     /* Clean up the weak pointer. */
     worker.removeGoal(shared_from_this());
 }
@@ -90,14 +100,27 @@ Goal::Co<void> Goal::join(GoalPtr goal)
 
     ++goal->numWaiters;
 
-    Finally cleanup([&goal]() {
+    /* Stop waiting for the goal. The last waiter to leave while the goal is
+       still running cancels it, as nothing needs it any more. Done from
+       our cancellation handler too, right when cancellation is emitted
+       rather than when this coroutine next runs: the goal must count as
+       cancelled before anything already posted gets to run, such as
+       the semaphore handing it the build slot its failed sibling just
+       released. Emitting here is safe, since cancelling an operation
+       only schedules its completion; nothing resumes inline. */
+    auto left = std::make_shared<bool>(false);
+    auto leave = [goal, left]() {
+        if (std::exchange(*left, true))
+            return;
         if (--goal->numWaiters == 0 && !goal->exitCode && !goal->error) {
             /* Erase if from the scheduler entirely now, since it's no longer needed
                by anything. */
             goal->worker.removeGoal(goal);
             goal->cancelSignal.emit(asio::cancellation_type::terminal);
         }
-    });
+    };
+
+    Finally onExit(leave);
 
     auto cs = co_await asio::this_coro::cancellation_state;
     if (cs.cancelled() != asio::cancellation_type::none)
@@ -119,7 +142,8 @@ Goal::Co<void> Goal::join(GoalPtr goal)
             });
 
             if (slot.is_connected())
-                slot.assign([state, ex = goal->worker.ex](asio::cancellation_type) {
+                slot.assign([state, leave, ex = goal->worker.ex](asio::cancellation_type) {
+                    leave();
                     if (auto h = std::exchange(*state, std::nullopt))
                         asio::post(ex, [h = std::move(*h)]() mutable {
                             std::move(h)(boost::system::error_code(asio::error::operation_aborted));

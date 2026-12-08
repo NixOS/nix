@@ -7,6 +7,8 @@
 
 #include <boost/compat/move_only_function.hpp>
 
+#include <vector>
+
 namespace nix {
 
 class TimedOut final : public CloneableError<TimedOut, BuildError>
@@ -121,6 +123,12 @@ private:
     std::size_t numWaiters = 0;
 
     /**
+     * Run once the goal has finished and its waiters have been notified;
+     * see @ref addFinalizer.
+     */
+    std::vector<boost::compat::move_only_function<void()>> finalizers;
+
+    /**
      * Whether the top-level coroutine has been "co_spawned".
      */
     bool spawned = false;
@@ -198,6 +206,21 @@ public:
      * Build result.
      */
     BuildResult buildResult;
+
+    /**
+     * Register something to run only after this goal has finished and
+     * the completions notifying its waiters have run. Typically, the
+     * release of a resource that other goals may be waiting for, such as
+     * a build slot: a coroutine frame is destroyed before @ref finish
+     * gets to run, so a resource dying with the frame would be granted
+     * to the next goal in line before that goal has learnt of our
+     * outcome, and in particular before it has been cancelled if our
+     * outcome was a failure without `--keep-going`.
+     */
+    void addFinalizer(boost::compat::move_only_function<void()> f)
+    {
+        finalizers.push_back(std::move(f));
+    }
 
 protected:
     /**

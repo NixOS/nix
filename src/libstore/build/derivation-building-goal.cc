@@ -596,6 +596,11 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
     /* A local build slot, kept across retries of the loop below so that
        waiting for one does not turn into a livelock with other goals. */
     std::optional<AsyncSemaphore::Handle> buildSlot;
+    /* Not to be released with this frame, though; see `addFinalizer`. */
+    Finally keepSlot([&]() {
+        if (buildSlot)
+            addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
+    });
 
     auto acquireResources = [&](PathLocks & outputLocks) -> Goal::Co<bool> {
         trace("trying to build");
