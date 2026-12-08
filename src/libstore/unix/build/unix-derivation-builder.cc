@@ -238,14 +238,14 @@ static void checkNotWorldWritable(std::filesystem::path path)
     return;
 }
 
-std::optional<AutoCloseFD> UnixDerivationBuilderImpl::startBuild()
+AutoCloseFD UnixDerivationBuilderImpl::startBuild()
 {
     if (useBuildUsers(localSettings)) {
         if (!buildUser)
             buildUser = getBuildUser();
 
         if (!buildUser)
-            return std::nullopt;
+            return {};
     }
 
     /* Make sure that no other processes are executing under the

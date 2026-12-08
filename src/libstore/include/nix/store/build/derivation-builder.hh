@@ -192,19 +192,19 @@ public:
      * started.
      *
      * @returns where the builder's standard output/error is read from
-     * if successful, `std::nullopt` if we could not acquire a build
+     * if successful, an empty descriptor if we could not acquire a build
      * user. In that case, the caller must wait and then try again.
      *
      * The caller owns the descriptor, and is the one to close it. On
      * Unix it is the master side of a pseudoterminal; on Windows the
      * read side of an overlapped pipe. Either way it can be read
-     * asynchronously (see `ChildStream` in the building goal).
+     * asynchronously (see `AutoCloseStreamFD`).
      *
      * @note "success" just means that we were able to set up the environment
      * and start the build. The builder could have immediately exited with
      * failure, and that would still be considered a successful start.
      */
-    virtual std::optional<AutoCloseFD> startBuild() = 0;
+    virtual AutoCloseFD startBuild() = 0;
 
     /**
      * Tear down build environment after the builder exits (either on

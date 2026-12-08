@@ -1206,7 +1206,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
             continue;
         }
 
-        builderOut = *builderOutFd;
+        builderOut = builderOutFd;
 
         break;
     }

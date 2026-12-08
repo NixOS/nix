@@ -137,7 +137,7 @@ public:
 
     /* --- DerivationBuilder --- */
 
-    std::optional<AutoCloseFD> startBuild() override;
+    AutoCloseFD startBuild() override;
     BuilderExit unprepareBuild() override;
 
     void cleanupBuild(bool force) override
@@ -326,7 +326,7 @@ void WindowsDerivationBuilderImpl::spawnBuilder(windows::AsyncPipe & builderPipe
     builderPipe.writeSide.close();
 }
 
-std::optional<AutoCloseFD> WindowsDerivationBuilderImpl::startBuild()
+AutoCloseFD WindowsDerivationBuilderImpl::startBuild()
 {
     /* There are no build users to contend over, so this never has to ask the
        caller to retry. */
