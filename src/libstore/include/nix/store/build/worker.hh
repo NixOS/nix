@@ -107,6 +107,11 @@ public:
     {
         return channel.ready();
     }
+
+    void cancel()
+    {
+        channel.cancel();
+    }
 };
 
 /* Forward definition. */

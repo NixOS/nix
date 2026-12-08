@@ -196,8 +196,14 @@ void Worker::run(const Goals & _topGoals)
     std::exception_ptr runError;
     asio::cancellation_signal interrupted;
 
-    auto callback = createInterruptCallback(
-        [&]() { asio::post(ex, [&interrupted] { interrupted.emit(asio::cancellation_type::terminal); }); });
+    auto callback = createInterruptCallback([&]() {
+        asio::post(ex, [&interrupted, this] {
+            interrupted.emit(asio::cancellation_type::terminal);
+            /* No new builds are expected. */
+            buildSemaphore.cancel();
+            substitutionSemaphore.cancel();
+        });
+    });
 
     /* Periodically give the local store a chance to collect garbage while
        builds are running (see `min-free`). Stops once the top-level goals

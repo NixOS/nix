@@ -3,6 +3,7 @@
 
 #include <boost/system/system_error.hpp>
 #include <boost/asio/error.hpp>
+#include <boost/asio/experimental/channel_error.hpp>
 
 #include <exception>
 
@@ -12,7 +13,7 @@ bool isCancellationException(std::exception_ptr ex) noexcept
 try {
     std::rethrow_exception(ex);
 } catch (const boost::system::system_error & e) {
-    return e.code() == asio::error::operation_aborted;
+    return e.code() == asio::error::operation_aborted || e.code() == asio::channel_errc::channel_cancelled;
 } catch (...) {
     return false;
 }
@@ -25,7 +26,7 @@ try {
 } catch (const Cancelled &) {
     return true;
 } catch (const boost::system::system_error & e) {
-    return e.code() == asio::error::operation_aborted;
+    return e.code() == asio::error::operation_aborted || e.code() == asio::channel_errc::channel_cancelled;
 } catch (...) {
     return false;
 }
