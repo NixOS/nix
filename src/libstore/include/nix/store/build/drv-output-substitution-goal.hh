@@ -40,11 +40,6 @@ public:
     Co<BuildResult> init();
 
     std::string key() override;
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Substitution;
-    };
 };
 
 } // namespace nix

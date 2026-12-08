@@ -117,11 +117,6 @@ private:
     std::pair<bool, SingleDrvOutputs> checkPathValidity(std::map<std::string, InitialOutput> & initialOutputs);
 
     BuildError fixupBuilderFailureErrorMessage(BuilderFailureError msg, BuildLog & buildLog);
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Build;
-    };
 };
 
 } // namespace nix

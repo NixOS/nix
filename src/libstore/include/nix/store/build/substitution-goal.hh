@@ -38,11 +38,6 @@ public:
     {
         return storePath;
     }
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Substitution;
-    };
 };
 
 } // namespace nix

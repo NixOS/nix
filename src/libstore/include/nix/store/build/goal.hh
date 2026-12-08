@@ -49,33 +49,6 @@ typedef std::set<WeakGoalPtr, std::owner_less<WeakGoalPtr>> WeakGoals;
  */
 typedef std::map<StorePath, WeakGoalPtr> WeakGoalMap;
 
-/**
- * Used as a hint to the worker on how to schedule a particular goal. For example,
- * builds are typically CPU- and memory-bound, while substitutions are I/O bound.
- * Using this information, the worker might decide to schedule more or fewer goals
- * of each category in parallel.
- */
-enum struct JobCategory {
-    /**
-     * A build of a derivation; it will use CPU and disk resources.
-     */
-    Build,
-    /**
-     * A substitution an arbitrary store object; it will use network resources.
-     */
-    Substitution,
-    /**
-     * A goal that does no "real" work by itself, and just exists to depend on
-     * other goals which *do* do real work. These goals therefore are not
-     * limited.
-     *
-     * These goals cannot infinitely create themselves, so there is no risk of
-     * a "fork bomb" type situation (which would be a problem even though the
-     * goal do no real work) either.
-     */
-    Administration,
-};
-
 struct Goal : public std::enable_shared_from_this<Goal>
 {
 public:
@@ -285,12 +258,6 @@ public:
             return *cachedKey;
         return *(cachedKey = key());
     }
-
-    /**
-     * @brief Hint for the scheduler, which concurrency limit applies.
-     * @see JobCategory
-     */
-    virtual JobCategory jobCategory() const = 0;
 
 protected:
     /**
