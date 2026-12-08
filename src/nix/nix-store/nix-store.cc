@@ -22,6 +22,7 @@
 #include "nix/store/gc-store.hh"
 #include "nix/store/build.hh"
 #include "nix/util/logging.hh"
+#include "nix/util/signals.hh"
 
 #include "dotgraph.hh"
 #include "graphml.hh"
@@ -307,6 +308,7 @@ static void opQuery(Strings opFlags, Strings opArgs)
     enum QueryType {
         qOutputs,
         qRequisites,
+        qRebuildClosure,
         qReferences,
         qReferrers,
         qReferrersClosure,
@@ -334,6 +336,8 @@ static void opQuery(Strings opFlags, Strings opArgs)
             query = qOutputs;
         else if (i == "--requisites" || i == "-R")
             query = qRequisites;
+        else if (i == "--rebuild-closure")
+            query = qRebuildClosure;
         else if (i == "--references")
             query = qReferences;
         else if (i == "--referrers" || i == "--referers")
@@ -389,6 +393,41 @@ static void opQuery(Strings opFlags, Strings opArgs)
             for (auto & outputPath : outputs)
                 std::cout << fmt("%1%\n", store->printStorePath(outputPath));
         }
+        break;
+    }
+
+    case qRebuildClosure: {
+        if (useOutput || forceRealise || includeOutputs)
+            throw UsageError(
+                "--rebuild-closure cannot be combined with --use-output, --force-realise or --include-outputs");
+
+        std::vector<StorePath> pending;
+        for (const auto & arg : opArgs) {
+            auto path = store->followLinksToStorePath(arg);
+            if (!path.isDerivation())
+                throw UsageError("--rebuild-closure expects a derivation path, got '%s'", store->printStorePath(path));
+            pending.push_back(std::move(path));
+        }
+
+        StorePathSet closure;
+        while (!pending.empty()) {
+            checkInterrupt();
+            auto path = std::move(pending.back());
+            pending.pop_back();
+            if (!closure.insert(path).second)
+                continue;
+
+            auto drv = store->readDerivation(path);
+            if (type(drv).isFixed())
+                continue;
+
+            for (const auto & input : drv.inputs)
+                if (const auto * built = std::get_if<SingleDerivedPath::Built>(&input.raw()))
+                    pending.push_back(built->getBaseStorePath());
+        }
+
+        for (const auto & path : closure)
+            std::cout << store->printStorePath(path) << '\n';
         break;
     }
 
