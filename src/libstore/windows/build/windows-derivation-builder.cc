@@ -4,7 +4,7 @@
 #include "nix/store/local-store.hh"
 #include "nix/store/globals.hh"
 #include "nix/util/file-system.hh"
-#include "nix/util/muxable-pipe.hh"
+#include "nix/util/windows-async-pipe.hh"
 #include "nix/util/os-string.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/system-error.hh"
@@ -90,22 +90,10 @@ public:
     WindowsDerivationBuilderImpl(
         std::shared_ptr<BuildingStore> store,
         std::shared_ptr<DerivationBuilderCallbacks> miscMethods,
-        DerivationBuilderParams params,
-        HANDLE ioport)
+        DerivationBuilderParams params)
         : DerivationBuilderImpl{store, std::move(miscMethods), std::move(params)}
-        , ioport{ioport}
     {
     }
-
-    /** The worker's I/O completion port, which the log pipe must be tied to. */
-    HANDLE ioport;
-
-    /**
-     * The builder's merged stdout/stderr. A `MuxablePipe` because the worker
-     * waits on I/O completion ports, and `MuxablePipePollState::iterate` reads
-     * the pipe's `overlapped` state directly.
-     */
-    MuxablePipe builderPipe;
 
     /**
      * The job object the builder runs in, set to kill it when this handle is
@@ -149,7 +137,7 @@ public:
 
     /* --- DerivationBuilder --- */
 
-    std::optional<Descriptor> startBuild() override;
+    std::optional<AutoCloseFD> startBuild() override;
     BuilderExit unprepareBuild() override;
 
     void cleanupBuild(bool force) override
@@ -171,8 +159,13 @@ private:
     /** The builder's environment block. Not inherited from the parent. */
     OsString makeEnvBlock();
 
-    /** Start the builder. Sets `pid`. */
-    void spawnBuilder();
+    /**
+     * Start the builder. Sets `pid`.
+     *
+     * @param builderPipe The pipe for the builder's merged
+     * stdout/stderr. Its write side is closed once the builder has it.
+     */
+    void spawnBuilder(windows::AsyncPipe & builderPipe);
 };
 
 void WindowsDerivationBuilderImpl::deleteStalePath(const std::filesystem::path & path)
@@ -254,7 +247,7 @@ OsString WindowsDerivationBuilderImpl::makeEnvBlock()
     return block;
 }
 
-void WindowsDerivationBuilderImpl::spawnBuilder()
+void WindowsDerivationBuilderImpl::spawnBuilder(windows::AsyncPipe & builderPipe)
 {
     using namespace nix::windows;
 
@@ -333,7 +326,7 @@ void WindowsDerivationBuilderImpl::spawnBuilder()
     builderPipe.writeSide.close();
 }
 
-std::optional<Descriptor> WindowsDerivationBuilderImpl::startBuild()
+std::optional<AutoCloseFD> WindowsDerivationBuilderImpl::startBuild()
 {
     /* There are no build users to contend over, so this never has to ask the
        caller to retry. */
@@ -366,15 +359,14 @@ std::optional<Descriptor> WindowsDerivationBuilderImpl::startBuild()
 
     miscMethods->openLogFile();
 
-    builderPipe.createAsyncPipe(ioport);
+    /* The builder's merged stdout/stderr. An overlapped pipe, so that
+       the read side can be handed to Boost.Asio. */
+    windows::AsyncPipe builderPipe;
+    builderPipe.createAsyncPipe();
 
-    spawnBuilder();
+    spawnBuilder(builderPipe);
 
-    /* The pipe owns the read handle, so the caller gets the pipe itself rather
-       than a duplicate that would be closed twice. */
-    builderOut = &builderPipe;
-
-    return builderPipe.readSide.get();
+    return std::move(builderPipe.readSide);
 }
 
 bool WindowsDerivationBuilderImpl::killChild()
@@ -396,7 +388,6 @@ BuilderExit WindowsDerivationBuilderImpl::unprepareBuild()
     int exitCode = pid.wait();
 
     miscMethods->closeLogFile();
-    miscMethods->childTerminated();
 
     return {.status = exitCode};
 }
@@ -406,11 +397,9 @@ BuilderExit WindowsDerivationBuilderImpl::unprepareBuild()
 DerivationBuilderUnique makeDerivationBuilder(
     std::shared_ptr<BuildingStore> store,
     std::shared_ptr<DerivationBuilderCallbacks> miscMethods,
-    DerivationBuilderParams params,
-    HANDLE ioport)
+    DerivationBuilderParams params)
 {
-    return DerivationBuilderUnique{
-        new WindowsDerivationBuilderImpl{store, std::move(miscMethods), std::move(params), ioport}};
+    return DerivationBuilderUnique{new WindowsDerivationBuilderImpl{store, std::move(miscMethods), std::move(params)}};
 }
 
 void DerivationBuilderDeleter::operator()(DerivationBuilder * builder) noexcept

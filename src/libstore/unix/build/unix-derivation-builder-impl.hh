@@ -142,7 +142,7 @@ protected:
 
 public:
 
-    std::optional<Descriptor> startBuild() override;
+    std::optional<AutoCloseFD> startBuild() override;
 
     BuilderExit unprepareBuild() override;
 
@@ -205,14 +205,19 @@ protected:
 
     /**
      * Open the slave side of the pseudoterminal and use it as stderr.
+     *
+     * @param builderOut The master side of the pseudoterminal.
      */
-    void openSlave();
+    void openSlave(Descriptor builderOut);
 
     /**
      * Called by prepareBuild() to start the child process for the
      * build. Must set `pid`. The child must call runChild().
+     *
+     * @param builderOut The master side of the pseudoterminal that the
+     * child is to write its output to; see `openSlave`.
      */
-    virtual void startChild();
+    virtual void startChild(Descriptor builderOut);
 
 #if NIX_WITH_AWS_AUTH
     /**
@@ -234,8 +239,11 @@ protected:
 
     /**
      * Process messages send by the sandbox initialization.
+     *
+     * @param builderOut The master side of the pseudoterminal, which
+     * they are read from.
      */
-    void processSandboxSetupMessages();
+    void processSandboxSetupMessages(Descriptor builderOut);
 
 private:
 

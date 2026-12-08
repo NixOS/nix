@@ -524,7 +524,7 @@ void ChrootLinuxDerivationBuilder::prepareSandbox()
     }
 }
 
-void ChrootLinuxDerivationBuilder::startChild()
+void ChrootLinuxDerivationBuilder::startChild(Descriptor builderOut)
 {
     RunChildArgs args{
 #if NIX_WITH_AWS_AUTH
@@ -579,7 +579,7 @@ void ChrootLinuxDerivationBuilder::startChild()
         /* We need to open the slave early, before
            CLONE_NEWUSER. Otherwise we get EPERM when running as
            root. */
-        openSlave();
+        openSlave(builderOut);
 
         try {
             /* Drop additional groups here because we can't do it
@@ -612,7 +612,7 @@ void ChrootLinuxDerivationBuilder::startChild()
     sendPid.writeSide.close();
 
     if (auto status = helper.wait(); !statusOk(status)) {
-        processSandboxSetupMessages();
+        processSandboxSetupMessages(builderOut);
         // Only reached if the child process didn't send an exception.
         throw Error("unable to start build process: %s", statusToString(status));
     }

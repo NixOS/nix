@@ -1,4 +1,3 @@
-#include "goal-impl.hh"
 
 #include "nix/store/build/drv-output-substitution-goal.hh"
 #include "nix/store/build/worker.hh"
@@ -31,9 +30,11 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
         trace("trying next substituter");
 
         try {
-            outputInfo = co_await AsyncCallback<std::shared_ptr<const UnkeyedRealisation>>(
+            outputInfo = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(
                 [sub, id = this->id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
         } catch (std::exception & e) {
+            if (isInterruptionException(std::current_exception()))
+                throw;
             printError(e.what());
             substituterFailed = true;
         }
