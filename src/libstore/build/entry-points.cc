@@ -8,40 +8,6 @@
 
 namespace nix {
 
-void LocalBuilder::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMode)
-{
-    getWorker()->buildPaths(reqs, buildMode);
-}
-
-std::vector<KeyedBuildResult>
-LocalBuilder::buildPathsWithResults(const std::vector<DerivedPath> & reqs, BuildMode buildMode)
-{
-    return getWorker()->buildPathsWithResults(reqs, buildMode);
-}
-
-BuildResult LocalBuilder::buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
-{
-    return getWorker()->buildDerivation(drvPath, drv, buildMode);
-}
-
-void LocalBuilder::ensurePath(const StorePath & path)
-{
-    /* Protect existing paths too, before checking validity so that GC cannot
-       delete the path between the check and registering the root. */
-    store->addTempRoot(path);
-
-    /* If the path is already valid, we're done. */
-    if (store->isValidPath(path))
-        return;
-
-    getWorker()->ensurePath(path);
-}
-
-void LocalBuilder::repairPath(const StorePath & path)
-{
-    getWorker()->repairPath(path);
-}
-
 void Worker::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMode)
 {
     run([&]() -> asio::awaitable<void> {

@@ -227,40 +227,6 @@ struct HookInstance;
 #endif
 
 /**
- * Owns a worker. Optimization around ensurePath to prevent a Worker from
- * being constructed when it's not needed.
- */
-class LocalBuilder : public Builder
-{
-public:
-    LocalBuilder(ref<Store> store, ref<Store> evalStore)
-        : store(store)
-        , evalStore(evalStore) {};
-
-    /* Builder interface — see `Builder` for documentation. */
-
-    void buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMode) override;
-    std::vector<KeyedBuildResult>
-    buildPathsWithResults(const std::vector<DerivedPath> & reqs, BuildMode buildMode) override;
-    BuildResult buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
-    void ensurePath(const StorePath & path) override;
-    void repairPath(const StorePath & path) override;
-
-private:
-    /**
-     * Intentionally construct a new worker for each operation, to avoid
-     * reusing a worker between calls, allowing for thread safety.
-     */
-    inline std::shared_ptr<Worker> getWorker()
-    {
-        return std::make_shared<Worker>(store, evalStore);
-    }
-
-    ref<Store> store;
-    ref<Store> evalStore;
-};
-
-/**
  * Coordinates one or more realisations and their interdependencies:
  * the local build scheduler, and the `Builder` for local stores.
  *
@@ -275,6 +241,8 @@ private:
  * there). Since everything already goes through the strand, the
  * `io_context` can later become a shared, process-wide event loop, per
  * the TODO on @ref ioContext, without changing the rest of `Worker`.
+ *
+ * @todo Rename to `LocalBuilder`.
  */
 class Worker : public Builder
 {
