@@ -48,13 +48,7 @@ std::string DerivationGoal::key()
     }.to_string(worker.store);
 }
 
-Goal::Co<Goal::ExitCode> DerivationGoal::init(bool storeDerivation)
-{
-    buildResult = co_await haveDerivation(storeDerivation);
-    co_return buildResult.tryGetSuccess() ? ecSuccess : ecFailed;
-}
-
-Goal::Co<BuildResult> DerivationGoal::haveDerivation(bool storeDerivation)
+Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
 {
     trace("have derivation");
 

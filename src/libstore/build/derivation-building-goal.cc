@@ -310,31 +310,28 @@ static Goal::Co<void> runPostBuildHook(
     state->complete();
 }
 
-Goal::Co<Goal::ExitCode> DerivationBuildingGoal::init()
+Goal::Co<BuildResult> DerivationBuildingGoal::init()
 {
     auto result = co_await tryToBuild();
 
     mcRunningBuilds.reset();
 
-    auto exitCode = std::visit(
+    std::visit(
         overloaded{
             [&](const BuildResult::Success & success) {
                 if (success.status == BuildResult::Success::Built)
                     worker.doneBuilds++;
-                return ecSuccess;
             },
             [&](const BuildResult::Failure & failure) {
                 worker.exitStatusFlags.updateFromStatus(failure.status);
                 if (failure.status != BuildResult::Failure::DependencyFailed)
                     worker.failedBuilds++;
-                return ecFailed;
             },
         },
         result);
 
-    buildResult.inner = std::move(result);
     worker.updateProgress();
-    co_return exitCode;
+    co_return BuildResult{.inner = std::move(result)};
 }
 
 /**

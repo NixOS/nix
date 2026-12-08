@@ -136,13 +136,7 @@ DerivationResolutionGoal::resolveDerivation(const Derivation & drv, const Inputs
     co_return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
 }
 
-Goal::Co<Goal::ExitCode> DerivationResolutionGoal::init(ref<const Derivation> drv, BuildMode buildMode)
-{
-    buildResult = co_await resolve(std::move(drv), buildMode);
-    co_return buildResult.tryGetSuccess() ? ecSuccess : ecFailed;
-}
-
-Goal::Co<BuildResult> DerivationResolutionGoal::resolve(ref<const Derivation> drv, BuildMode buildMode)
+Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drv, BuildMode buildMode)
 {
     auto inputGoals = co_await realiseInputs(*drv, buildMode);
 

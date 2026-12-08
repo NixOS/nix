@@ -41,11 +41,12 @@ void Goal::maybeSpawnLazily()
         worker.ex,
         run(),
         asio::bind_cancellation_slot(
-            cancelSignal.slot(),
-            [self = shared_from_this()](std::exception_ptr ex, ExitCode result) { self->finish(ex, result); }));
+            cancelSignal.slot(), [self = shared_from_this()](std::exception_ptr ex, BuildResult result) {
+                self->finish(ex, std::move(result));
+            }));
 }
 
-void Goal::finish(std::exception_ptr ex, ExitCode result)
+void Goal::finish(std::exception_ptr ex, BuildResult result)
 {
     /* Should be finished only once. */
     assert(!error);
@@ -55,7 +56,8 @@ void Goal::finish(std::exception_ptr ex, ExitCode result)
     error = ex;
 
     if (!ex) {
-        exitCode = result;
+        buildResult = std::move(result);
+        exitCode = buildResult.tryGetSuccess() ? ecSuccess : ecFailed;
         trace("done");
     }
 

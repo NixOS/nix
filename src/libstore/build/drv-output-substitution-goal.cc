@@ -13,14 +13,13 @@ DrvOutputSubstitutionGoal::DrvOutputSubstitutionGoal(const DrvOutput & id, Worke
     trace("created");
 }
 
-Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
+Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
 {
     trace("init");
 
     /* If the derivation already exists, we’re done */
     if ((outputInfo = worker.store.queryRealisation(id))) {
-        buildResult.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid};
-        co_return ecSuccess;
+        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
     }
 
     auto & subs = worker.getSubstituters();
@@ -53,8 +52,7 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
         }
 
         trace("finished");
-        buildResult.inner = BuildResult::Success{.status = BuildResult::Success::Substituted};
-        co_return ecSuccess;
+        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
     }
 
     /* None left.  Terminate this goal and let someone else deal
@@ -67,22 +65,21 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
         worker.updateProgress();
     }
 
-    buildResult.inner =
-        substituterFailed
-            ? BuildResult::Failure{{
-                  .status = BuildResult::Failure::TransientFailure,
-                  .msg = HintFmt(
-                      "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
-                      id.render(worker.store)),
-              }}
-            : BuildResult::Failure{{
-                  .status = BuildResult::Failure::NoSubstituters,
-                  .msg = HintFmt(
-                      "derivation output '%s' is required, but there is no substituter that can provide it",
-                      id.render(worker.store)),
-              }};
-
-    co_return ecFailed;
+    co_return BuildResult{
+        .inner =
+            substituterFailed
+                ? BuildResult::Failure{{
+                      .status = BuildResult::Failure::TransientFailure,
+                      .msg = HintFmt(
+                          "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
+                          id.render(worker.store)),
+                  }}
+                : BuildResult::Failure{{
+                      .status = BuildResult::Failure::NoSubstituters,
+                      .msg = HintFmt(
+                          "derivation output '%s' is required, but there is no substituter that can provide it",
+                          id.render(worker.store)),
+                  }}};
 }
 
 std::string DrvOutputSubstitutionGoal::key()
