@@ -53,15 +53,8 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
             return (*mGoal)->outputPath;
         });
 
-    if (!attempt) {
-        /* TODO (impure derivations-induced tech debt) (see below):
-           The above attempt should have found it, but because we manage
-           inputDrvOutputs statefully, sometimes it gets out of sync with
-           the real source of truth (store). So we query the store
-           directly if there's a problem. */
-        attempt = tryResolve(drv, worker.store, &worker.evalStore);
-    }
-
+    /* Every input goal succeeded (see `init`), and a `DerivedOutputGoal`
+       that succeeds always knows its output path. */
     assert(attempt);
 
     auto pathResolved = computeStorePath(worker.store, unresolve(*attempt));
