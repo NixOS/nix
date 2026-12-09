@@ -111,11 +111,6 @@ struct DerivationTrampolineGoal : public Goal
 
     std::string key() override;
 
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Administration;
-    };
-
 private:
 
     using LoadedDerivation = std::pair<StorePath, Derivation>;

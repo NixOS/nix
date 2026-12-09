@@ -60,11 +60,6 @@ private:
     Co<BuildResult> init(ref<const Derivation> drv, BuildMode buildMode);
     Co<InputsGoalMap> realiseInputs(const Derivation & drv, BuildMode buildMode);
     Co<decltype(resolvedDrv)> resolveDerivation(const Derivation & drv, const InputsGoalMap & inputGoals);
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Administration;
-    };
 };
 
 } // namespace nix
