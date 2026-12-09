@@ -29,14 +29,6 @@ DerivationResolutionGoal::realiseInputs(const Derivation & drv, BuildMode buildM
     Goals waitees;
     InputsGoalMap inputGoals;
 
-    /* Ensure that pure, non-fixed-output derivations don't depend on
-       impure derivations. Only worth checking each input derivation
-       once, however many of its outputs we depend on. */
-    bool checkImpureInputs =
-        experimentalFeatureSettings.isEnabled(Xp::ImpureDerivations) && !type(drv).isImpure() && !type(drv).isFixed();
-
-    StorePathSet checkedInputDrvs;
-
     for (const auto & input : drv.inputs) {
         std::visit(
             overloaded{
@@ -44,19 +36,6 @@ DerivationResolutionGoal::realiseInputs(const Derivation & drv, BuildMode buildM
                     /* Source paths don't need to be waited on */
                 },
                 [&](const SingleDerivedPath::Built & built) {
-                    /* For a dynamic derivation input, this checks the
-                       root derivation the chain is ultimately built
-                       from. */
-                    auto & inputDrvPath = built.drvPath->getBaseStorePath();
-                    if (checkImpureInputs && checkedInputDrvs.insert(inputDrvPath).second) {
-                        auto inputDrv = worker.evalStore.readDerivation(inputDrvPath);
-                        if (type(inputDrv).isImpure())
-                            throw Error(
-                                "pure derivation '%s' depends on impure derivation '%s'",
-                                worker.store.printStorePath(drvPath),
-                                worker.store.printStorePath(inputDrvPath));
-                    }
-
                     auto inputDrvRef = make_ref<SingleDerivedPath>(input);
                     auto g = worker.makeGoal(
                         DerivedPath::Built{
