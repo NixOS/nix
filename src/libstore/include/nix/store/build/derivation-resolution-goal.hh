@@ -55,11 +55,7 @@ private:
 
     std::string key() override;
 
-    using InputsGoalMap = std::map<ref<const SingleDerivedPath>, GoalPtr, RefDeepComparator>;
-
-    Co<BuildResult> init(ref<const Derivation> drv, BuildMode buildMode);
-    Co<InputsGoalMap> realiseInputs(const Derivation & drv, BuildMode buildMode);
-    Co<decltype(resolvedDrv)> resolveDerivation(const Derivation & drv, const InputsGoalMap & inputGoals);
+    Co<BuildResult> init(ref<const Derivation> drvRef, BuildMode buildMode);
 };
 
 } // namespace nix

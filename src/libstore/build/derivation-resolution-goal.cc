@@ -23,41 +23,14 @@ std::string DerivationResolutionGoal::key()
     return "dc$" + std::string(drvPath.name()) + "$" + worker.store.printStorePath(drvPath);
 }
 
-Goal::Co<DerivationResolutionGoal::InputsGoalMap>
-DerivationResolutionGoal::realiseInputs(const Derivation & drv, BuildMode buildMode)
-{
-    Goals waitees;
-    InputsGoalMap inputGoals;
+using ResolutionInputGoals = std::map<ref<const SingleDerivedPath>, GoalPtr, RefDeepComparator>;
 
-    for (const auto & input : drv.inputs) {
-        std::visit(
-            overloaded{
-                [&](const SingleDerivedPath::Opaque &) {
-                    /* Source paths don't need to be waited on */
-                },
-                [&](const SingleDerivedPath::Built & built) {
-                    auto inputDrvRef = make_ref<SingleDerivedPath>(input);
-                    auto g = worker.makeGoal(
-                        DerivedPath::Built{
-                            .drvPath = built.drvPath,
-                            .outputs = OutputsSpec::Names{built.output},
-                        },
-                        buildMode == bmRepair ? bmRepair : bmNormal);
-                    inputGoals.insert_or_assign(inputDrvRef, g);
-                    waitees.insert(std::move(g));
-                }},
-            input.raw());
-    }
-
-    co_await await(std::move(waitees));
-
-    trace("all inputs realised");
-
-    co_return inputGoals;
-}
-
-Goal::Co<decltype(DerivationResolutionGoal::resolvedDrv)>
-DerivationResolutionGoal::resolveDerivation(const Derivation & drv, const InputsGoalMap & inputGoals)
+/**
+ * Resolve `drv` with the output paths of its inputs, as found by
+ * `inputGoals`.
+ */
+static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGoals(
+    Worker & worker, const StorePath & drvPath, const Derivation & drv, const ResolutionInputGoals & inputGoals)
 {
     experimentalFeatureSettings.require(Xp::CaDerivations);
 
@@ -112,19 +85,48 @@ DerivationResolutionGoal::resolveDerivation(const Derivation & drv, const Inputs
             worker.store.printStorePath(pathResolved),
         }));
 
-    co_return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
+    return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
 }
 
-Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drv, BuildMode buildMode)
+Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRef, BuildMode buildMode)
 {
-    auto inputGoals = co_await realiseInputs(*drv, buildMode);
+    const Derivation & drv = *drvRef;
 
-    if (nrFailed != 0) {
-        co_return BuildResult{.inner = dependenciesFailed(worker.store, drvPath, *drv, nrFailed)};
+    ResolutionInputGoals inputGoals;
+    {
+        Goals waitees;
+
+        for (const auto & input : drv.inputs) {
+            std::visit(
+                overloaded{
+                    [&](const SingleDerivedPath::Opaque &) {
+                        /* Source paths don't need to be waited on */
+                    },
+                    [&](const SingleDerivedPath::Built & built) {
+                        auto inputDrvRef = make_ref<SingleDerivedPath>(input);
+                        auto g = worker.makeGoal(
+                            DerivedPath::Built{
+                                .drvPath = built.drvPath,
+                                .outputs = OutputsSpec::Names{built.output},
+                            },
+                            buildMode == bmRepair ? bmRepair : bmNormal);
+                        inputGoals.insert_or_assign(inputDrvRef, g);
+                        waitees.insert(std::move(g));
+                    }},
+                input.raw());
+        }
+
+        co_await await(std::move(waitees));
+
+        trace("all inputs realised");
     }
 
-    if (shouldResolve(*drv))
-        resolvedDrv = co_await resolveDerivation(*drv, inputGoals);
+    if (nrFailed != 0) {
+        co_return BuildResult{.inner = dependenciesFailed(worker.store, drvPath, drv, nrFailed)};
+    }
+
+    if (shouldResolve(drv))
+        resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
     co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
 }
 
