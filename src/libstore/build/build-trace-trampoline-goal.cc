@@ -100,6 +100,16 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
             outputInfo = std::make_shared<UnkeyedRealisation>(*outPath);
             co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
         }
+
+        /* An impure derivation's outputs are never in the build trace,
+           nor registered locally (see `registerOutputs`): it is built
+           anew every time. So there is no entry to find, and resolving it
+           to look one up, which builds its impure inputs, would be in
+           vain: the build that follows resolves it again, building those
+           inputs a second time. */
+        if (derivation::type(*drvOpt).isImpure())
+            co_return noEntry(
+                HintFmt("impure derivation '%s' has no build trace entries", worker.store.printStorePath(id2.drvPath)));
     }
 
     /* The key to look the build trace up by. A derivation that might be

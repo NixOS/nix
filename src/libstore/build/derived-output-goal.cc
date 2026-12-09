@@ -23,7 +23,28 @@ Goal::Co<BuildResult> DerivedOutputGoal::init()
 {
     trace("init");
 
-    // ASSUME WE CANNOT FETCH REALISTION
+    /* Look the output path up: statically, or in the build trace. */
+    auto btGoal = worker.makeBuildTraceTrampolineGoal(id);
+
+    co_await await(Goals{upcast_goal(btGoal)});
+
+    if (btGoal->outputInfo) {
+        /* Knowing the path is our job; obtaining its contents is left to
+           whoever needs them (see `DerivationGoal`), which may well be no
+           one, e.g. when the output of a derivation depending on this one
+           can be substituted. Except when repairing, where obtaining the
+           contents is the point. */
+        if (buildMode != bmRepair || worker.store.isValidPath(btGoal->outputInfo->outPath)) {
+            trace("found output path via build trace lookup");
+            outputPath = btGoal->outputInfo->outPath;
+            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
+        }
+        trace("output path known, but not valid, and we are repairing");
+    } else
+        trace("no realisation found, falling back to building");
+
+    /* Reset the counter since we are starting a fresh build attempt. */
+    nrFailed = 0;
 
     /* No realisation found. Fall back to building via DerivationGoal.
        We use makeGoal which will create a DerivationTrampolineGoal,

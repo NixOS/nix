@@ -4,8 +4,9 @@ source common.sh
 
 signIfNeeded
 
-# The substituters didn't work prior to this time.
-requireDaemonNewerThan "2.18.0pre20230808"
+# Older daemons, which do the substituting here, still fetch inputs that
+# are only needed for building (#11928).
+requireDaemonNewerThan "2.37.0pre20261209"
 
 drv=$(nix-instantiate ./content-addressed.nix -A rootCA --arg seed 1)^out
 nix derivation show "$drv" --arg seed 1
@@ -52,6 +53,12 @@ testRemoteCache () {
     testRemoteCacheFor dependentNonCA
     testRemoteCacheFor dependentFixedOutput
     testRemoteCacheFor dependentForBuildCA
+    # Its inputs are only needed to build it, so with its own output
+    # substitutable, resolving it must not fetch them (#11928).
+    # shellcheck disable=SC2010
+    if ls "$NIX_STORE_DIR" | grep -E -- '-(rootCA(-dev|-foo)?|simple-input-addressed)$'; then
+        fail "fetched inputs only needed for building"
+    fi
     testRemoteCacheFor dependentForBuildNonCA
 }
 

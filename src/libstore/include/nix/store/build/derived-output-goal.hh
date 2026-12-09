@@ -32,6 +32,12 @@ class Worker;
  * (In contrast, the goals that only look the build trace up must not build:
  * `DerivationGoal` looks up its own outputs with `DrvOutputSubstitutionGoal`
  * before building them, so building there would cause a cycle.)
+ *
+ * Only such a build obtains the store object itself. When the output is
+ * known statically, or from the build trace, the store object is not
+ * obtained: resolving needs just its path, and `DerivationGoal` obtains
+ * the store objects of its inputs if and when it builds. The exception
+ * is repairing, where a known output that is not valid is built too.
  */
 class DerivedOutputGoal : public Goal
 {
