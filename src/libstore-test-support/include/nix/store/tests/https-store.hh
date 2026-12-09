@@ -54,7 +54,7 @@ public:
 
 class HttpsBinaryCacheStoreTest : public virtual LibStoreNetworkTest
 {
-    std::unique_ptr<AutoDelete> delTmpDir;
+    AutoDelete delTmpDir;
 
 public:
     static void SetUpTestSuite()
