@@ -52,6 +52,15 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
 {
     trace("have derivation");
 
+    /* The wanted output comes from the request for it, so the derivation
+       might not have it. */
+    if (!drv->outputs.contains(wantedOutput))
+        co_return failure(BuildError(
+            BuildResult::Failure::MiscFailure,
+            "derivation '%s' does not have wanted output '%s'",
+            worker.store.printStorePath(drvPath),
+            wantedOutput));
+
     auto drvOptions = [&]() -> DerivationOptions<SingleDerivedPath> {
         try {
             return derivation::optionsFromStructuredAttrs(
@@ -192,51 +201,29 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
 
         auto resolvedResult = resolvedDrvGoal->buildResult;
 
-        // No `std::visit` for coroutines yet
-        if (auto * successP = resolvedResult.tryGetSuccess()) {
-            auto & success = *successP;
-            if (!drv->outputs.contains(wantedOutput))
-                throw Error(
-                    "derivation '%s' doesn't have expected output '%s' (derivation-goal.cc/resolve)",
-                    worker.store.printStorePath(drvPath),
-                    wantedOutput);
+        co_return std::visit(
+            overloaded{
+                [&](const BuildResult::Success & success) -> BuildResult {
+                    /* A successful `DerivationGoal` always has its wanted output among
+                       its built outputs (see `success`). */
+                    auto * realisation = get(success.builtOutputs, wantedOutput);
+                    assert(realisation);
 
-            auto realisation = [&] {
-                auto take1 = get(success.builtOutputs, wantedOutput);
-                if (take1)
-                    return *take1;
+                    auto status = success.status;
+                    if (status == BuildResult::Success::AlreadyValid)
+                        status = BuildResult::Success::ResolvesToAlreadyValid;
 
-                /* The above `get` should work. But stateful tracking of
-                   outputs in resolvedResult, this can get out of sync with the
-                   store, which is our actual source of truth. For now we just
-                   check the store directly if it fails. */
-                auto take2 = worker.evalStore.queryRealisation(
-                    DrvOutput{
-                        .drvPath = pathResolved,
-                        .outputName = wantedOutput,
+                    return this->success(status, *realisation);
+                },
+                [&](const BuildResult::Failure &) -> BuildResult {
+                    return failure({
+                        BuildResult::Failure::DependencyFailed,
+                        "build of resolved derivation '%s' failed",
+                        worker.store.printStorePath(pathResolved),
                     });
-                if (take2)
-                    return *take2;
-
-                throw Error(
-                    "derivation '%s' doesn't have expected output '%s' (derivation-goal.cc/realisation)",
-                    worker.store.printStorePath(pathResolved),
-                    wantedOutput);
-            }();
-
-            auto status = success.status;
-            if (status == BuildResult::Success::AlreadyValid)
-                status = BuildResult::Success::ResolvesToAlreadyValid;
-
-            co_return this->success(status, std::move(realisation));
-        } else if (resolvedResult.tryGetFailure()) {
-            co_return failure({
-                BuildResult::Failure::DependencyFailed,
-                "build of resolved derivation '%s' failed",
-                worker.store.printStorePath(pathResolved),
-            });
-        } else
-            assert(false);
+                },
+            },
+            resolvedResult.inner);
     }
 
     /* We don't need it any more and don't want to hold on to it while suspended. */
