@@ -241,12 +241,7 @@ void checkOutputs(
 {
     const derivation::OutputChecks<StorePath> noChecks;
 
-    for (auto & pair : outputs) {
-        // We can't use auto destructuring here because
-        // clang-tidy seems to complain about it.
-        const std::string & outputName = pair.first;
-        const auto & info = pair.second;
-
+    for (auto & [outputName, info] : outputs) {
         auto * outputSpec = get(drv.outputs, outputName);
         if (!outputSpec) {
             throw BuildError(
