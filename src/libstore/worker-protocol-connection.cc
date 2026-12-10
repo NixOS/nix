@@ -36,13 +36,13 @@ static auto readFields(Source & from)
     return fields;
 }
 
-std::exception_ptr
+ExceptionPtrNullable<Error>
 WorkerProto::BasicClientConnection::processStderrReturn(Sink * sink, Source * source, bool flush, bool block)
 {
     if (flush)
         to.flush();
 
-    std::exception_ptr ex;
+    ExceptionPtrNullable<Error> ex;
 
     while (true) {
 
@@ -69,11 +69,11 @@ WorkerProto::BasicClientConnection::processStderrReturn(Sink * sink, Source * so
 
         else if (msg == STDERR_ERROR) {
             if (protoVersion >= WorkerProto::Version{.number = {1, 26}}) {
-                ex = std::make_exception_ptr(readError(from));
+                ex = ExceptionPtr<Error>::make(readError(from));
             } else {
                 auto error = readString(from);
                 unsigned int status = readInt(from);
-                ex = std::make_exception_ptr(Error(status, error));
+                ex = ExceptionPtr<Error>::make(Error(status, error));
             }
             break;
         }
@@ -121,7 +121,7 @@ void WorkerProto::BasicClientConnection::processStderr(
     auto ex = processStderrReturn(sink, source, flush, block);
     if (ex) {
         *daemonException = true;
-        std::rethrow_exception(ex);
+        ExceptionPtr(std::move(ex)).rethrow();
     }
 }
 
