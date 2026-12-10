@@ -14,13 +14,13 @@ namespace nix {
  * Map from output deriving path to the `DerivedOutputGoal` that gets
  * its output path (from the build trace, or by building).
  */
-using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<Goal<DerivedOutputResult>>>;
+using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<Goal<StorePath>>>;
 
 /**
  * Resolve `drv` with the output paths of its inputs, as found by
  * `inputGoals`.
  */
-static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGoals(
+static std::pair<StorePath, BasicDerivation> resolveWithInputGoals(
     Worker & worker, const StorePath & drvPath, const Derivation & drv, const ResolutionInputGoals & inputGoals)
 {
     experimentalFeatureSettings.require(Xp::CaDerivations);
@@ -36,7 +36,7 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
             auto mGoal = get(inputGoals, SingleDerivedPath::Built{inputDrv, outputName});
             if (!mGoal)
                 return std::nullopt;
-            return (*mGoal)->result->outputPath;
+            return (*mGoal)->result;
         });
 
     /* Every input goal succeeded (see `init`), and a `DerivedOutputGoal`
@@ -57,7 +57,7 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
             worker.store.printStorePath(pathResolved),
         }));
 
-    return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
+    return {std::move(pathResolved), std::move(*attempt)};
 }
 
 GoalBase::Co<DerivationResolutionResult>
@@ -95,16 +95,14 @@ resolveDerivation(GoalContext & goal, StorePath drvPath, ref<const Derivation> d
         throw dependenciesFailed(worker.store, drvPath, drv, nrFailed);
     }
 
-    DerivationResolutionResult result{
-        .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
-    };
-
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins;
     for (auto & [input, goal] : inputGoals)
-        if (goal->result->outputPath)
-            result.inputOrigins.insert_or_assign(*goal->result->outputPath, input);
+        inputOrigins.insert_or_assign(*goal->result, input);
 
-    result.resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
-    co_return std::move(result);
+    co_return DerivationResolutionResult{
+        .resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals),
+        .inputOrigins = std::move(inputOrigins),
+    };
 }
 
 } // namespace nix

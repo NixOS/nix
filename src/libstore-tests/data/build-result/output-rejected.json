@@ -1,9 +1,12 @@
 {
-  "errorMsg": "no idea why",
-  "isNonDeterministic": false,
-  "startTime": 30,
-  "status": "OutputRejected",
-  "stopTime": 50,
-  "success": false,
-  "timesBuilt": 3
+  "error": {
+    "errorMsg": "no idea why",
+    "kind": "OutputRejected",
+    "timings": {
+      "startTime": 30,
+      "stopTime": 50,
+      "timesBuilt": 3
+    }
+  },
+  "success": false
 }

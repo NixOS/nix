@@ -376,9 +376,9 @@ static int main_build_remote(int argc, char ** argv)
                 .structuredAttrs = drv.structuredAttrs,
                 .name = drv.name,
             };
-            optResult = sshStore->getBuilder()->buildDerivation(*drvPath, resolvedDrv);
+            optResult = buildDerivationResult(*sshStore->getBuilder(), *drvPath, resolvedDrv, bmNormal);
             auto & result = *optResult;
-            if (auto * failureP = result.tryGetFailure()) {
+            if (!result) {
                 if (settings.keepFailed) {
                     warn(
                         "The failed build directory was kept on the remote builder due to `--keep-failed`.%s",
@@ -387,7 +387,10 @@ static int main_build_remote(int argc, char ** argv)
                             : "");
                 }
                 throw Error(
-                    "build of '%s' on '%s' failed: %s", store->printStorePath(*drvPath), storeUri, failureP->message());
+                    "build of '%s' on '%s' failed: %s",
+                    store->printStorePath(*drvPath),
+                    storeUri,
+                    result.error()->message());
             }
         } else {
             copyClosure(*store, *sshStore, StorePathSet{*drvPath}, NoRepair, NoCheckSigs, substitute);
@@ -397,7 +400,7 @@ static int main_build_remote(int argc, char ** argv)
             }});
             // One path to build should produce exactly one build result
             assert(res.size() == 1);
-            optResult = std::move(res[0]);
+            optResult = std::move(res[0].result);
         }
 
         std::set<Realisation> missingRealisations;
@@ -409,10 +412,10 @@ static int main_build_remote(int argc, char ** argv)
                     debug("missing output %s", outputName);
                     assert(optResult);
                     auto & result = *optResult;
-                    if (auto * successP = result.tryGetSuccess()) {
-                        auto & success = *successP;
-                        auto i = success.builtOutputs.find(outputName);
-                        assert(i != success.builtOutputs.end());
+                    if (result) {
+                        auto builtOutputs = buildResultOutputs(result.value());
+                        auto i = builtOutputs.find(outputName);
+                        assert(i != builtOutputs.end());
                         auto & newRealisation = i->second;
                         missingRealisations.insert({newRealisation, thisOutputId});
                         missingPaths.insert(newRealisation.outPath);

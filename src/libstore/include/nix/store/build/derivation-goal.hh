@@ -40,7 +40,7 @@ using std::map;
  * `DerivationResolutionResult::inputOrigins`), so that inputs which
  * cannot be substituted can be built instead.
  */
-GoalBase::Co<BuildResult> realiseDerivationOutput(
+GoalBase::Co<build_success::OutputRealisation> realiseDerivationOutput(
     GoalContext & goal,
     StorePath drvPath,
     ref<const Derivation> drv,

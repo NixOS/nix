@@ -1028,8 +1028,7 @@ void LocalStore::registerValidPaths(const ValidPathInfos & infos)
         std::visit(
             overloaded{
                 [&](const Cycle<StorePath> & cycle) {
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
+                    throw build_error::OutputRejected(
                         "cycle detected in the references of '%s' from '%s'",
                         printStorePath(cycle.path),
                         printStorePath(cycle.parent));

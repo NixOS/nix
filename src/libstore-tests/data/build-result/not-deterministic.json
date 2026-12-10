@@ -1,9 +1,12 @@
 {
-  "errorMsg": "no idea why",
-  "isNonDeterministic": false,
-  "startTime": 0,
-  "status": "NotDeterministic",
-  "stopTime": 0,
-  "success": false,
-  "timesBuilt": 1
+  "error": {
+    "errorMsg": "no idea why",
+    "kind": "NotDeterministic",
+    "timings": {
+      "startTime": 0,
+      "stopTime": 0,
+      "timesBuilt": 1
+    }
+  },
+  "success": false
 }

@@ -10,24 +10,6 @@ namespace nix {
 class Worker;
 
 /**
- * What a goal realising a derivation output produces.
- */
-struct DerivedOutputResult
-{
-    BuildResult buildResult;
-
-    /**
-     * The output path. Set if the goal succeeds.
-     */
-    std::optional<StorePath> outputPath;
-};
-
-inline const BuildResult::Failure * goalFailure(const DerivedOutputResult & result)
-{
-    return result.buildResult.tryGetFailure();
-}
-
-/**
  * A goal for finding out which store object a single derived output is.
  *
  * This is used by `DerivationResolutionGoal` to find out the outputs of
@@ -61,7 +43,6 @@ inline const BuildResult::Failure * goalFailure(const DerivedOutputResult & resu
  * @param id The output deriving path we're trying to realise.
  * This can be nested (dynamic derivations).
  */
-GoalBase::Co<DerivedOutputResult>
-realiseDerivedOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode);
+GoalBase::Co<StorePath> realiseDerivedOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode);
 
 } // namespace nix

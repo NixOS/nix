@@ -70,7 +70,7 @@ showKnownOutputs(const StoreDirConfig & store, const derivation::Derivation<Inpu
  * its dependencies failed.
  */
 template<typename InputsType>
-BuildError dependenciesFailed(
+build_error::DependencyFailed dependenciesFailed(
     const StoreDirConfig & store,
     const StorePath & drvPath,
     const derivation::Derivation<InputsType, derivation::Output> & drv,

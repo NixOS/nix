@@ -190,7 +190,8 @@ struct RestrictedBuilder : Builder
     std::vector<KeyedBuildResult>
     buildPathsWithResults(const std::vector<DerivedPath> & paths, BuildMode buildMode) override;
 
-    BuildResult buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
+    build_success::DerivationOutputs
+    buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
 
     void ensurePath(const StorePath & path) override;
 
@@ -319,7 +320,8 @@ void RestrictedStore::queryRealisationUncached(
 void RestrictedBuilder::buildPaths(const std::vector<DerivedPath> & paths, BuildMode buildMode)
 {
     for (auto & result : buildPathsWithResults(paths, buildMode))
-        result.tryThrowBuildError();
+        if (!result.result)
+            result.result.error().rethrow();
 }
 
 std::vector<KeyedBuildResult>
@@ -339,11 +341,11 @@ RestrictedBuilder::buildPathsWithResults(const std::vector<DerivedPath> & paths,
     std::set<Realisation> newRealisations;
 
     for (auto & result : results) {
-        if (auto * successP = result.tryGetSuccess()) {
+        if (result.result) {
             if (auto * pathBuilt = std::get_if<DerivedPath::Built>(&result.path)) {
                 // TODO ugly extra IO
                 auto drvPath = resolveDerivedPath(inner.store, *pathBuilt->drvPath);
-                for (auto & [outputName, output] : successP->builtOutputs) {
+                for (auto & [outputName, output] : buildResultOutputs(result.result.value())) {
                     newPaths.insert(output.outPath);
                     newRealisations.insert(
                         {output,
@@ -398,7 +400,7 @@ ref<Builder> makeRestrictedBuilder(Worker & inner, RestrictionContext & context)
     return make_ref<RestrictedBuilder>(inner, context);
 }
 
-BuildResult
+build_success::DerivationOutputs
 RestrictedBuilder::buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
     throw Unsupported("buildDerivation");

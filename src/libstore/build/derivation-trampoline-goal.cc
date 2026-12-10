@@ -13,7 +13,7 @@ using LoadedDerivation = std::pair<StorePath, Derivation>;
 static GoalBase::Co<LoadedDerivation>
 loadDerivation(GoalContext & goal, const SingleDerivedPath & drvReq, BuildMode buildMode);
 
-GoalBase::Co<BuildResult> derivationTrampoline(
+GoalBase::Co<build_success::DerivationOutputs> derivationTrampoline(
     GoalContext & goal, ref<const SingleDerivedPath> drvReq, OutputsSpec wantedOutputs, BuildMode buildMode)
 {
     auto [drvPath, drv] = co_await loadDerivation(goal, *drvReq, buildMode);
@@ -68,10 +68,8 @@ loadDerivation(GoalContext & goal, const SingleDerivedPath & drvReq, BuildMode b
     goal.trace("outer load and build derivation");
 
     if (nrFailed != 0) {
-        throw BuildResult::Failure{{
-            .status = BuildResult::Failure::DependencyFailed,
-            .msg = HintFmt("failed to obtain derivation of '%s'", drvReq.to_string(worker.store)),
-        }};
+        throw build_error::DependencyFailed(
+            HintFmt("failed to obtain derivation of '%s'", drvReq.to_string(worker.store)));
     }
 
     StorePath drvPath = resolveDerivedPath(worker.store, drvReq);
@@ -99,7 +97,7 @@ loadDerivation(GoalContext & goal, const SingleDerivedPath & drvReq, BuildMode b
     co_return std::pair{std::move(drvPath), std::move(drv)};
 }
 
-GoalBase::Co<BuildResult> derivationTrampoline(
+GoalBase::Co<build_success::DerivationOutputs> derivationTrampoline(
     GoalContext & goal, StorePath drvPath, OutputsSpec wantedOutputs, Derivation drv, BuildMode buildMode)
 {
     auto & worker = goal.worker;
@@ -121,94 +119,59 @@ GoalBase::Co<BuildResult> derivationTrampoline(
     /* Must have at least one wanted output. This is assumed below. */
     assert(!resolvedWantedOutputs.empty());
 
-    std::vector<std::shared_ptr<Goal<BuildResult>>> concreteDrvGoals;
+    std::map<OutputName, std::shared_ptr<Goal<build_success::OutputRealisation>>> concreteDrvGoals;
 
     /* Build this step! */
 
     auto sharedDrv = make_ref<const Derivation>(std::move(drv));
 
     for (auto & output : resolvedWantedOutputs) {
-        std::shared_ptr<Goal<BuildResult>> g = worker.makeDerivationGoal(drvPath, sharedDrv, output, buildMode, false);
+        auto g = worker.makeDerivationGoal(drvPath, sharedDrv, output, buildMode, false);
         g->preserveFailure = true;
         /* We will finish with it ourselves, as if we were the derivational goal. */
-        concreteDrvGoals.push_back(std::move(g));
+        concreteDrvGoals.insert_or_assign(output, std::move(g));
     }
 
-    auto nrFailed = co_await goal.await(Goals(concreteDrvGoals.begin(), concreteDrvGoals.end()));
+    Goals waitees;
+    for (auto & [_, g] : concreteDrvGoals)
+        waitees.push_back(g);
+    auto nrFailed = co_await goal.await(std::move(waitees));
 
     goal.trace("outer build done");
 
     if (nrFailed != 0) {
-        auto gi = std::ranges::find_if(concreteDrvGoals, [](const auto & goal) -> bool {
+        auto gi = std::ranges::find_if(concreteDrvGoals, [](const auto & entry) -> bool {
             /* Note that without --keep-going waitees might be cancelled before
                we are woken up. */
-            return goal->getFailure();
+            return entry.second->getFailure();
         });
 
         assert(gi != concreteDrvGoals.end() && "expected a failing goal");
-        auto & g = *gi;
-        const auto * failure = g->getFailure();
-        assert(failure && "failing goal does not report a failed build result");
+        assert(gi->second->getFailure() && "failing goal does not report a failed build result");
 
         /* Report the exit status of *some* failing goal. This might not be strictly
            correct, since multiple subgoals can fail independently, but this should be
-           a good enough heuristic without --keep-going. Return its whole result,
-           including the statistics of the build (e.g. its start time and CPU
-           time). */
-        if (g->result)
-            co_return *g->result;
-        throw *failure;
+           a good enough heuristic without --keep-going. */
+        gi->second->rethrowFailure();
     }
 
-    SingleDrvOutputs outputs;
+    build_success::DerivationOutputs outputs;
 
-    auto successes = std::views::transform(concreteDrvGoals, [](const auto & a) -> const BuildResult::Success & {
-        auto * success = a->result->tryGetSuccess();
-        assert(success && "goal succeeded, but some waitees do not report a successful status");
-        return *success;
-    });
+    for (auto & [output, g] : concreteDrvGoals)
+        std::visit(
+            overloaded{
+                [&](const build_success::Built<UnkeyedRealisation> & built) {
+                    /* The outputs built were built by at most one build, so
+                       they share its timings. */
+                    if (!outputs.built)
+                        outputs.built = build_success::Built<SingleDrvOutputs>{.timings = built.timings};
+                    outputs.built->value.insert_or_assign(output, built.value);
+                },
+                [&](const auto & obtained) { outputs.obtained.insert_or_assign(output, obtained); },
+            },
+            *g->result);
 
-    for (const auto & success : successes)
-        std::ranges::copy(success.builtOutputs, std::inserter(outputs, outputs.end()));
-
-    auto statuses = successes | std::views::transform(&BuildResult::Success::status);
-
-    /* Aggregate the status code. If some outputs we already valid, but we had
-       to build/substitute the other ones, report it as the smallest common
-       denominator. */
-    auto compareSuccesses = [](auto a, auto b) {
-        /* This is technically an identity mapping of the underlying values, but
-           it would be worse to rely on the enum ordering here. */
-        auto toPriority = [](auto st) {
-            using enum BuildResult::Success::Status;
-            switch (st) {
-            case Built:
-                return 0;
-            case Substituted:
-                return 1;
-            case AlreadyValid:
-                return 2;
-            case ResolvesToAlreadyValid:
-                return 3;
-            default:
-                unreachable();
-            }
-        };
-        return toPriority(a) < toPriority(b);
-    };
-
-    /* The subgoals are for outputs of the same derivation, so take the statistics of
-       the build (e.g. its start time and CPU time) from the one that built the most.
-       (Others may not have built anything, e.g. if their output was already valid.) */
-    auto mostBuilt = *std::ranges::max_element(
-        concreteDrvGoals, {}, [](const auto & goal) { return goal->result->timings.timesBuilt; });
-    BuildResult result = *mostBuilt->result;
-    result.inner = BuildResult::Success{
-        .status = std::ranges::min(statuses, compareSuccesses),
-        .builtOutputs = std::move(outputs),
-    };
-
-    co_return result;
+    co_return outputs;
 }
 
 } // namespace nix

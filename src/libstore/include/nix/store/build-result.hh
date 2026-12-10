@@ -4,130 +4,17 @@
 #include <string>
 #include <chrono>
 #include <optional>
+#include <variant>
 
 #include "nix/store/derived-path.hh"
 #include "nix/store/realisation.hh"
 #include "nix/util/error.hh"
+#include "nix/util/exception-ptr.hh"
 #include "nix/util/fmt.hh"
 #include "nix/util/json-impls.hh"
+#include "nix/util/result.hh"
 
 namespace nix {
-
-/**
- * Names must be disjoint with `BuildResultFailureStatus`.
- *
- * @note Prefer using `BuildResult::Success::Status`, this name is just
- * for sake of forward declarations.
- */
-enum struct BuildResultSuccessStatus : uint8_t {
-    Built,
-    Substituted,
-    AlreadyValid,
-    ResolvesToAlreadyValid,
-};
-
-/**
- * Names must be disjoint with `BuildResultSuccessStatus`.
- *
- * @note Prefer using `BuildResult::Failure::Status`, this name is just
- * for sake of forward declarations.
- */
-enum struct BuildResultFailureStatus : uint8_t {
-    PermanentFailure,
-    InputRejected,
-    OutputRejected,
-    /// possibly transient
-    TransientFailure,
-    /// no longer used
-    CachedFailure,
-    TimedOut,
-    MiscFailure,
-    DependencyFailed,
-    LogLimitExceeded,
-    NotDeterministic,
-    NoSubstituters,
-    /// A certain type of `OutputRejected`. The protocols do not yet
-    /// know about this one, so change it back to `OutputRejected`
-    /// before serialization.
-    HashMismatch,
-};
-
-/**
- * Denotes a permanent build failure.
- *
- * This is both an exception type (inherits from Error) and serves as
- * the failure variant in BuildResult::inner.
- */
-class BuildError : public CloneableError<BuildError, Error>
-{
-    void anchor() override;
-
-public:
-    using Status = BuildResultFailureStatus;
-    using enum Status;
-
-    Status status = MiscFailure;
-
-    /**
-     * If timesBuilt > 1, whether some builds did not produce the same
-     * result. (Note that 'isNonDeterministic = false' does not mean
-     * the build is deterministic, just that we don't have evidence of
-     * non-determinism.)
-     */
-    bool isNonDeterministic = false;
-
-public:
-    /**
-     * Constructor taking a message that is used literally.
-     */
-    template<RuntimeMessage S>
-    BuildError(Status status, const S & msg)
-        : CloneableError(msg)
-        , status{status}
-    {
-    }
-
-    /**
-     * Variadic constructor for throwing with format strings.
-     */
-    template<typename... Args>
-    BuildError(Status status, FormatString<sizeof...(Args)> fs, const Args &... args)
-        : CloneableError(fs, args...)
-        , status{status}
-    {
-    }
-
-    struct Args
-    {
-        Status status;
-        HintFmt msg;
-        bool isNonDeterministic = false;
-    };
-
-    /**
-     * Constructor taking a pre-formatted error message.
-     * Also used for deserialization.
-     */
-    BuildError(Args args)
-        : CloneableError(std::move(args.msg))
-        , status{args.status}
-        , isNonDeterministic{args.isNonDeterministic}
-
-    {
-    }
-
-    /**
-     * Default constructor for deserialization.
-     */
-    BuildError()
-        : CloneableError("")
-    {
-    }
-
-    bool operator==(const BuildError &) const noexcept;
-    std::strong_ordering operator<=>(const BuildError &) const noexcept;
-};
-
 /**
  * The statistics of a build (e.g. its start time and CPU time).
  */
@@ -153,90 +40,363 @@ struct BuildTimings
     auto operator<=>(const BuildTimings &) const noexcept = default;
 };
 
-struct BuildResult
+/**
+ * Denotes a permanent build failure.
+ *
+ * What kind of failure it was is the subclass thrown, in
+ * `build_error`; a plain `BuildError` is a failure of no more specific
+ * kind.
+ */
+class BuildError : public CloneableError<BuildError, Error>
 {
-    struct Success
-    {
-        using Status = enum BuildResultSuccessStatus;
-        using enum Status;
-        Status status;
+    void anchor() override;
 
-        /**
-         * For derivations, a mapping from the names of the wanted outputs
-         * to actual paths.
-         */
-        SingleDrvOutputs builtOutputs;
-
-        bool operator==(const BuildResult::Success &) const noexcept;
-        std::strong_ordering operator<=>(const BuildResult::Success &) const noexcept;
-    };
+public:
+    using CloneableError::CloneableError;
 
     /**
-     * Failure is now an alias for BuildError.
+     * Default constructor for deserialization.
      */
-    using Failure = BuildError;
-
-    std::variant<Success, Failure> inner = Failure{};
-
-    /**
-     * Convenience wrapper to avoid a longer `std::get_if` usage by the
-     * caller (which will have to add more `BuildResult::` than we do
-     * below also, do note.)
-     */
-    auto * tryGetSuccess(this auto & self)
+    BuildError()
+        : CloneableError("")
     {
-        return std::get_if<Success>(&self.inner);
     }
 
     /**
-     * Convenience wrapper to avoid a longer `std::get_if` usage by the
-     * caller (which will have to add more `BuildResult::` than we do
-     * below also, do note.)
+     * Throw a copy of this error, as having happened in a build with
+     * @p timings: a `build_error::FailedBuild` of this error's own type.
      */
-    auto * tryGetFailure(this auto & self)
+    [[noreturn]] virtual void throwFromBuild(BuildTimings timings) const;
+
+    /**
+     * The timings of the build this error happened in, if it is a
+     * `build_error::FailedBuild`.
+     */
+    virtual const BuildTimings * buildTimings() const
     {
-        return std::get_if<Failure>(&self.inner);
+        return nullptr;
     }
 
     /**
-     * Throw the build error if this result represents a failure.
-     * Optionally set the exit status on the error before throwing.
+     * The same kind of error (dynamic type), with the same message, and
+     * the same timings for a `build_error::FailedBuild`.
      */
-    void tryThrowBuildError(std::optional<unsigned int> exitStatus = std::nullopt)
-    {
-        if (auto * failure = tryGetFailure()) {
-            if (exitStatus)
-                failure->withExitStatus(*exitStatus);
-            throw *failure;
-        }
+    bool operator==(const BuildError & other) const noexcept;
+};
+
+/**
+ * Declare a kind of `BuildError`, @p newClass, a subclass of
+ * @p superClass. Like `MakeError`, but also declaring
+ * `BuildError::throwFromBuild`, which needs defining with
+ * `DefineBuildError`.
+ */
+#define MakeBuildError(newClass, superClass)                                   \
+    class newClass : public CloneableError<newClass, superClass>               \
+    {                                                                          \
+        void anchor() override;                                                \
+    public:                                                                    \
+        using CloneableError<newClass, superClass>::CloneableError;            \
+        [[noreturn]] void throwFromBuild(BuildTimings timings) const override; \
     }
 
+namespace build_error {
+
+/**
+ * A failure that is known to happen again when retried.
+ */
+MakeBuildError(PermanentFailure, BuildError);
+
+/**
+ * The inputs of a build were not acceptable.
+ */
+MakeBuildError(InputRejected, BuildError);
+
+/**
+ * The outputs of a build were not acceptable.
+ */
+MakeBuildError(OutputRejected, BuildError);
+
+/**
+ * An output did not have the content (hash) it was meant to have.
+ */
+MakeBuildError(HashMismatch, OutputRejected);
+
+/**
+ * A failure that may well not happen again when retried.
+ */
+MakeBuildError(TransientFailure, BuildError);
+
+/**
+ * Something the failure depended on failed.
+ */
+MakeBuildError(DependencyFailed, BuildError);
+
+/**
+ * The log of a build grew beyond the `max-log-size` limit.
+ */
+MakeBuildError(LogLimitExceeded, BuildError);
+
+/**
+ * Building again (with `--check`) gave a different result.
+ */
+MakeBuildError(NotDeterministic, BuildError);
+
+/**
+ * No substituter can provide what is needed. Not quite a failure: whoever
+ * needs it may well go on to build it instead.
+ */
+MakeBuildError(NoSubstituters, BuildError);
+
+/**
+ * A build went on for longer than allowed.
+ */
+class TimedOut : public CloneableError<TimedOut, BuildError>
+{
+    void anchor() override;
+
+public:
     /**
-     * The statistics of the build (e.g. its start time and CPU time), if
-     * one was performed.
+     * How long was allowed, if known (not when deserialized).
      */
+    time_t maxDuration = 0;
+
+    TimedOut(time_t maxDuration);
+
+    using CloneableError::CloneableError;
+
+    [[noreturn]] void throwFromBuild(BuildTimings timings) const override;
+};
+
+/**
+ * A `BuildError` of kind @p E (so still caught as one) that happened in
+ * a build that was performed, along with the timings of that build.
+ * Thrown by `BuildError::throwFromBuild`.
+ */
+template<typename E>
+class FailedBuild final : public E
+{
     BuildTimings timings;
 
-    bool operator==(const BuildResult &) const noexcept;
-    std::strong_ordering operator<=>(const BuildResult &) const noexcept;
+public:
+    FailedBuild(const E & error, BuildTimings timings)
+        : E(error)
+        , timings(std::move(timings))
+    {
+    }
+
+    const BuildTimings * buildTimings() const override
+    {
+        return &timings;
+    }
+
+    [[noreturn]] void throwClone() const override
+    {
+        throw FailedBuild(*this);
+    }
+
+    [[noreturn]] void throwFromBuild(BuildTimings timings) const override
+    {
+        throw FailedBuild(static_cast<const E &>(*this), std::move(timings));
+    }
 };
+
+/**
+ * The name of the kind of @p error, e.g. `TimedOut`, or `MiscFailure`
+ * for a plain `BuildError`: what the protocols and JSON call it.
+ */
+std::string_view kindName(const BuildError & error);
+
+/**
+ * A `BuildError` of the kind named @p kind (see `kindName`), with
+ * @p msg.
+ */
+ExceptionPtr<BuildError> makeOfKind(std::string_view kind, HintFmt msg);
+
+/**
+ * @p error as having happened in a build with @p timings: see
+ * `BuildError::throwFromBuild`.
+ */
+ExceptionPtr<BuildError> withTimings(const BuildError & error, BuildTimings timings);
+
+/**
+ * Define `throwFromBuild` for a kind of `BuildError` declared with
+ * `MakeBuildError`.
+ */
+#define DefineBuildError(newClass)                              \
+    void newClass::anchor() {}                                  \
+    void newClass::throwFromBuild(BuildTimings timings) const   \
+    {                                                           \
+        throw FailedBuild<newClass>(*this, std::move(timings)); \
+    }
+
+} // namespace build_error
+
+namespace build_success {
+
+/**
+ * Ways something (a store path, the outputs of a derivation, ...)
+ * can be obtained: a successful result (see `BuildSuccess`) is a sum of
+ * the ones that can apply to it. (Failures are `BuildError`s, see
+ * `build_error`.)
+ *
+ * @{
+ */
+
+/**
+ * It was there already.
+ */
+template<typename T = std::monostate>
+struct AlreadyValid
+{
+    T value;
+
+    bool operator==(const AlreadyValid &) const = default;
+};
+
+/**
+ * It was copied in from a substituter.
+ */
+template<typename T = std::monostate>
+struct Substituted
+{
+    T value;
+
+    bool operator==(const Substituted &) const = default;
+};
+
+/**
+ * For an output of a derivation that had to be resolved: the output of
+ * the resolved derivation was there already.
+ */
+template<typename T>
+struct ResolvesToAlreadyValid
+{
+    T value;
+
+    bool operator==(const ResolvesToAlreadyValid &) const = default;
+};
+
+/**
+ * It was built, which is the only way that takes a build, hence the
+ * only one with its timings.
+ */
+template<typename T>
+struct Built
+{
+    T value;
+
+    BuildTimings timings;
+
+    bool operator==(const Built &) const = default;
+};
+
+/**
+ * @}
+ */
+
+/**
+ * What realising a store path through a substitute produces: just how it
+ * went, as there is no more to it than the path being valid.
+ */
+using PathSubstitution = std::variant<AlreadyValid<>, Substituted<>>;
+
+/**
+ * What realising a single output of a derivation produces: its
+ * realisation, along with how it was obtained.
+ */
+using OutputRealisation = std::variant<
+    AlreadyValid<UnkeyedRealisation>,
+    Substituted<UnkeyedRealisation>,
+    Built<UnkeyedRealisation>,
+    ResolvesToAlreadyValid<UnkeyedRealisation>>;
+
+/**
+ * What building a derivation produces: its outputs, if they turn out to
+ * be valid already, or as built.
+ */
+using DerivationBuild = std::variant<AlreadyValid<SingleDrvOutputs>, Built<SingleDrvOutputs>>;
+
+/**
+ * How an output of a derivation was obtained, other than by building
+ * the derivation.
+ */
+using ObtainedOutput = std::variant<
+    AlreadyValid<UnkeyedRealisation>,
+    Substituted<UnkeyedRealisation>,
+    ResolvesToAlreadyValid<UnkeyedRealisation>>;
+
+/**
+ * What realising (some of) the outputs of a derivation produces.
+ *
+ * All the outputs built were built by the same, single build, so the
+ * outputs are split by whether they were: the timings of that build
+ * belong to them all.
+ */
+struct DerivationOutputs
+{
+    /**
+     * The outputs obtained other than by building the derivation.
+     */
+    std::map<OutputName, ObtainedOutput> obtained;
+
+    /**
+     * The outputs built, along with the timings of the build, if the
+     * derivation had to be built.
+     */
+    std::optional<Built<SingleDrvOutputs>> built;
+
+    /**
+     * The realisation of the output named @p name, however it was
+     * obtained, if it is among these.
+     */
+    const UnkeyedRealisation * get(const OutputName & name) const;
+
+    bool operator==(const DerivationOutputs &) const = default;
+};
+
+} // namespace build_success
+
+/**
+ * What a request made of the store (see `DerivedPath`) amounts to when
+ * it succeeds: a store path (`DerivedPath::Opaque`), or (some of) the
+ * outputs of a derivation (`DerivedPath::Built`).
+ */
+using BuildSuccess = std::variant<build_success::PathSubstitution, build_success::DerivationOutputs>;
+
+/**
+ * What a request made of the store amounted to, when that is handed
+ * over rather than thrown (e.g. per request, or across the protocols):
+ * what it produced, or else the `BuildError` (of whichever kind) it
+ * failed with, kept whole so that its kind survives. When a build
+ * was performed, that is a `build_error::FailedBuild`, with the timings
+ * of the build.
+ */
+using BuildResult = Result<BuildSuccess, ExceptionPtr<BuildError>>;
+
+/**
+ * The outputs of a derivation @p success holds, however they were
+ * obtained: none for a store path.
+ */
+SingleDrvOutputs buildResultOutputs(const BuildSuccess & success);
+
+/**
+ * The timings of the build @p result says was performed, if one was.
+ */
+std::optional<BuildTimings> buildResultTimings(const BuildResult & result);
 
 /**
  * A `BuildResult` together with its "primary key".
  */
-struct KeyedBuildResult : BuildResult
+struct KeyedBuildResult
 {
     /**
      * The derivation we built or the store path we substituted.
      */
     DerivedPath path;
 
-    // Hack to work around a gcc "may be used uninitialized" warning.
-    KeyedBuildResult(BuildResult res, DerivedPath path)
-        : BuildResult(std::move(res))
-        , path(std::move(path))
-    {
-    }
+    BuildResult result;
+
+    bool operator==(const KeyedBuildResult &) const = default;
 };
 
 /**
@@ -266,9 +426,9 @@ struct ExitStatusFlags
     bool checkMismatch = false;
 
     /**
-     * Update flags based on a build failure status.
+     * Update flags based on a build failure.
      */
-    void updateFromStatus(BuildResult::Failure::Status status);
+    void update(const BuildError & failure);
 
     /**
      * The exit status in case of failure.

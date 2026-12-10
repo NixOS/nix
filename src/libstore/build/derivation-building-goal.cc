@@ -48,7 +48,7 @@ struct LocalBuildCapability
     const ExternalBuilder * externalBuilder;
 };
 
-using Outcome = decltype(BuildResult::inner);
+using Outcome = build_success::DerivationBuild;
 
 struct NeedsSlot
 {};
@@ -110,7 +110,7 @@ static HookReply tryBuildHook(
     const DerivationOptions<StorePath> & drvOptions,
     bool canBuildLocally);
 
-static BuildError logLimitExceeded(GoalContext & goal);
+static build_error::LogLimitExceeded logLimitExceeded(GoalContext & goal);
 
 /**
  * Wrappers around the corresponding Store methods that first consult the
@@ -133,11 +133,12 @@ static std::pair<bool, SingleDrvOutputs> checkPathValidity(
     BuildMode buildMode,
     std::map<std::string, InitialOutput> & initialOutputs);
 
-static BuildError fixupBuilderFailureErrorMessage(
+static std::string builderFailureMessage(
     Worker & worker,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
-    BuilderFailureError msg,
+    int builderStatus,
+    std::string_view extraMsgAfter,
     BuildLog & buildLog);
 
 template<typename InputsType>
@@ -161,7 +162,7 @@ template std::string showKnownOutputs(const StoreDirConfig & store, const Deriva
 template std::string showKnownOutputs(const StoreDirConfig & store, const BasicDerivation & drv);
 
 template<typename InputsType>
-BuildError dependenciesFailed(
+build_error::DependencyFailed dependenciesFailed(
     const StoreDirConfig & store,
     const StorePath & drvPath,
     const derivation::Derivation<InputsType, derivation::Output> & drv,
@@ -174,12 +175,12 @@ BuildError dependenciesFailed(
             nrFailed,
             nrFailed == 1 ? "dependency" : "dependencies");
     msg += showKnownOutputs(store, drv);
-    return BuildError(BuildResult::Failure::DependencyFailed, msg);
+    return build_error::DependencyFailed(msg);
 }
 
-template BuildError
+template build_error::DependencyFailed
 dependenciesFailed(const StoreDirConfig & store, const StorePath & drvPath, const Derivation & drv, size_t nrFailed);
-template BuildError dependenciesFailed(
+template build_error::DependencyFailed dependenciesFailed(
     const StoreDirConfig & store, const StorePath & drvPath, const BasicDerivation & drv, size_t nrFailed);
 
 namespace {
@@ -318,7 +319,7 @@ static bool isChildEOF(const boost::system::error_code & ec)
 /**
  * Read some output from one of a child process's pipes into `buf`,
  * returning its size, or zero if the child has closed its end. Throws
- * @ref TimedOut if one of `timeouts` passes first; the timeout is part
+ * @ref build_error::TimedOut if one of `timeouts` passes first; the timeout is part
  * of the read's completion token, see @ref Timeout.
  */
 GoalBase::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
@@ -330,7 +331,7 @@ GoalBase::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer 
        otherwise always win the race against the timer. No deadline is
        never reached. */
     if (Timeout::Clock::now() >= deadline.transform([](auto & d) { return d.first; }))
-        throw TimedOut(deadline->second.count());
+        throw build_error::TimedOut(deadline->second.count());
 
     if (deadline)
         timeouts->timeout.expiresAt(deadline->first);
@@ -345,7 +346,7 @@ GoalBase::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer 
 
     if (ec == asio::error::operation_aborted) {
         if (deadline && timeouts->timeout.expired())
-            throw TimedOut(deadline->second.count());
+            throw build_error::TimedOut(deadline->second.count());
         throw boost::system::system_error(ec);
     }
 
@@ -410,7 +411,7 @@ static GoalBase::Co<void> runPostBuildHook(
     state->complete();
 }
 
-GoalBase::Co<BuildResult>
+GoalBase::Co<build_success::DerivationBuild>
 buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDerivation> drv, BuildMode buildMode)
 {
     auto & worker = goal.worker;
@@ -425,31 +426,34 @@ buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDeriv
        recorded as the build goes. */
     BuildTimings timings;
 
-    auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, mcRunningBuilds, timings);
+    try {
+        auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, mcRunningBuilds, timings);
 
-    mcRunningBuilds.reset();
+        mcRunningBuilds.reset();
 
-    std::visit(
-        overloaded{
-            [&](const BuildResult::Success & success) {
-                if (success.status == BuildResult::Success::Built)
-                    worker.doneBuilds++;
-            },
-            [&](const BuildResult::Failure & failure) {
-                worker.exitStatusFlags.updateFromStatus(failure.status);
-                if (failure.status != BuildResult::Failure::DependencyFailed)
-                    worker.failedBuilds++;
-            },
-        },
-        result);
+        if (auto * built = std::get_if<build_success::Built<SingleDrvOutputs>>(&result)) {
+            /* Now that the build is over, its timings are complete. */
+            built->timings = timings;
+            worker.doneBuilds++;
+        }
 
-    worker.updateProgress();
+        worker.updateProgress();
 
-    /* Keep the statistics of the build (e.g. its start time and CPU time) that were recorded in `timings`. */
-    co_return BuildResult{
-        .inner = std::move(result),
-        .timings = std::move(timings),
-    };
+        co_return result;
+    } catch (BuildError & e) {
+        mcRunningBuilds.reset();
+
+        worker.exitStatusFlags.update(e);
+        if (!dynamic_cast<const build_error::DependencyFailed *>(&e))
+            worker.failedBuilds++;
+
+        worker.updateProgress();
+
+        /* If the builder ran, report how it went along with the failure. */
+        if (timings.timesBuilt > 0)
+            e.throwFromBuild(timings);
+        throw;
+    }
 }
 
 /**
@@ -467,7 +471,7 @@ struct LogFile
 
 /**
  * Read a builder's log (its merged standard output and error) until it
- * ends. Throws @ref TimedOut, or what `logLimitExceeded` makes if the
+ * ends. Throws @ref build_error::TimedOut, or what `logLimitExceeded` makes if the
  * log gets larger than `maxLogSize`.
  */
 static GoalBase::Co<void> readBuilderLog(
@@ -476,7 +480,7 @@ static GoalBase::Co<void> readBuilderLog(
     uint64_t maxLogSize,
     BuildLog & buildLog,
     LogFile & logFile,
-    fun<BuildError()> logLimitExceeded)
+    fun<build_error::LogLimitExceeded()> logLimitExceeded)
 {
     std::array<char, 4096> buf;
     uint64_t logSize = 0;
@@ -519,11 +523,10 @@ struct LocalBuildRejection
     std::variant<NoLocalStore, WrongLocalStore> rejection;
 };
 
-static BuildError reject(const LocalBuildRejection & rejection, std::string_view thingCannotBuild)
+static build_error::InputRejected reject(const LocalBuildRejection & rejection, std::string_view thingCannotBuild)
 {
     if (std::get_if<LocalBuildRejection::NoLocalStore>(&rejection.rejection))
-        return BuildError(
-            BuildResult::Failure::InputRejected,
+        return build_error::InputRejected(
             "Unable to build with a primary store that isn't a local store; "
             "either pass a different '--store' or enable remote builds.\n\n"
             "For more information check 'man nix.conf' and search for '/machines'.");
@@ -564,7 +567,7 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
                     Magenta("/usr/sbin/softwareupdate --install-rosetta && launchctl stop org.nixos.nix-daemon"));
     }
 
-    return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
+    return build_error::InputRejected(std::move(msg));
 }
 
 static GoalBase::Co<size_t>
@@ -620,7 +623,7 @@ static GoalBase::Co<Outcome> tryToBuild(
     auto nrFailed = co_await realiseInputs(goal, drvPath, drv);
 
     if (nrFailed != 0) {
-        co_return dependenciesFailed(worker.store, drvPath, *drv, nrFailed);
+        throw dependenciesFailed(worker.store, drvPath, *drv, nrFailed);
     }
 
     /* Gather information necessary for computing the closure and/or
@@ -806,10 +809,8 @@ static GoalBase::Co<Outcome> tryToBuild(
         {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
-                co_return Outcome{BuildResult::Success{
-                    .status = BuildResult::Success::AlreadyValid,
-                    .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
-                }};
+                co_return Outcome{build_success::AlreadyValid<SingleDrvOutputs>{
+                    checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second}};
 
             switch (
                 tryBuildHook(worker, drvPath, drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
@@ -878,10 +879,8 @@ static GoalBase::Co<Outcome> tryToBuild(
         }
 
         if (valid) {
-            co_return Outcome{BuildResult::Success{
-                .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
-            }};
+            co_return Outcome{build_success::AlreadyValid<SingleDrvOutputs>{
+                checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second}};
         } else {
             co_return co_await buildWithHook(
                 goal,
@@ -900,10 +899,8 @@ static GoalBase::Co<Outcome> tryToBuild(
         if (auto * cap = std::get_if<LocalBuildCapability>(&localBuildResult)) {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
-                co_return Outcome{BuildResult::Success{
-                    .status = BuildResult::Success::AlreadyValid,
-                    .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
-                }};
+                co_return Outcome{build_success::AlreadyValid<SingleDrvOutputs>{
+                    checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second}};
 
             co_return co_await buildLocally(
                 goal,
@@ -953,7 +950,7 @@ static GoalBase::Co<Outcome> tryToBuild(
     std::string storePath = worker.store.printStorePath(drvPath);
     auto * rejection = std::get_if<LocalBuildRejection>(&localBuildResult);
     assert(rejection);
-    co_return reject(*rejection, storePath);
+    throw reject(*rejection, storePath);
 }
 
 static GoalBase::Co<Outcome> buildWithHook(
@@ -1092,9 +1089,9 @@ static GoalBase::Co<Outcome> buildWithHook(
         /* The other one is expected to have been cancelled. */
         if (second && !isCancellationException(second))
             std::rethrow_exception(second);
-    } catch (BuildError & e) {
+    } catch (BuildError &) {
         hook.reset();
-        co_return std::move(e);
+        throw;
     }
 
     buildLog->flush();
@@ -1121,14 +1118,13 @@ static GoalBase::Co<Outcome> buildWithHook(
 
     /* Check the exit status. */
     if (!statusOk(status)) {
-        auto e = fixupBuilderFailureErrorMessage(
-            worker, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
+        auto msg = builderFailureMessage(worker, drvPath, drv, status, "", *buildLog);
 
         outputLocks.unlock();
 
         /* TODO (once again) support fine-grained error codes, see issue #12641. */
 
-        co_return std::move(e);
+        throw BuildError(msg);
     }
 
     /* Compute the FS closure of the outputs and register them as
@@ -1165,10 +1161,7 @@ static GoalBase::Co<Outcome> buildWithHook(
     outputLocks.setDeletion(true);
     outputLocks.unlock();
 
-    co_return BuildResult::Success{
-        .status = BuildResult::Success::Built,
-        .builtOutputs = std::move(builtOutputs),
-    };
+    co_return Outcome{build_success::Built<SingleDrvOutputs>{.value = std::move(builtOutputs)}};
 #endif
 }
 
@@ -1328,8 +1321,7 @@ static GoalBase::Co<LocalBuildOutcome> buildLocally(
                 desugaredEnv = DesugaredEnv::create(worker.store, *drv, drvOptions, inputPaths);
             } catch (BuildError & e) {
                 outputLocks.unlock();
-                /* XXX: Slicing! */
-                co_return std::move(e);
+                throw;
             }
 
             DerivationBuilderParams params{
@@ -1397,8 +1389,7 @@ static GoalBase::Co<LocalBuildOutcome> buildLocally(
         });
     } catch (BuildError & e) {
         builder->killChild();
-        /* XXX: Slicing! */
-        co_return std::move(e);
+        throw;
     }
 
     buildLog->flush();
@@ -1415,17 +1406,16 @@ static GoalBase::Co<LocalBuildOutcome> buildLocally(
         builder->cleanupBuild(false);
         builder.reset();
         outputLocks.unlock();
-        co_return fixupBuilderFailureErrorMessage(
+        auto msg = builderFailureMessage(
             worker,
             drvPath,
             drv,
-            {
-                !derivation::type(*drv).isSandboxed() || diskFull ? BuildResult::Failure::TransientFailure
-                                                                  : BuildResult::Failure::PermanentFailure,
-                status,
-                diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
-            },
+            status,
+            diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
             *buildLog);
+        if (!derivation::type(*drv).isSandboxed() || diskFull)
+            throw build_error::TransientFailure(msg);
+        throw build_error::PermanentFailure(msg);
     }
 
     SingleDrvOutputs builtOutputs;
@@ -1440,12 +1430,11 @@ static GoalBase::Co<LocalBuildOutcome> buildLocally(
     } catch (BuilderFailureError & e) {
         builder.reset();
         outputLocks.unlock();
-        co_return fixupBuilderFailureErrorMessage(worker, drvPath, drv, std::move(e), *buildLog);
+        throw BuildError(builderFailureMessage(worker, drvPath, drv, e.builderStatus, e.extraMsgAfter, *buildLog));
     } catch (BuildError & e) {
         builder.reset();
         outputLocks.unlock();
-        /* XXX: Slicing! */
-        co_return std::move(e);
+        throw;
     }
     {
         builder.reset();
@@ -1480,25 +1469,23 @@ static GoalBase::Co<LocalBuildOutcome> buildLocally(
            (unlinked) lock files. */
         outputLocks.setDeletion(true);
         outputLocks.unlock();
-        co_return BuildResult::Success{
-            .status = BuildResult::Success::Built,
-            .builtOutputs = std::move(builtOutputs),
-        };
+        co_return Outcome{build_success::Built<SingleDrvOutputs>{.value = std::move(builtOutputs)}};
     }
 }
 
-static BuildError fixupBuilderFailureErrorMessage(
+static std::string builderFailureMessage(
     Worker & worker,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
-    BuilderFailureError e,
+    int builderStatus,
+    std::string_view extraMsgAfter,
     BuildLog & buildLog)
 {
     auto msg =
         fmt("Cannot build '%s'.\n"
             "Reason: " ANSI_RED "builder %s" ANSI_NORMAL ".",
             Magenta(worker.store.printStorePath(drvPath)),
-            statusToString(e.builderStatus));
+            statusToString(builderStatus));
 
     msg += showKnownOutputs(worker.store, *drv);
 
@@ -1520,9 +1507,9 @@ static BuildError fixupBuilderFailureErrorMessage(
                 worker.store.printStorePath(drvPath));
     }
 
-    msg += e.extraMsgAfter;
+    msg += extraMsgAfter;
 
-    return BuildError{e.status, msg};
+    return msg;
 }
 
 static HookReply tryBuildHook(
@@ -1643,14 +1630,11 @@ LogFile::~LogFile()
     }
 }
 
-static BuildError logLimitExceeded(GoalContext & goal)
+static build_error::LogLimitExceeded logLimitExceeded(GoalContext & goal)
 {
     auto & worker = goal.worker;
-    return BuildError(
-        BuildResult::Failure::LogLimitExceeded,
-        "%s killed after writing more than %d bytes of log output",
-        goal.getName(),
-        worker.settings.maxLogSize);
+    return build_error::LogLimitExceeded(
+        "%s killed after writing more than %d bytes of log output", goal.getName(), worker.settings.maxLogSize);
 }
 
 static std::map<std::string, std::optional<StorePath>>

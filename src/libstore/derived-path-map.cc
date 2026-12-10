@@ -130,8 +130,8 @@ std::strong_ordering DerivedPathMap<StringSet>::ChildNode::operator <=> (
 template struct DerivedPathMap<StringSet>::ChildNode;
 template struct DerivedPathMap<StringSet>;
 
-template struct DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<Goal<BuildResult>>>>;
-template struct DerivedPathMap<std::weak_ptr<Goal<BuildTraceResult>>>;
-template struct DerivedPathMap<std::weak_ptr<Goal<DerivedOutputResult>>>;
+template struct DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<Goal<build_success::DerivationOutputs>>>>;
+template struct DerivedPathMap<std::weak_ptr<Goal<UnkeyedRealisation>>>;
+template struct DerivedPathMap<std::weak_ptr<Goal<StorePath>>>;
 
 }; // namespace nix

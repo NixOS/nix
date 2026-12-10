@@ -11,20 +11,16 @@
 namespace nix {
 
 struct BuilderFailureError;
-struct DerivedOutputResult;
 
 /**
  * What a goal resolving a derivation produces.
  */
 struct DerivationResolutionResult
 {
-    BuildResult buildResult;
-
     /**
-     * If the derivation needed to be resolved, this is resulting
-     * resolved derivations and its path.
+     * The resolved derivation, and its path.
      */
-    std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolvedDrv;
+    std::pair<StorePath, BasicDerivation> resolvedDrv;
 
     /**
      * The "unresolution" that would revert what this goal does.
@@ -45,11 +41,6 @@ struct DerivationResolutionResult
      */
     std::map<StorePath, SingleDerivedPath::Built> inputOrigins;
 };
-
-inline const BuildResult::Failure * goalFailure(const DerivationResolutionResult & result)
-{
-    return result.buildResult.tryGetFailure();
-}
 
 /**
  * A goal for resolving a derivation. Resolving a derivation (@see

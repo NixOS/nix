@@ -833,7 +833,8 @@ struct CmdFlakeCheck : FlakeCommand, MixPrintOutPaths, MixOutLinkBase
 
             // Report build failures with attribute paths
             for (auto & result : results) {
-                if (auto * failure = result.tryGetFailure()) {
+                if (!result.result) {
+                    auto * failure = &*result.result.error();
                     auto it = attrPathsByDrv.find(result.path);
                     if (it != attrPathsByDrv.end() && !it->second.empty()) {
                         for (auto & attrPath : it->second) {

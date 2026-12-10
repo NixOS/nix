@@ -25,6 +25,6 @@ class Worker;
  * @param id The output deriving path we're trying to resolve.
  * This can be nested (dynamic derivations).
  */
-GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDerivedPath::Built id);
+GoalBase::Co<UnkeyedRealisation> buildTraceTrampoline(GoalContext & goal, SingleDerivedPath::Built id);
 
 } // namespace nix

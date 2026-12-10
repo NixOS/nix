@@ -86,13 +86,20 @@ namespace nix {
  * @param drvReq How to obtain a store path of the derivation to build.
  * @param wantedOutputs The specific outputs that we need to build.
  */
-GoalBase::Co<BuildResult> derivationTrampoline(
-    GoalContext & goal, ref<const SingleDerivedPath> drvReq, OutputsSpec wantedOutputs, BuildMode buildMode);
+GoalBase::Co<build_success::DerivationOutputs> derivationTrampoline(
+    GoalContext & goal,
+    ref<const SingleDerivedPath> drvReq,
+    OutputsSpec wantedOutputs,
+    BuildMode buildMode);
 
 /**
  * The same, for a derivation we already have: @p drv, at @p drvPath.
  */
-GoalBase::Co<BuildResult> derivationTrampoline(
-    GoalContext & goal, StorePath drvPath, OutputsSpec wantedOutputs, Derivation drv, BuildMode buildMode);
+GoalBase::Co<build_success::DerivationOutputs> derivationTrampoline(
+    GoalContext & goal,
+    StorePath drvPath,
+    OutputsSpec wantedOutputs,
+    Derivation drv,
+    BuildMode buildMode);
 
 } // namespace nix

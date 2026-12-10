@@ -6,7 +6,7 @@
 
 namespace nix {
 
-GoalBase::Co<BuildTraceResult> substituteDrvOutput(GoalContext & goal, DrvOutput id)
+GoalBase::Co<UnkeyedRealisation> substituteDrvOutput(GoalContext & goal, DrvOutput id)
 {
     auto & worker = goal.worker;
 
@@ -14,10 +14,7 @@ GoalBase::Co<BuildTraceResult> substituteDrvOutput(GoalContext & goal, DrvOutput
 
     /* If the derivation already exists, we’re done */
     if (auto outputInfo = worker.store.queryRealisation(id)) {
-        co_return BuildTraceResult{
-            .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
-            .outputInfo = std::move(outputInfo),
-        };
+        co_return *outputInfo;
     }
 
     auto search = co_await findFromSubstituters<std::shared_ptr<const UnkeyedRealisation>>(
@@ -48,10 +45,7 @@ GoalBase::Co<BuildTraceResult> substituteDrvOutput(GoalContext & goal, DrvOutput
         auto outputInfo = std::move(search.found);
         worker.store.registerDrvOutput({*outputInfo, id}, CheckSigs);
         goal.trace("finished");
-        co_return BuildTraceResult{
-            .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}},
-            .outputInfo = std::move(outputInfo),
-        };
+        co_return *outputInfo;
     }
 
     /* None left.  Terminate this goal and let someone else deal
@@ -64,19 +58,12 @@ GoalBase::Co<BuildTraceResult> substituteDrvOutput(GoalContext & goal, DrvOutput
         worker.updateProgress();
     }
 
-    throw search.someFailed
-        ? BuildResult::Failure{{
-              .status = BuildResult::Failure::TransientFailure,
-              .msg = HintFmt(
-                  "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
-                  id.render(worker.store)),
-          }}
-        : BuildResult::Failure{{
-              .status = BuildResult::Failure::NoSubstituters,
-              .msg = HintFmt(
-                  "derivation output '%s' is required, but there is no substituter that can provide it",
-                  id.render(worker.store)),
-          }};
+    if (search.someFailed)
+        throw build_error::TransientFailure(
+            "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
+            id.render(worker.store));
+    throw build_error::NoSubstituters(
+        "derivation output '%s' is required, but there is no substituter that can provide it", id.render(worker.store));
 }
 
 } // namespace nix

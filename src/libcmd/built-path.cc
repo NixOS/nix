@@ -149,13 +149,13 @@ SingleBuiltPath getBuiltPath(ref<Store> evalStore, ref<Store> store, const Singl
 
 BuiltPath toBuiltPath(KeyedBuildResult & result, ref<Store> evalStore, ref<Store> store)
 {
-    auto success = result.tryGetSuccess();
-    assert(success);
+    assert(result.result);
+    auto & success = result.result.value();
     return std::visit(
         overloaded{
             [&](const DerivedPath::Built & bfd) {
                 std::map<std::string, StorePath> outputs;
-                for (auto & [outputName, realisation] : success->builtOutputs)
+                for (auto & [outputName, realisation] : buildResultOutputs(success))
                     outputs.emplace(outputName, realisation.outPath);
                 BuiltPath bp = BuiltPath::Built{
                     .drvPath = make_ref<SingleBuiltPath>(getBuiltPath(evalStore, store, *bfd.drvPath)),

@@ -36,7 +36,7 @@ private:
         throw Unsupported("operation '%s' is not supported by store '%s'", op, store->config->getHumanReadableURI());
     }
 
-    std::variant<BuildResultSuccessStatus, BuildError>
+    Result<BuildResultStatus, ExceptionPtr<BuildError>>
     buildPathsRaw(const std::vector<DerivedPath> & reqs, BuildMode buildMode);
 
 public:
@@ -46,7 +46,8 @@ public:
     std::vector<KeyedBuildResult>
     buildPathsWithResults(const std::vector<DerivedPath> & reqs, BuildMode buildMode) override;
 
-    BuildResult buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
+    build_success::DerivationOutputs
+    buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
 
     /**
      * Note, the returned function must only be called once, or we'll
@@ -246,14 +247,17 @@ static ServeProto::BuildOptions buildSettings()
     };
 }
 
-BuildResult
+build_success::DerivationOutputs
 LegacySSHBuilder::buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
     auto conn(store->connections->get());
 
     conn->putBuildDerivationRequest(*store, drvPath, drv, buildSettings());
 
-    return conn->getBuildDerivationResponse(*store);
+    auto result = conn->getBuildDerivationResponse(*store);
+    if (!result)
+        result.error().rethrow();
+    return std::get<build_success::DerivationOutputs>(std::move(result).value());
 }
 
 fun<BuildResult()> LegacySSHBuilder::buildDerivationAsync(
@@ -266,7 +270,7 @@ fun<BuildResult()> LegacySSHBuilder::buildDerivationAsync(
     return [store = this->store, conn]() -> BuildResult { return (*conn)->getBuildDerivationResponse(*store); };
 }
 
-std::variant<BuildResultSuccessStatus, BuildError>
+Result<BuildResultStatus, ExceptionPtr<BuildError>>
 LegacySSHBuilder::buildPathsRaw(const std::vector<DerivedPath> & drvPaths, BuildMode buildMode)
 {
     auto conn(store->connections->get());
@@ -297,23 +301,18 @@ LegacySSHBuilder::buildPathsRaw(const std::vector<DerivedPath> & drvPaths, Build
     conn->to.flush();
 
     auto status = CommonProto::Serialise<BuildResultStatus>::read(*store, {conn->from});
-    return std::visit(
-        overloaded{
-            [&](BuildResultSuccessStatus s) -> std::variant<BuildResultSuccessStatus, BuildError> { return s; },
-            [&](BuildResultFailureStatus s) -> std::variant<BuildResultSuccessStatus, BuildError> {
-                std::string errorMsg;
-                conn->from >> errorMsg;
-                return BuildError{s, std::move(errorMsg)};
-            },
-        },
-        status);
+    if (isSuccess(status))
+        return status;
+    std::string errorMsg;
+    conn->from >> errorMsg;
+    return buildErrorOfStatus(status, HintFmt(std::move(errorMsg)), std::nullopt);
 }
 
 void LegacySSHBuilder::buildPaths(const std::vector<DerivedPath> & drvPaths, BuildMode buildMode)
 {
     auto status = buildPathsRaw(drvPaths, buildMode);
-    if (auto * failure = std::get_if<BuildError>(&status))
-        throw *failure;
+    if (!status)
+        status.error().rethrow();
 }
 
 std::vector<KeyedBuildResult>
@@ -332,30 +331,23 @@ LegacySSHBuilder::buildPathsWithResults(const std::vector<DerivedPath> & reqs, B
                 [&](const DerivedPath::Opaque & bo) {
                     results.push_back(
                         KeyedBuildResult{
-                            {.inner = std::visit(
-                                 overloaded{
-                                     [](const BuildResultSuccessStatus & s) -> decltype(BuildResult::inner) {
-                                         return BuildResult::Success{.status = s};
-                                     },
-                                     [](const BuildError & e) -> decltype(BuildResult::inner) { return e; },
-                                 },
-                                 status)},
-                            /* .path = */ req,
+                            .path = req,
+                            .result = status
+                                          ? BuildResult{buildSuccessOfStatus(status.value(), false, {}, std::nullopt)}
+                                          : BuildResult{status.error()},
                         });
                 },
                 [&](const DerivedPath::Built & bfd) {
-                    if (auto * failure = std::get_if<BuildError>(&status)) {
+                    if (!status) {
                         results.push_back(
                             KeyedBuildResult{
-                                {.inner = *failure},
-                                /* .path = */ req,
+                                .path = req,
+                                .result = status.error(),
                             });
                         return;
                     }
 
-                    BuildResult::Success success{
-                        .status = std::get<BuildResultSuccessStatus>(status),
-                    };
+                    SingleDrvOutputs builtOutputs;
 
                     auto drvPath = resolveDerivedPath(*store, *bfd.drvPath);
                     auto built = resolveDerivedPath(*store, bfd);
@@ -365,9 +357,9 @@ LegacySSHBuilder::buildPathsWithResults(const std::vector<DerivedPath> & reqs, B
                             auto realisation = store->queryRealisation(outputId);
                             if (!realisation)
                                 throw MissingRealisation(*store, outputId);
-                            success.builtOutputs.emplace(output, *realisation);
+                            builtOutputs.emplace(output, *realisation);
                         } else {
-                            success.builtOutputs.emplace(
+                            builtOutputs.emplace(
                                 output,
                                 UnkeyedRealisation{
                                     .outPath = outputPath,
@@ -377,8 +369,8 @@ LegacySSHBuilder::buildPathsWithResults(const std::vector<DerivedPath> & reqs, B
 
                     results.push_back(
                         KeyedBuildResult{
-                            {.inner = std::move(success)},
-                            /* .path = */ req,
+                            .path = req,
+                            .result = buildSuccessOfStatus(status.value(), true, std::move(builtOutputs), std::nullopt),
                         });
                 },
             },

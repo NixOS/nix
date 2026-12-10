@@ -50,6 +50,18 @@ void StoreConfigBase::anchor() {}
 
 void Builder::anchor() {}
 
+BuildResult
+buildDerivationResult(Builder & builder, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
+{
+    try {
+        return builder.buildDerivation(drvPath, drv, buildMode);
+    } catch (BuildError & e) {
+        return ExceptionPtr<BuildError>::current(e);
+    } catch (Error & e) {
+        return ExceptionPtr<BuildError>::make(BuildError(e.msg()));
+    }
+}
+
 static std::string canonStoreDir(std::string path)
 {
     if (path.empty() || path[0] != '/')
@@ -859,8 +871,7 @@ StorePathSet Store::exportReferences(const StorePathSet & storePaths, const Stor
 
     for (auto & storePath : storePaths) {
         if (!inputPaths.count(storePath))
-            throw BuildError(
-                BuildResult::Failure::InputRejected,
+            throw build_error::InputRejected(
                 "cannot export references of path '%s' because it is not in the input closure of the derivation",
                 printStorePath(storePath));
 

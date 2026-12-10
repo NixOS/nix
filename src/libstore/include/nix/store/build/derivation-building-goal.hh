@@ -35,7 +35,10 @@ typedef enum { rpAccept, rpDecline, rpPostpone } HookReply;
  * @param drv The derivation to build, with the outputs of its input
  * derivations already added to its input sources.
  */
-GoalBase::Co<BuildResult>
-buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDerivation> drv, BuildMode buildMode);
+GoalBase::Co<build_success::DerivationBuild> buildBasicDerivation(
+    GoalContext & goal,
+    StorePath drvPath,
+    ref<const BasicDerivation> drv,
+    BuildMode buildMode);
 
 } // namespace nix

@@ -8,7 +8,7 @@
 
 namespace nix {
 
-GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDerivedPath::Built id)
+GoalBase::Co<UnkeyedRealisation> buildTraceTrampoline(GoalContext & goal, SingleDerivedPath::Built id)
 {
     auto & worker = goal.worker;
 
@@ -34,9 +34,9 @@ GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDe
                 /* Its failure, if any, is ours: in particular a mere lack of
                    substituters for it is a mere lack of substituters for us. */
                 if (nrFailed > 0)
-                    throw *g->getFailure();
+                    g->rethrowFailure();
 
-                co_return g->result->outputInfo->outPath;
+                co_return g->result->outPath;
             },
         },
         id.drvPath->raw());
@@ -51,12 +51,7 @@ GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDe
     /* No build trace entry, for some other reason than that no
        substituter has one. Like then, whoever needs the output goes on
        to build it. */
-    auto noEntry = [](HintFmt msg) {
-        return BuildResult::Failure{{
-            .status = BuildResult::Failure::NoSubstituters,
-            .msg = std::move(msg),
-        }};
-    };
+    auto noEntry = [](HintFmt msg) { return build_error::NoSubstituters(std::move(msg)); };
 
     std::optional<Derivation> drvOpt;
     if (worker.evalStore.isValidPath(id2.drvPath))
@@ -68,21 +63,13 @@ GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDe
         auto outputs = outputsAndOptPaths(*drvOpt, worker.store);
         auto * output = get(outputs, id2.outputName);
         if (!output)
-            throw BuildResult::Failure{{
-                .status = BuildResult::Failure::MiscFailure,
-                .msg = HintFmt(
-                    "derivation '%s' has no output named '%s'",
-                    worker.store.printStorePath(id2.drvPath),
-                    id2.outputName),
-            }};
+            throw BuildError(HintFmt(
+                "derivation '%s' has no output named '%s'", worker.store.printStorePath(id2.drvPath), id2.outputName));
 
         /* If we have the derivation, and the output's path is statically
            known, that is the answer. */
         if (auto & outPath = output->second) {
-            co_return BuildTraceResult{
-                .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
-                .outputInfo = std::make_shared<UnkeyedRealisation>(*outPath),
-            };
+            co_return UnkeyedRealisation{.outPath = *outPath};
         }
 
         /* An impure derivation's outputs are never in the build trace,
@@ -119,9 +106,7 @@ GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDe
             throw noEntry(HintFmt(
                 "cannot resolve '%s' to look up its build trace entry", worker.store.printStorePath(id2.drvPath)));
 
-        /* This should be set if the goal succeeded */
-        assert(g->result->resolvedDrv);
-        key.drvPath = g->result->resolvedDrv->first;
+        key.drvPath = g->result->resolvedDrv.first;
     }
 
     auto g = worker.makeDrvOutputSubstitutionGoal(key);
@@ -133,7 +118,7 @@ GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDe
        derivation, but that's fine. We're not writing it to the DB; that's
        `g`'s job. */
     if (nrFailed > 0)
-        throw *g->getFailure();
+        g->rethrowFailure();
     co_return *g->result;
 }
 

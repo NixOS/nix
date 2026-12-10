@@ -18,21 +18,6 @@ namespace nix {
 
 void DerivationBuilderImpl::anchor() {}
 
-class NotDeterministic final : public CloneableError<NotDeterministic, BuildError>
-{
-    void anchor() override;
-
-public:
-    template<typename... Args>
-    NotDeterministic(FormatString<sizeof...(Args)> fs, const Args &... args)
-        : CloneableError(BuildResult::Failure::NotDeterministic, fs, args...)
-    {
-        isNonDeterministic = true;
-    }
-};
-
-void NotDeterministic::anchor() {}
-
 static void handleDiffHook(
     const std::filesystem::path & diffHook,
 #ifndef _WIN32
@@ -176,8 +161,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
 
         auto optSt = maybeLstat(actualPath);
         if (!optSt)
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
+            throw build_error::OutputRejected(
                 "builder for '%s' failed to produce output path for output '%s' at %s",
                 store->printStorePath(drvPath),
                 outputName,
@@ -191,8 +175,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
            user. */
         if ((!S_ISLNK(st.st_mode) && (st.st_mode & (S_IWGRP | S_IWOTH)))
             || (buildUser && st.st_uid != buildUser->getUID()))
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
+            throw build_error::OutputRejected(
                 "suspicious ownership or permission on %s for output '%s'; rejecting this build output",
                 PathFmt(actualPath),
                 outputName);
@@ -245,11 +228,8 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
     auto topoSortResult = topoSort(outputsToSort, [&](const std::string & name) -> const StringSet & {
         auto * orifu = get(outputReferencesIfUnregistered, name);
         if (!orifu)
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
-                "no output reference for '%s' in build of '%s'",
-                name,
-                store->printStorePath(drvPath));
+            throw build_error::OutputRejected(
+                "no output reference for '%s' in build of '%s'", name, store->printStorePath(drvPath));
         return std::visit(
             overloaded{
                 /* Since we'll use the already installed versions of these, we
@@ -265,8 +245,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
         overloaded{
             [&](Cycle<std::string> & cycle) -> std::vector<std::string> {
                 // TODO with more -vvvv also show the temporary paths for manual inspection.
-                throw BuildError(
-                    BuildResult::Failure::OutputRejected,
+                throw build_error::OutputRejected(
                     "cycle detected in build of '%s' in the references of output '%s' from output '%s'",
                     store->printStorePath(drvPath),
                     cycle.path,
@@ -381,15 +360,11 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
         auto newInfoFromCA = [&](const DerivationOutput::CAFloating outputHash) -> ValidPathInfo {
             auto st = get(outputStats, outputName);
             if (!st)
-                throw BuildError(
-                    BuildResult::Failure::OutputRejected,
-                    "output path %1% without valid stats info",
-                    PathFmt(actualPath));
+                throw build_error::OutputRejected("output path %1% without valid stats info", PathFmt(actualPath));
             if (outputHash.method.getFileIngestionMethod() == FileIngestionMethod::Flat) {
                 /* The output path should be a regular file without execute permission. */
                 if (!S_ISREG(st->st_mode) || (st->st_mode & S_IXUSR) != 0)
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
+                    throw build_error::OutputRejected(
                         "output path %1% should be a non-executable regular file "
                         "since recursive hashing is not enabled (one of outputHashMode={flat,text} is true)",
                         PathFmt(actualPath));
@@ -606,13 +581,13 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
                                 tmpDir);
                         }
 
-                        throw NotDeterministic(
+                        throw build_error::NotDeterministic(
                             "derivation '%s' may not be deterministic: output %s differs from %s",
                             store->printStorePath(drvPath),
                             PathFmt(store->toRealPath(newInfo.path)),
                             PathFmt(dst));
                     } else
-                        throw NotDeterministic(
+                        throw build_error::NotDeterministic(
                             "derivation '%s' may not be deterministic: output %s differs",
                             store->printStorePath(drvPath),
                             PathFmt(store->toRealPath(newInfo.path)));
@@ -735,11 +710,8 @@ SingleDrvOutputs DerivationBuilderImpl::checkSubmittedOutputs(LocalStore & local
     for (auto & [outputName, output] : drv.outputs) {
         // For some reason cannot be moved to checkOutputs, needs debugging
         if (!submittedOutputs->contains(outputName)) {
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
-                "builder for '%s' failed to submit output path for '%s'",
-                store->printStorePath(drvPath),
-                outputName);
+            throw build_error::OutputRejected(
+                "builder for '%s' failed to submit output path for '%s'", store->printStorePath(drvPath), outputName);
         }
 
         // We should have already checked that the derivation is content-addressing in startBuild

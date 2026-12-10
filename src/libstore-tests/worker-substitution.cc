@@ -101,7 +101,6 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
@@ -175,7 +174,6 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
@@ -266,7 +264,6 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 /**
@@ -445,7 +442,6 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 } // namespace nix

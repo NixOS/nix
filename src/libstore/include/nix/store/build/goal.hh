@@ -5,34 +5,17 @@
 #include "nix/store/store-api.hh"
 #include "nix/store/build-result.hh"
 #include "nix/util/async.hh"
+#include "nix/util/exception-ptr.hh"
 
 namespace nix {
 
 typedef std::weak_ptr<GoalBase> WeakGoalPtr;
 typedef std::set<WeakGoalPtr, std::owner_less<WeakGoalPtr>> WeakGoals;
 
-class TimedOut final : public CloneableError<TimedOut, BuildError>
-{
-    void anchor() override;
-
-public:
-    time_t maxDuration;
-
-    TimedOut(time_t maxDuration);
-};
-
 /**
  * A map of paths to goals (and the other way around).
  */
 typedef std::map<StorePath, WeakGoalPtr> WeakGoalMap;
-
-/**
- * What a goal producing a `BuildResult` failed with, if it did.
- */
-inline const BuildResult::Failure * goalFailure(const BuildResult & result)
-{
-    return result.tryGetFailure();
-}
 
 class GoalScheduling;
 
@@ -66,11 +49,26 @@ struct GoalBase : public std::enable_shared_from_this<GoalBase>
     virtual bool finished() const = 0;
 
     /**
-     * What the goal failed with, if it has finished and failed: the
-     * `BuildError` its top-level coroutine threw, or else what its result
-     * failed with.
+     * What the goal failed with, if it has finished and failed: goals fail
+     * by their top-level coroutine throwing a `BuildError`.
      */
-    virtual const BuildResult::Failure * getFailure() const = 0;
+    virtual const BuildError * getFailure() const = 0;
+
+    /**
+     * What the goal failed with (see @ref getFailure), as it was thrown.
+     * Only to be called once the goal has failed.
+     */
+    virtual const ExceptionPtr<BuildError> & getFailurePtr() const = 0;
+
+    /**
+     * Rethrow what the goal failed with (see @ref getFailure), as a
+     * copy of the same type, e.g. keeping the timings of a
+     * `FailedBuild`. Only to be called once the goal has failed.
+     */
+    [[noreturn]] void rethrowFailure() const
+    {
+        getFailurePtr().rethrow();
+    }
 
     /**
      * Hack to say that this goal should not log the failure, but instead keep
@@ -103,7 +101,9 @@ template<typename T>
 struct Goal : GoalBase
 {
     /**
-     * What the top-level coroutine returned, once it has.
+     * What the top-level coroutine returned, once it has. A goal fails
+     * by throwing instead (see @ref getFailure), so this is only ever
+     * what it produces on success.
      */
     std::optional<T> result;
 

@@ -7,6 +7,7 @@
 
 #include "nix/store/common-protocol.hh"
 #include "nix/store/gc-store.hh"
+#include "nix/store/build-result.hh"
 
 namespace nix {
 
@@ -33,7 +34,6 @@ struct Source;
 
 // items being serialised
 struct DerivedPath;
-struct BuildResult;
 struct KeyedBuildResult;
 struct ValidPathInfo;
 struct UnkeyedValidPathInfo;

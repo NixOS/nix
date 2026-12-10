@@ -16,50 +16,42 @@ namespace nix {
 
 BuildResult ServeProto::Serialise<BuildResult>::read(const StoreDirConfig & store, ServeProto::ReadConn conn)
 {
-    BuildResult res;
-    BuildResult::Success success;
-
-    // Temp variables for failure fields since BuildError uses methods
     std::string errorMsg;
+    BuildTimings timings;
     bool isNonDeterministic = false;
+    SingleDrvOutputs builtOutputs;
 
     auto status = ServeProto::Serialise<BuildResultStatus>::read(store, {conn.from});
     conn.from >> errorMsg;
 
     if (conn.version >= ServeProto::Version{2, 3})
-        conn.from >> res.timings.timesBuilt >> isNonDeterministic >> res.timings.startTime >> res.timings.stopTime;
+        conn.from >> timings.timesBuilt >> isNonDeterministic >> timings.startTime >> timings.stopTime;
 
     if (conn.version >= ServeProto::Version{2, 8}) {
-        success.builtOutputs = ServeProto::Serialise<std::map<OutputName, UnkeyedRealisation>>::read(store, conn);
+        builtOutputs = ServeProto::Serialise<std::map<OutputName, UnkeyedRealisation>>::read(store, conn);
     } else if (conn.version >= ServeProto::Version{2, 6}) {
         for (auto & [output, realisation] : ServeProto::Serialise<StringMap>::read(store, conn)) {
             size_t n = output.find("!");
             if (n == output.npos)
                 throw Error("Invalid derivation output id %s", output);
-            success.builtOutputs.insert_or_assign(
+            builtOutputs.insert_or_assign(
                 output.substr(n + 1),
                 UnkeyedRealisation{
                     StorePath{getString(valueAt(getObject(nlohmann::json::parse(realisation)), "outPath"))}});
         }
     }
 
-    res.inner = std::visit(
-        overloaded{
-            [&](BuildResult::Success::Status s) -> decltype(res.inner) {
-                success.status = s;
-                return std::move(success);
-            },
-            [&](BuildResult::Failure::Status s) -> decltype(res.inner) {
-                return BuildResult::Failure{{
-                    .status = s,
-                    .msg = HintFmt(std::move(errorMsg)),
-                    .isNonDeterministic = isNonDeterministic,
-                }};
-            },
-        },
-        status);
+    /* The timings mean something only when a build was performed, which
+       it was if it was performed at least once. (`isNonDeterministic`
+       is the same as the status being `NotDeterministic`.) */
+    std::optional<BuildTimings> buildTimings;
+    if (timings.timesBuilt > 0)
+        buildTimings = std::move(timings);
 
-    return res;
+    /* Only ever sent for the outputs of a derivation. */
+    if (isSuccess(status))
+        return buildSuccessOfStatus(status, true, std::move(builtOutputs), std::move(buildTimings));
+    return buildErrorOfStatus(status, HintFmt(std::move(errorMsg)), std::move(buildTimings));
 }
 
 void ServeProto::Serialise<BuildResult>::write(
@@ -67,47 +59,39 @@ void ServeProto::Serialise<BuildResult>::write(
 {
     /* The protocol predates the use of sum types (std::variant) to
        separate the success or failure cases. As such, it transits some
-       success- or failure-only fields in both cases. This helper
-       function helps support this: in each case, we just pass the old
-       default value for the fields that don't exist in that case. */
-    auto common = [&](std::string_view errorMsg, bool isNonDeterministic, const auto & builtOutputs) {
-        conn.to << errorMsg;
+       success- or failure-only fields in both cases. In each case, we
+       just pass the old default value for the fields that don't exist
+       in that case. */
+    auto status = res ? buildResultStatus(res.value()) : buildResultStatus(*res.error());
+    std::string errorMsg = res ? "" : res.error()->message();
+    bool isNonDeterministic = !res && dynamic_cast<const build_error::NotDeterministic *>(&*res.error());
+    auto timings = buildResultTimings(res).value_or(BuildTimings{});
+    auto builtOutputs = res ? buildResultOutputs(res.value()) : SingleDrvOutputs{};
 
-        if (conn.version >= ServeProto::Version{2, 3})
-            conn.to << res.timings.timesBuilt << isNonDeterministic << res.timings.startTime << res.timings.stopTime;
+    ServeProto::write(store, {conn.to}, status);
+    conn.to << errorMsg;
 
-        if (conn.version >= ServeProto::Version{2, 8}) {
-            ServeProto::write(store, conn, builtOutputs);
-        } else if (conn.version >= ServeProto::Version{2, 6}) {
-            // Old clients read `builtOutputs` as a `StringMap` keyed
-            // by `sha256:<hex>!<outputName>` with JSON-encoded
-            // realisations.  The derivation hash no longer exists, but
-            // old clients only extract `outputName` and `outPath`, so
-            // a dummy hash suffices.
-            StringMap sm;
-            for (auto & [outputName, realisation] : builtOutputs) {
-                auto dummyId = Hash::dummy.to_string(HashFormat::Base16, true) + "!" + outputName;
-                nlohmann::json j;
-                j["id"] = dummyId;
-                j["outPath"] = realisation.outPath.to_string();
-                sm[dummyId] = j.dump();
-            }
-            ServeProto::write(store, conn, sm);
+    if (conn.version >= ServeProto::Version{2, 3})
+        conn.to << timings.timesBuilt << isNonDeterministic << timings.startTime << timings.stopTime;
+
+    if (conn.version >= ServeProto::Version{2, 8}) {
+        ServeProto::write(store, conn, builtOutputs);
+    } else if (conn.version >= ServeProto::Version{2, 6}) {
+        // Old clients read `builtOutputs` as a `StringMap` keyed
+        // by `sha256:<hex>!<outputName>` with JSON-encoded
+        // realisations.  The derivation hash no longer exists, but
+        // old clients only extract `outputName` and `outPath`, so
+        // a dummy hash suffices.
+        StringMap sm;
+        for (auto & [outputName, realisation] : builtOutputs) {
+            auto dummyId = Hash::dummy.to_string(HashFormat::Base16, true) + "!" + outputName;
+            nlohmann::json j;
+            j["id"] = dummyId;
+            j["outPath"] = realisation.outPath.to_string();
+            sm[dummyId] = j.dump();
         }
-    };
-
-    std::visit(
-        overloaded{
-            [&](const BuildResult::Failure & failure) {
-                ServeProto::write(store, {conn.to}, BuildResultStatus{failure.status});
-                common(failure.message(), failure.isNonDeterministic, decltype(BuildResult::Success::builtOutputs){});
-            },
-            [&](const BuildResult::Success & success) {
-                ServeProto::write(store, {conn.to}, BuildResultStatus{success.status});
-                common(/*errorMsg=*/"", /*isNonDeterministic=*/false, success.builtOutputs);
-            },
-        },
-        res.inner);
+        ServeProto::write(store, conn, sm);
+    }
 }
 
 UnkeyedValidPathInfo ServeProto::Serialise<UnkeyedValidPathInfo>::read(const StoreDirConfig & store, ReadConn conn)

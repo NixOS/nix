@@ -91,15 +91,15 @@ builtPathsWithResultToJSON(const std::vector<BuiltPathWithResult> & buildables, 
     auto res = nlohmann::json::array();
     for (auto & b : buildables) {
         auto j = b.path.toJSON(store);
-        if (b.result) {
-            if (b.result->timings.startTime)
-                j["startTime"] = b.result->timings.startTime;
-            if (b.result->timings.stopTime)
-                j["stopTime"] = b.result->timings.stopTime;
-            if (b.result->timings.cpuUser)
-                j["cpuUser"] = ((double) b.result->timings.cpuUser->count()) / 1000000;
-            if (b.result->timings.cpuSystem)
-                j["cpuSystem"] = ((double) b.result->timings.cpuSystem->count()) / 1000000;
+        if (auto timings = b.result ? buildResultTimings(*b.result) : std::nullopt) {
+            if (timings->startTime)
+                j["startTime"] = timings->startTime;
+            if (timings->stopTime)
+                j["stopTime"] = timings->stopTime;
+            if (timings->cpuUser)
+                j["cpuUser"] = ((double) timings->cpuUser->count()) / 1000000;
+            if (timings->cpuSystem)
+                j["cpuSystem"] = ((double) timings->cpuSystem->count()) / 1000000;
         }
         res.push_back(j);
     }

@@ -280,14 +280,64 @@ void WorkerProto::Serialise<SingleDerivedPath>::write(
         req.raw());
 }
 
+/**
+ * Read a `BuildResult` for a request for the outputs of a derivation
+ * (@p derivation), or for a store path, which the wire format does not
+ * say itself.
+ */
+static BuildResult readBuildResult(const StoreDirConfig & store, WorkerProto::ReadConn conn, bool derivation)
+{
+    std::string errorMsg;
+    BuildTimings timings;
+    bool isNonDeterministic = false;
+    SingleDrvOutputs builtOutputs;
+
+    auto status = WorkerProto::Serialise<BuildResultStatus>::read(store, conn);
+    conn.from >> errorMsg;
+
+    if (conn.version >= WorkerProto::Version{.number = {1, 29}}) {
+        conn.from >> timings.timesBuilt >> isNonDeterministic >> timings.startTime >> timings.stopTime;
+    }
+    if (conn.version >= WorkerProto::Version{.number = {1, 37}}) {
+        timings.cpuUser = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
+        timings.cpuSystem = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
+    }
+
+    if (conn.version.features.contains(WorkerProto::featureRealisationWithPath)) {
+        builtOutputs = WorkerProto::Serialise<std::map<OutputName, UnkeyedRealisation>>::read(store, conn);
+    } else if (conn.version >= WorkerProto::Version{.number = {1, 28}}) {
+        for (auto && [output, realisation] : WorkerProto::Serialise<StringMap>::read(store, conn)) {
+            size_t n = output.find("!");
+            if (n == output.npos)
+                throw Error("Invalid derivation output id %s", output);
+            builtOutputs.insert_or_assign(
+                output.substr(n + 1),
+                UnkeyedRealisation{
+                    StorePath{getString(valueAt(getObject(nlohmann::json::parse(realisation)), "outPath"))}});
+        }
+    }
+
+    /* The timings mean something only when a build was performed, which
+       it was if it was performed at least once. (`isNonDeterministic`
+       is the same as the status being `NotDeterministic`.) */
+    std::optional<BuildTimings> buildTimings;
+    if (timings.timesBuilt > 0)
+        buildTimings = std::move(timings);
+
+    if (isSuccess(status))
+        return buildSuccessOfStatus(status, derivation, std::move(builtOutputs), std::move(buildTimings));
+    return buildErrorOfStatus(status, HintFmt(std::move(errorMsg)), std::move(buildTimings));
+}
+
 KeyedBuildResult
 WorkerProto::Serialise<KeyedBuildResult>::read(const StoreDirConfig & store, WorkerProto::ReadConn conn)
 {
     auto path = WorkerProto::Serialise<DerivedPath>::read(store, conn);
-    auto br = WorkerProto::Serialise<BuildResult>::read(store, conn);
+    auto derivation = std::holds_alternative<DerivedPath::Built>(path.raw());
+    auto result = readBuildResult(store, conn, derivation);
     return KeyedBuildResult{
-        std::move(br),
-        /* .path = */ std::move(path),
+        .path = std::move(path),
+        .result = std::move(result),
     };
 }
 
@@ -295,60 +345,13 @@ void WorkerProto::Serialise<KeyedBuildResult>::write(
     const StoreDirConfig & store, WorkerProto::WriteConn conn, const KeyedBuildResult & res)
 {
     WorkerProto::write(store, conn, res.path);
-    WorkerProto::write(store, conn, static_cast<const BuildResult &>(res));
+    WorkerProto::write(store, conn, res.result);
 }
 
 BuildResult WorkerProto::Serialise<BuildResult>::read(const StoreDirConfig & store, WorkerProto::ReadConn conn)
 {
-    BuildResult res;
-    BuildResult::Success success;
-
-    // Temp variables for failure fields since BuildError uses methods
-    std::string errorMsg;
-    bool isNonDeterministic = false;
-
-    auto status = WorkerProto::Serialise<BuildResultStatus>::read(store, conn);
-    conn.from >> errorMsg;
-
-    if (conn.version >= WorkerProto::Version{.number = {1, 29}}) {
-        conn.from >> res.timings.timesBuilt >> isNonDeterministic >> res.timings.startTime >> res.timings.stopTime;
-    }
-    if (conn.version >= WorkerProto::Version{.number = {1, 37}}) {
-        res.timings.cpuUser = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
-        res.timings.cpuSystem = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
-    }
-
-    if (conn.version.features.contains(WorkerProto::featureRealisationWithPath)) {
-        success.builtOutputs = WorkerProto::Serialise<std::map<OutputName, UnkeyedRealisation>>::read(store, conn);
-    } else if (conn.version >= WorkerProto::Version{.number = {1, 28}}) {
-        for (auto && [output, realisation] : WorkerProto::Serialise<StringMap>::read(store, conn)) {
-            size_t n = output.find("!");
-            if (n == output.npos)
-                throw Error("Invalid derivation output id %s", output);
-            success.builtOutputs.insert_or_assign(
-                output.substr(n + 1),
-                UnkeyedRealisation{
-                    StorePath{getString(valueAt(getObject(nlohmann::json::parse(realisation)), "outPath"))}});
-        }
-    }
-
-    res.inner = std::visit(
-        overloaded{
-            [&](BuildResult::Success::Status s) -> decltype(res.inner) {
-                success.status = s;
-                return std::move(success);
-            },
-            [&](BuildResult::Failure::Status s) -> decltype(res.inner) {
-                return BuildResult::Failure{{
-                    .status = s,
-                    .msg = HintFmt(std::move(errorMsg)),
-                    .isNonDeterministic = isNonDeterministic,
-                }};
-            },
-        },
-        status);
-
-    return res;
+    /* Only ever sent for the outputs of a derivation. */
+    return readBuildResult(store, conn, true);
 }
 
 void WorkerProto::Serialise<BuildResult>::write(
@@ -356,51 +359,43 @@ void WorkerProto::Serialise<BuildResult>::write(
 {
     /* The protocol predates the use of sum types (std::variant) to
        separate the success or failure cases. As such, it transits some
-       success- or failure-only fields in both cases. This helper
-       function helps support this: in each case, we just pass the old
-       default value for the fields that don't exist in that case. */
-    auto common = [&](std::string_view errorMsg, bool isNonDeterministic, const auto & builtOutputs) {
-        conn.to << errorMsg;
-        if (conn.version >= WorkerProto::Version{.number = {1, 29}}) {
-            conn.to << res.timings.timesBuilt << isNonDeterministic << res.timings.startTime << res.timings.stopTime;
-        }
-        if (conn.version >= WorkerProto::Version{.number = {1, 37}}) {
-            WorkerProto::write(store, conn, res.timings.cpuUser);
-            WorkerProto::write(store, conn, res.timings.cpuSystem);
-        }
+       success- or failure-only fields in both cases. In each case, we
+       just pass the old default value for the fields that don't exist
+       in that case. */
+    auto status = res ? buildResultStatus(res.value()) : buildResultStatus(*res.error());
+    std::string errorMsg = res ? "" : res.error()->message();
+    bool isNonDeterministic = !res && dynamic_cast<const build_error::NotDeterministic *>(&*res.error());
+    auto timings = buildResultTimings(res).value_or(BuildTimings{});
+    auto builtOutputs = res ? buildResultOutputs(res.value()) : SingleDrvOutputs{};
 
-        if (conn.version.features.contains(WorkerProto::featureRealisationWithPath)) {
-            WorkerProto::write(store, conn, builtOutputs);
-        } else if (conn.version >= WorkerProto::Version{.number = {1, 28}}) {
-            // Old clients read `builtOutputs` as a `StringMap` keyed
-            // by `sha256:<hex>!<outputName>` with JSON-encoded
-            // realisations. The derivation hash no longer exists, but
-            // old clients only extract `outputName` and `outPath`, so
-            // a dummy hash suffices.
-            StringMap sm;
-            for (auto & [outputName, realisation] : builtOutputs) {
-                auto dummyId = Hash::dummy.to_string(HashFormat::Base16, true) + "!" + outputName;
-                nlohmann::json j;
-                j["id"] = dummyId;
-                j["outPath"] = realisation.outPath.to_string();
-                sm[dummyId] = j.dump();
-            }
-            WorkerProto::write(store, conn, sm);
-        }
-    };
+    WorkerProto::write(store, conn, status);
+    conn.to << errorMsg;
+    if (conn.version >= WorkerProto::Version{.number = {1, 29}}) {
+        conn.to << timings.timesBuilt << isNonDeterministic << timings.startTime << timings.stopTime;
+    }
+    if (conn.version >= WorkerProto::Version{.number = {1, 37}}) {
+        WorkerProto::write(store, conn, timings.cpuUser);
+        WorkerProto::write(store, conn, timings.cpuSystem);
+    }
 
-    std::visit(
-        overloaded{
-            [&](const BuildResult::Failure & failure) {
-                WorkerProto::write(store, conn, BuildResultStatus{failure.status});
-                common(failure.message(), failure.isNonDeterministic, decltype(BuildResult::Success::builtOutputs){});
-            },
-            [&](const BuildResult::Success & success) {
-                WorkerProto::write(store, conn, BuildResultStatus{success.status});
-                common(/*errorMsg=*/"", /*isNonDeterministic=*/false, success.builtOutputs);
-            },
-        },
-        res.inner);
+    if (conn.version.features.contains(WorkerProto::featureRealisationWithPath)) {
+        WorkerProto::write(store, conn, builtOutputs);
+    } else if (conn.version >= WorkerProto::Version{.number = {1, 28}}) {
+        // Old clients read `builtOutputs` as a `StringMap` keyed
+        // by `sha256:<hex>!<outputName>` with JSON-encoded
+        // realisations. The derivation hash no longer exists, but
+        // old clients only extract `outputName` and `outPath`, so
+        // a dummy hash suffices.
+        StringMap sm;
+        for (auto & [outputName, realisation] : builtOutputs) {
+            auto dummyId = Hash::dummy.to_string(HashFormat::Base16, true) + "!" + outputName;
+            nlohmann::json j;
+            j["id"] = dummyId;
+            j["outPath"] = realisation.outPath.to_string();
+            sm[dummyId] = j.dump();
+        }
+        WorkerProto::write(store, conn, sm);
+    }
 }
 
 ValidPathInfo WorkerProto::Serialise<ValidPathInfo>::read(const StoreDirConfig & store, ReadConn conn)

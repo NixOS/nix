@@ -51,7 +51,7 @@ static UnkeyedRealisation assertPathValidity(
 static GoalBase::Co<UnkeyedRealisation>
 repairClosure(GoalContext & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
 
-GoalBase::Co<BuildResult> realiseDerivationOutput(
+GoalBase::Co<build_success::OutputRealisation> realiseDerivationOutput(
     GoalContext & goal,
     StorePath drvPath,
     ref<const Derivation> drv,
@@ -65,42 +65,32 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
     auto mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds);
     worker.updateProgress();
 
-    /* Finish with the given outcome. `statsFrom` is the result whose
-       statistics of the build (e.g. its start time and CPU time) to
-       keep, if any. */
-    auto success = [&](BuildResult::Success::Status status,
-                       UnkeyedRealisation builtOutput,
-                       BuildResult statsFrom = {}) -> BuildResult {
+    /* Finish successfully, having obtained our output as `how` says. */
+    auto success = [&](build_success::OutputRealisation how) {
         mcExpectedBuilds.reset();
 
-        if (status == BuildResult::Success::Built)
+        if (std::holds_alternative<build_success::Built<UnkeyedRealisation>>(how))
             worker.doneBuilds++;
 
         worker.updateProgress();
 
-        auto res = std::move(statsFrom);
-        res.inner = BuildResult::Success{
-            .status = status,
-            .builtOutputs = {{wantedOutput, std::move(builtOutput)}},
-        };
-        return res;
+        return how;
     };
 
-    /* Account for having failed with `ex`, without finishing yet: for
-       when the failure is still to be returned, along with more of a
-       `BuildResult`. */
+    /* Account for our failing with `ex`, without finishing yet: for
+       when the failure is still to be passed on in some other way. */
     auto noteFailure = [&](const BuildError & ex) {
         mcExpectedBuilds.reset();
 
-        worker.exitStatusFlags.updateFromStatus(ex.status);
-        if (ex.status != BuildResult::Failure::DependencyFailed)
+        worker.exitStatusFlags.update(ex);
+        if (!dynamic_cast<const build_error::DependencyFailed *>(&ex))
             worker.failedBuilds++;
 
         worker.updateProgress();
     };
 
-    /* Finish by failing with `ex`. */
-    auto fail = [&](BuildError ex) {
+    /* Finish by failing with `ex`, thrown keeping its type. */
+    auto fail = [&]<std::derived_from<BuildError> E>(E ex) {
         noteFailure(ex);
         throw std::move(ex);
     };
@@ -111,10 +101,7 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
        might not have it. */
     if (!drv->outputs.contains(wantedOutput))
         fail(BuildError(
-            BuildResult::Failure::MiscFailure,
-            "derivation '%s' does not have wanted output '%s'",
-            worker.store.printStorePath(drvPath),
-            wantedOutput));
+            "derivation '%s' does not have wanted output '%s'", worker.store.printStorePath(drvPath), wantedOutput));
 
     auto drvOptions = [&]() -> DerivationOptions<SingleDerivedPath> {
         try {
@@ -143,7 +130,7 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
 
         /* If they are all valid, then we're done. */
         if (checkResult && checkResult->second == PathStatus::Valid && buildMode == bmNormal) {
-            co_return success(BuildResult::Success::AlreadyValid, checkResult->first);
+            co_return success(build_success::AlreadyValid<UnkeyedRealisation>{checkResult->first});
         }
 
         Goals waitees;
@@ -164,8 +151,8 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
                 auto nrFailed = co_await goal.await(Goals{g});
 
                 if (nrFailed == 0) {
-                    assert(g->result->outputInfo);
-                    auto pathGoal = worker.makePathSubstitutionGoal(g->result->outputInfo->outPath);
+                    assert(g->result);
+                    auto pathGoal = worker.makePathSubstitutionGoal(g->result->outPath);
                     substGoals.push_back(pathGoal);
                     bool pathFailed = co_await goal.await(Goals{pathGoal}) > 0;
 
@@ -195,14 +182,14 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
 
         bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
             auto * failure = g->getFailure();
-            return failure && failure->status != BuildResult::Failure::NoSubstituters;
+            return failure && !dynamic_cast<const build_error::NoSubstituters *>(failure);
         });
 
         if (substituterFailed && !worker.settings.tryFallback) {
-            fail(BuildError(
-                BuildResult::Failure::TransientFailure,
-                "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
-                worker.store.printStorePath(drvPath)));
+            fail(
+                build_error::TransientFailure(
+                    "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
+                    worker.store.printStorePath(drvPath)));
         }
 
         checkResult = checkPathValidity(worker, drvPath, *drv, wantedOutput, buildMode);
@@ -210,11 +197,12 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
         bool allValid = checkResult && checkResult->second == PathStatus::Valid;
 
         if (buildMode == bmNormal && allValid) {
-            co_return success(BuildResult::Success::Substituted, checkResult->first);
+            co_return success(build_success::Substituted<UnkeyedRealisation>{checkResult->first});
         }
         if (buildMode == bmRepair && allValid) {
             co_return success(
-                BuildResult::Success::AlreadyValid, co_await repairClosure(goal, drvPath, *drv, wantedOutput));
+                build_success::AlreadyValid<UnkeyedRealisation>{
+                    co_await repairClosure(goal, drvPath, *drv, wantedOutput)});
         }
         if (buildMode == bmCheck && !allValid)
             throw Error(
@@ -233,11 +221,11 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
         if (nrFailed != 0) {
             auto * failure = resolutionGoal->getFailure();
             assert(failure);
-            fail(*failure);
+            noteFailure(*failure);
+            resolutionGoal->rethrowFailure();
         }
 
-        assert(resolutionGoal->result->resolvedDrv);
-        auto & [pathResolved, drvResolved] = *resolutionGoal->result->resolvedDrv;
+        auto & [pathResolved, drvResolved] = resolutionGoal->result->resolvedDrv;
 
         auto resolvedDrvGoal = worker.makeDerivationGoal(
             pathResolved,
@@ -246,6 +234,8 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
             buildMode,
             /*storeDerivation=*/true,
             resolutionGoal->result->inputOrigins);
+        /* We'll handle the error below. */
+        resolvedDrvGoal->preserveFailure = true;
 
         {
             Goals waitees{resolvedDrvGoal};
@@ -254,44 +244,27 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
 
         goal.trace("resolved derivation finished");
 
-        if (!resolvedDrvGoal->result)
-            fail({
-                BuildResult::Failure::DependencyFailed,
-                "build of resolved derivation '%s' failed",
-                worker.store.printStorePath(pathResolved),
-            });
+        if (!resolvedDrvGoal->result) {
+            build_error::DependencyFailed e(
+                "build of resolved derivation '%s' failed", worker.store.printStorePath(pathResolved));
+            noteFailure(e);
+            /* Keep the statistics of the build of the resolved derivation. */
+            if (auto * timings = resolvedDrvGoal->getFailure()->buildTimings())
+                e.throwFromBuild(*timings);
+            throw e;
+        }
 
-        auto resolvedResult = *resolvedDrvGoal->result;
-
-        co_return std::visit(
-            overloaded{
-                [&](const BuildResult::Success & resolvedSuccess) -> BuildResult {
-                    /* A successful `DerivationGoal` always has its wanted output among
-                       its built outputs (see `success`). */
-                    auto * realisation = get(resolvedSuccess.builtOutputs, wantedOutput);
-                    assert(realisation);
-
-                    auto status = resolvedSuccess.status;
-                    if (status == BuildResult::Success::AlreadyValid)
-                        status = BuildResult::Success::ResolvesToAlreadyValid;
-
-                    /* Keep the statistics of the build of the resolved derivation. */
-                    return success(status, *realisation, resolvedResult);
+        /* That the resolved derivation's output was there already means
+           ours resolves to it. */
+        co_return success(
+            std::visit(
+                overloaded{
+                    [](const build_success::AlreadyValid<UnkeyedRealisation> & r) -> build_success::OutputRealisation {
+                        return build_success::ResolvesToAlreadyValid<UnkeyedRealisation>{r.value};
+                    },
+                    [](const auto & r) -> build_success::OutputRealisation { return r; },
                 },
-                [&](const BuildResult::Failure &) -> BuildResult {
-                    BuildError ex{
-                        BuildResult::Failure::DependencyFailed,
-                        "build of resolved derivation '%s' failed",
-                        worker.store.printStorePath(pathResolved),
-                    };
-                    noteFailure(ex);
-                    /* Keep the statistics of the build of the resolved derivation. */
-                    auto res = resolvedResult;
-                    res.inner = std::move(ex);
-                    return res;
-                },
-            },
-            resolvedResult.inner);
+                *resolvedDrvGoal->result));
     }
 
     /* Give up on substitution for the output we want, actually build this derivation */
@@ -413,44 +386,39 @@ GoalBase::Co<BuildResult> realiseDerivationOutput(
 
     goal.trace("outer build done");
 
-    /* Its failure is ours, already accounted for by it. */
+    /* Its failure, including the timings of a failed build, is ours. */
     if (!g->result)
-        throw *g->getFailure();
+        g->rethrowFailure();
 
-    auto result = *g->result;
-
-    if (auto * successP = result.tryGetSuccess()) {
-        auto & success = *successP;
+    auto realisationOf = [&](const SingleDrvOutputs & builtOutputs) -> UnkeyedRealisation {
         if (buildMode == bmCheck) {
             /* In checking mode, the builder will not register any outputs.
                So we want to make sure the ones that we wanted to check are
                properly there. */
-            success.builtOutputs = {{wantedOutput, assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode)}};
-        } else {
-            /* Otherwise the builder will give us info for out output, but
-               also for other outputs. Filter down to just our output so as
-               not to leak info on unrelated things. */
-            for (auto it = success.builtOutputs.begin(); it != success.builtOutputs.end();) {
-                if (it->first != wantedOutput) {
-                    it = success.builtOutputs.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-
-            /* If the wanted output is not in builtOutputs (e.g., because it
-               was already valid and therefore not re-registered), we need to
-               add it ourselves to ensure we return the correct information. */
-            if (success.builtOutputs.count(wantedOutput) == 0) {
-                debug(
-                    "BUG! wanted output '%s' not in builtOutputs, working around by adding it manually", wantedOutput);
-                success.builtOutputs = {
-                    {wantedOutput, assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode)}};
-            }
+            return assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode);
         }
-    }
+        /* Otherwise the builder will give us info for out output, but
+           also for other outputs. Filter down to just our output so as
+           not to leak info on unrelated things. */
+        if (auto * realisation = get(builtOutputs, wantedOutput))
+            return *realisation;
+        /* If the wanted output is not in builtOutputs (e.g., because it
+           was already valid and therefore not re-registered), we need to
+           add it ourselves to ensure we return the correct information. */
+        debug("BUG! wanted output '%s' not in builtOutputs, working around by adding it manually", wantedOutput);
+        return assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode);
+    };
 
-    co_return result;
+    co_return std::visit(
+        overloaded{
+            [&](const build_success::AlreadyValid<SingleDrvOutputs> & outputs) -> build_success::OutputRealisation {
+                return build_success::AlreadyValid<UnkeyedRealisation>{realisationOf(outputs.value)};
+            },
+            [&](const build_success::Built<SingleDrvOutputs> & outputs) -> build_success::OutputRealisation {
+                return build_success::Built<UnkeyedRealisation>{realisationOf(outputs.value), outputs.timings};
+            },
+        },
+        *g->result);
 }
 
 static GoalBase::Co<UnkeyedRealisation>

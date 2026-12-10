@@ -42,9 +42,8 @@ public:
 
     std::string extraMsgAfter;
 
-    BuilderFailureError(BuildResult::Failure::Status status, int builderStatus, std::string extraMsgAfter)
+    BuilderFailureError(int builderStatus, std::string extraMsgAfter)
         : CloneableError{
-            status,
               /* No message for now, because the caller will make for
                  us, with extra context */
               "",
@@ -78,7 +77,7 @@ struct DerivationBuilderParams
     const StorePath & drvPath;
 
     /**
-     * Where to record the statistics of the build.
+     * The timings of the build, for the builder to record.
      */
     BuildTimings & timings;
 

@@ -58,7 +58,6 @@ enum BuildMode : uint8_t { bmNormal, bmRepair, bmCheck };
 
 enum TrustedFlag : bool { NotTrusted = false, Trusted = true };
 
-struct BuildResult;
 struct KeyedBuildResult;
 
 struct Builder;

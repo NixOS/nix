@@ -612,7 +612,8 @@ public:
     std::vector<KeyedBuildResult>
     buildPathsWithResults(const std::vector<DerivedPath> & paths, BuildMode buildMode) override;
 
-    BuildResult buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
+    build_success::DerivationOutputs
+    buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
 
     void ensurePath(const StorePath & path) override;
 
@@ -688,18 +689,12 @@ RemoteBuilder::buildPathsWithResults(const std::vector<DerivedPath> & paths, Bui
                     [&](const DerivedPath::Opaque & bo) {
                         results.push_back(
                             KeyedBuildResult{
-                                {.inner{BuildResult::Success{
-                                    .status = BuildResult::Success::Substituted,
-                                }}},
-                                /* .path = */ bo,
+                                .path = bo,
+                                .result = buildSuccessOfStatus(BuildResultStatus::Substituted, false, {}, std::nullopt),
                             });
                     },
                     [&](const DerivedPath::Built & bfd) {
-                        BuildResult::Success success{
-                            .status = BuildResult::Success::Built,
-                        };
-
-                        OutputPathMap outputs;
+                        SingleDrvOutputs builtOutputs;
                         auto drvPath = resolveDerivedPath(*store, *bfd.drvPath);
                         auto built = resolveDerivedPath(*store, bfd);
                         for (auto & [output, outputPath] : built) {
@@ -708,9 +703,9 @@ RemoteBuilder::buildPathsWithResults(const std::vector<DerivedPath> & paths, Bui
                                 auto realisation = store->queryRealisation(outputId);
                                 if (!realisation)
                                     throw MissingRealisation(*store, outputId);
-                                success.builtOutputs.emplace(output, *realisation);
+                                builtOutputs.emplace(output, *realisation);
                             } else {
-                                success.builtOutputs.emplace(
+                                builtOutputs.emplace(
                                     output,
                                     UnkeyedRealisation{
                                         .outPath = outputPath,
@@ -720,8 +715,9 @@ RemoteBuilder::buildPathsWithResults(const std::vector<DerivedPath> & paths, Bui
 
                         results.push_back(
                             KeyedBuildResult{
-                                {.inner = std::move(success)},
-                                /* .path = */ bfd,
+                                .path = bfd,
+                                .result = buildSuccessOfStatus(
+                                    BuildResultStatus::Built, true, std::move(builtOutputs), std::nullopt),
                             });
                     }},
                 path.raw());
@@ -731,12 +727,16 @@ RemoteBuilder::buildPathsWithResults(const std::vector<DerivedPath> & paths, Bui
     }
 }
 
-BuildResult RemoteBuilder::buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
+build_success::DerivationOutputs
+RemoteBuilder::buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
     auto conn(store->getConnection());
     conn->putBuildDerivationRequest(*store, &conn.daemonException, drvPath, drv, buildMode);
     conn.processStderr();
-    return WorkerProto::Serialise<BuildResult>::read(*store, *conn);
+    auto result = WorkerProto::Serialise<BuildResult>::read(*store, *conn);
+    if (!result)
+        result.error().rethrow();
+    return std::get<build_success::DerivationOutputs>(std::move(result).value());
 }
 
 void RemoteBuilder::ensurePath(const StorePath & path)

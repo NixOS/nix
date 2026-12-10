@@ -16,7 +16,10 @@ namespace nix {
  * @param repair Whether to try to repair a valid path.
  * @param ca Content address for recomputing the store path.
  */
-GoalBase::Co<BuildResult>
-substitutePath(GoalContext & goal, StorePath storePath, RepairFlag repair, std::optional<ContentAddress> ca);
+GoalBase::Co<build_success::PathSubstitution> substitutePath(
+    GoalContext & goal,
+    StorePath storePath,
+    RepairFlag repair,
+    std::optional<ContentAddress> ca);
 
 } // namespace nix

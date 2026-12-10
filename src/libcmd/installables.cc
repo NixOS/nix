@@ -549,22 +549,22 @@ std::vector<BuiltPathWithResult> Installable::build(
 
 static void throwBuildErrors(std::vector<KeyedBuildResult> & buildResults, const Store & store)
 {
-    std::vector<std::pair<const KeyedBuildResult *, const KeyedBuildResult::Failure *>> failed;
+    std::vector<std::pair<const KeyedBuildResult *, const ExceptionPtr<BuildError> *>> failed;
     for (auto & buildResult : buildResults) {
-        if (auto * failure = buildResult.tryGetFailure()) {
-            failed.push_back({&buildResult, failure});
+        if (!buildResult.result) {
+            failed.push_back({&buildResult, &buildResult.result.error()});
         }
     }
 
     auto failedResult = failed.begin();
     if (failedResult != failed.end()) {
         if (failed.size() == 1) {
-            throw *failedResult->second;
+            failedResult->second->rethrow();
         } else {
             StringSet failedPaths;
             for (; failedResult != failed.end(); failedResult++) {
-                if (!failedResult->second->message().empty()) {
-                    logError(failedResult->second->info());
+                if (!(*failedResult->second)->message().empty()) {
+                    logError((*failedResult->second)->info());
                 }
                 failedPaths.insert(failedResult->first->path.to_string(store));
             }
@@ -642,7 +642,7 @@ std::vector<std::pair<ref<Installable>, BuiltPathWithResult>> Installable::build
                     BuiltPathWithResult{
                         .path = toBuiltPath(buildResult, evalStore, store),
                         .info = aux.info,
-                        .result = buildResult,
+                        .result = buildResult.result,
                     },
                 });
             }

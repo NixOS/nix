@@ -1038,7 +1038,7 @@ static void opServe(Strings opFlags, Strings opArgs)
 #ifndef _WIN32 // TODO figure out if Windows needs something similar
             MonitorFdHup monitor(in.fd);
 #endif
-            auto status = store->getBuilder()->buildDerivation(drvPath, drv);
+            auto status = buildDerivationResult(*store->getBuilder(), drvPath, drv, bmNormal);
 
             ServeProto::write(*store, wconn, status);
             break;

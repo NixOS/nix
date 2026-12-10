@@ -1,27 +1,32 @@
 [
   {
-    "errorMsg": "no idea why",
-    "isNonDeterministic": false,
     "path": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-xxx",
-    "startTime": 0,
-    "status": "OutputRejected",
-    "stopTime": 0,
-    "success": false,
-    "timesBuilt": 0
+    "result": {
+      "error": {
+        "errorMsg": "no idea why",
+        "kind": "OutputRejected"
+      },
+      "success": false
+    }
   },
   {
-    "errorMsg": "no idea why",
-    "isNonDeterministic": true,
     "path": {
       "drvPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar.drv",
       "outputs": [
         "out"
       ]
     },
-    "startTime": 30,
-    "status": "NotDeterministic",
-    "stopTime": 50,
-    "success": false,
-    "timesBuilt": 3
+    "result": {
+      "error": {
+        "errorMsg": "no idea why",
+        "kind": "NotDeterministic",
+        "timings": {
+          "startTime": 30,
+          "stopTime": 50,
+          "timesBuilt": 3
+        }
+      },
+      "success": false
+    }
   }
 ]

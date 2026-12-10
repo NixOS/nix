@@ -11,26 +11,6 @@ namespace nix {
 class Worker;
 
 /**
- * What a goal looking up the build trace of a derivation output
- * produces.
- */
-struct BuildTraceResult
-{
-    BuildResult buildResult;
-
-    /**
-     * The realisation corresponding to the given output id, if it
-     * was found.
-     */
-    std::shared_ptr<const UnkeyedRealisation> outputInfo;
-};
-
-inline const BuildResult::Failure * goalFailure(const BuildTraceResult & result)
-{
-    return result.buildResult.tryGetFailure();
-}
-
-/**
  * Try to obtain build trace key-value pairs for a concrete derivation output.
  *
  * This goal takes a concrete `DrvOutput` (StorePath + output name) and queries
@@ -50,6 +30,6 @@ inline const BuildResult::Failure * goalFailure(const BuildTraceResult & result)
  * name), which will make sense especially once `Realisation` is renamed
  * to `BuildTraceEntry`.
  */
-GoalBase::Co<BuildTraceResult> substituteDrvOutput(GoalContext & goal, DrvOutput id);
+GoalBase::Co<UnkeyedRealisation> substituteDrvOutput(GoalContext & goal, DrvOutput id);
 
 } // namespace nix

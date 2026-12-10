@@ -9,14 +9,6 @@ namespace nix {
 
 void WorkerSettings::anchor() {}
 
-TimedOut::TimedOut(time_t maxDuration)
-    : CloneableError(BuildResult::Failure::TimedOut, "timed out after %1% seconds", maxDuration)
-    , maxDuration(maxDuration)
-{
-}
-
-void TimedOut::anchor() {}
-
 GoalBase::~GoalBase() = default;
 
 GoalContext::~GoalContext() = default;
@@ -63,7 +55,8 @@ void GoalScheduling::finish(std::exception_ptr ex)
        substitute, will try building" - that's expected behavior, not an
        error. Top-level goals are not logged either: their failure is
        reported by whoever ran the worker. */
-    if (const auto * failure = this->failure(); failure && failure->status != BuildResult::Failure::NoSubstituters) {
+    if (const auto * failure = this->failure();
+        failure && !dynamic_cast<const build_error::NoSubstituters *>(failure)) {
         if (!handle().preserveFailure && !worker.topGoals.count(handle().shared_from_this()))
             logError(failure->info());
         else
@@ -181,7 +174,7 @@ GoalScheduling::Co<void> GoalScheduling::join(Goals goals, bool keepGoing)
                            [](GoalPtr goal) -> Co<bool> {
                                co_await join(goal);
                                auto * failure = goal->getFailure();
-                               co_return failure && failure->status != BuildResult::Failure::NoSubstituters;
+                               co_return failure && !dynamic_cast<const build_error::NoSubstituters *>(failure);
                            }(goal),
                            asio::deferred);
                    })

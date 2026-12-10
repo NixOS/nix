@@ -5,8 +5,7 @@
 
 namespace nix {
 
-GoalBase::Co<DerivedOutputResult>
-realiseDerivedOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode)
+GoalBase::Co<StorePath> realiseDerivedOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode)
 {
     auto & worker = goal.worker;
 
@@ -17,27 +16,24 @@ realiseDerivedOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode 
 
     co_await goal.await(Goals{btGoal});
 
-    if (btGoal->result->outputInfo) {
+    if (btGoal->result) {
         /* Knowing the path is our job; obtaining its contents is left to
            whoever needs them (see `DerivationGoal`), which may well be no
            one, e.g. when the output of a derivation depending on this one
            can be substituted. Except when repairing, where obtaining the
            contents is the point. */
-        if (buildMode != bmRepair || worker.store.isValidPath(btGoal->result->outputInfo->outPath)) {
+        if (buildMode != bmRepair || worker.store.isValidPath(btGoal->result->outPath)) {
             goal.trace("found output path via build trace lookup");
-            co_return DerivedOutputResult{
-                .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}},
-                .outputPath = btGoal->result->outputInfo->outPath,
-            };
+            co_return btGoal->result->outPath;
         }
         goal.trace("output path known, but not valid, and we are repairing");
     } else
         goal.trace("no realisation found, falling back to building");
 
-    /* No realisation found. Fall back to building via DerivationGoal.
-       We use makeGoal which will create a DerivationTrampolineGoal,
-       which handles getting the derivation and building it. */
-    auto buildGoal = worker.makeGoal(DerivedPath::fromSingle(id), buildMode);
+    /* No realisation found. Fall back to building via DerivationGoal,
+       through a DerivationTrampolineGoal, which handles getting the
+       derivation and building it. */
+    auto buildGoal = worker.makeDerivationTrampolineGoal(id.drvPath, OutputsSpec::Names{id.output}, buildMode);
 
     buildGoal->preserveFailure = true;
 
@@ -45,19 +41,14 @@ realiseDerivedOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode 
 
     goal.trace("build goal finished");
 
-    /* Extract the output path from the build result, and make the result
-       ours, so that any failure info (e.g. hash mismatch errors) is
-       available for logging when we finish. */
+    /* Extract the output path from the build result. Its failure is ours,
+       so that any failure info (e.g. hash mismatch errors) is available
+       for logging when we finish. */
     if (nrFailed > 0)
-        throw *buildGoal->getFailure();
-    DerivedOutputResult result{.buildResult = *buildGoal->result};
-    if (auto * successP = result.buildResult.tryGetSuccess()) {
-        if (auto * realisation = get(successP->builtOutputs, id.output)) {
-            result.outputPath = realisation->outPath;
-        }
-    }
-
-    co_return result;
+        buildGoal->rethrowFailure();
+    auto * realisation = buildGoal->result->get(id.output);
+    assert(realisation);
+    co_return realisation->outPath;
 }
 
 } // namespace nix
