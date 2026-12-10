@@ -25,8 +25,9 @@ DerivationGoal::DerivationGoal(
     const OutputName & wantedOutput,
     Worker & worker,
     BuildMode buildMode,
-    bool storeDerivation)
-    : Goal(worker, init(storeDerivation))
+    bool storeDerivation,
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
+    : Goal(worker, init(storeDerivation, std::move(inputOrigins)))
     , drvPath(drvPath)
     , wantedOutput(wantedOutput)
     , drv{std::move(drv)}
@@ -48,9 +49,19 @@ std::string DerivationGoal::key()
     }.to_string(worker.store);
 }
 
-Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
+Goal::Co<BuildResult>
+DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
     trace("have derivation");
+
+    /* The wanted output comes from the request for it, so the derivation
+       might not have it. */
+    if (!drv->outputs.contains(wantedOutput))
+        co_return failure(BuildError(
+            BuildResult::Failure::MiscFailure,
+            "derivation '%s' does not have wanted output '%s'",
+            worker.store.printStorePath(drvPath),
+            wantedOutput));
 
     auto drvOptions = [&]() -> DerivationOptions<SingleDerivedPath> {
         try {
@@ -100,15 +111,14 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
                 co_await await(Goals{g});
 
                 if (nrFailed == 0) {
+                    assert(g->outputInfo);
                     auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath));
                     substGoals.insert(pathGoal);
                     co_await await(Goals{pathGoal});
 
                     trace("output path substituted");
 
-                    if (nrFailed == 0)
-                        worker.store.registerDrvOutput({*g->outputInfo, id}, CheckSigs);
-                    else
+                    if (nrFailed > 0)
                         debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
                 }
             } else {
@@ -162,18 +172,19 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
                 worker.store.printStorePath(drvPath));
     }
 
-    auto resolutionGoal = worker.makeDerivationResolutionGoal(drvPath, drv, buildMode);
-    /* We'll handle the error below. */
-    resolutionGoal->preserveFailure = true;
-    co_await await({resolutionGoal});
+    if (shouldResolve(*drv)) {
+        auto resolutionGoal = worker.makeDerivationResolutionGoal(drvPath, drv, buildMode);
+        /* We'll handle the error below. */
+        resolutionGoal->preserveFailure = true;
+        co_await await({resolutionGoal});
 
-    if (nrFailed != 0) {
-        auto * failure = resolutionGoal->buildResult.tryGetFailure();
-        assert(failure);
-        co_return this->failure(*failure);
-    }
+        if (nrFailed != 0) {
+            auto * failure = resolutionGoal->buildResult.tryGetFailure();
+            assert(failure);
+            co_return this->failure(*failure);
+        }
 
-    if (resolutionGoal->resolvedDrv) {
+        assert(resolutionGoal->resolvedDrv);
         auto & [pathResolved, drvResolved] = *resolutionGoal->resolvedDrv;
 
         auto resolvedDrvGoal = worker.makeDerivationGoal(
@@ -181,7 +192,8 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
             make_ref<const Derivation>(unresolve(drvResolved)),
             wantedOutput,
             buildMode,
-            /*storeDerivation=*/true);
+            /*storeDerivation=*/true,
+            resolutionGoal->inputOrigins);
 
         {
             Goals waitees{resolvedDrvGoal};
@@ -192,55 +204,30 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
 
         auto resolvedResult = resolvedDrvGoal->buildResult;
 
-        // No `std::visit` for coroutines yet
-        if (auto * successP = resolvedResult.tryGetSuccess()) {
-            auto & success = *successP;
-            if (!drv->outputs.contains(wantedOutput))
-                throw Error(
-                    "derivation '%s' doesn't have expected output '%s' (derivation-goal.cc/resolve)",
-                    worker.store.printStorePath(drvPath),
-                    wantedOutput);
+        co_return std::visit(
+            overloaded{
+                [&](const BuildResult::Success & success) -> BuildResult {
+                    /* A successful `DerivationGoal` always has its wanted output among
+                       its built outputs (see `success`). */
+                    auto * realisation = get(success.builtOutputs, wantedOutput);
+                    assert(realisation);
 
-            auto realisation = [&] {
-                auto take1 = get(success.builtOutputs, wantedOutput);
-                if (take1)
-                    return *take1;
+                    auto status = success.status;
+                    if (status == BuildResult::Success::AlreadyValid)
+                        status = BuildResult::Success::ResolvesToAlreadyValid;
 
-                /* The above `get` should work. But stateful tracking of
-                   outputs in resolvedResult, this can get out of sync with the
-                   store, which is our actual source of truth. For now we just
-                   check the store directly if it fails. */
-                auto take2 = worker.evalStore.queryRealisation(
-                    DrvOutput{
-                        .drvPath = pathResolved,
-                        .outputName = wantedOutput,
+                    return this->success(status, *realisation);
+                },
+                [&](const BuildResult::Failure &) -> BuildResult {
+                    return failure({
+                        BuildResult::Failure::DependencyFailed,
+                        "build of resolved derivation '%s' failed",
+                        worker.store.printStorePath(pathResolved),
                     });
-                if (take2)
-                    return *take2;
-
-                throw Error(
-                    "derivation '%s' doesn't have expected output '%s' (derivation-goal.cc/realisation)",
-                    worker.store.printStorePath(pathResolved),
-                    wantedOutput);
-            }();
-
-            auto status = success.status;
-            if (status == BuildResult::Success::AlreadyValid)
-                status = BuildResult::Success::ResolvesToAlreadyValid;
-
-            co_return this->success(status, std::move(realisation));
-        } else if (resolvedResult.tryGetFailure()) {
-            co_return failure({
-                BuildResult::Failure::DependencyFailed,
-                "build of resolved derivation '%s' failed",
-                worker.store.printStorePath(pathResolved),
-            });
-        } else
-            assert(false);
+                },
+            },
+            resolvedResult.inner);
     }
-
-    /* We don't need it any more and don't want to hold on to it while suspended. */
-    resolutionGoal.reset();
 
     /* Give up on substitution for the output we want, actually build this derivation */
 
@@ -274,10 +261,65 @@ Goal::Co<BuildResult> DerivationGoal::init(bool storeDerivation)
                                 worker.store.printStorePath(depDrvPath));
                         }
                         srcs.insert(outMapPath->second);
+                        /* Where it comes from, for obtaining it below if
+                           need be. */
+                        inputOrigins.insert_or_assign(outMapPath->second, built);
                     }},
                 input.raw());
         return srcs;
     }));
+
+    /* We are going to build, so now we need the contents of our inputs.
+       Resolving only needed their paths, which may have come from the
+       build trace without the objects themselves, or may be recorded
+       there for objects since deleted. Obtain those by obtaining the
+       derivation outputs they came from, which substitutes them or,
+       failing that, builds them. (Inputs without an origin are left to
+       `DerivationBuildingGoal`, which substitutes them.) */
+    {
+        Goals waitees;
+        StorePathSet obtained;
+        for (auto & i : resolvedDrv->inputs) {
+            if (worker.store.isValidPath(i) || worker.evalStore.isValidPath(i))
+                continue;
+            auto * origin = get(inputOrigins, i);
+            if (!origin)
+                continue;
+            obtained.insert(i);
+            waitees.insert(
+                worker.makeGoal(DerivedPath::fromSingle(*origin), buildMode == bmRepair ? bmRepair : bmNormal));
+        }
+
+        co_await await(std::move(waitees));
+
+        /* Counted as elsewhere: inputs that were cancelled because
+           another one failed first do not count. */
+        if (nrFailed != 0) {
+            co_return failure(dependenciesFailed(worker.store, drvPath, *drv, nrFailed));
+        }
+
+        /* An input obtained this way always comes back with the path it
+           was resolved with:
+
+           - floating CA case: its path came from a build trace entry recorded
+             in the local store, so a rebuild giving another path is refused when
+             its output is registered.
+
+           - An impure input, built anew each time, is never obtained here: it
+             was just built to resolve this derivation, so it is valid already.
+
+           - Fixed CA or input-addressed: path is static so non-issue. In the
+             deferred input-addressed case same arguments hold inductively --
+             those must be undeferred in the same fashion within a single
+             `Worker` instance.
+
+           Bottom line is within a single `Worker` instance, everything
+           happens once and is then committed, so non-determinism is never
+           witnessed (except for with `bmCheck`, internally to one goal).
+           */
+        for (auto & path : obtained)
+            assert(worker.store.isValidPath(path));
+    }
 
     if (storeDerivation) {
         assert(std::ranges::none_of(drv->inputs, [](const auto & input) {

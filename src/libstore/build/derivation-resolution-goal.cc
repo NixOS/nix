@@ -1,4 +1,5 @@
 #include "nix/store/build/derivation-resolution-goal.hh"
+#include "nix/store/build/derived-output-goal.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/util/util.hh"
 #include "nix/store/derivation/resolution.hh"
@@ -23,62 +24,18 @@ std::string DerivationResolutionGoal::key()
     return "dc$" + std::string(drvPath.name()) + "$" + worker.store.printStorePath(drvPath);
 }
 
-Goal::Co<DerivationResolutionGoal::InputsGoalMap>
-DerivationResolutionGoal::realiseInputs(const Derivation & drv, BuildMode buildMode)
-{
-    Goals waitees;
-    InputsGoalMap inputGoals;
+/**
+ * Map from output deriving path to the `DerivedOutputGoal` that gets
+ * its output path (from the build trace, or by building).
+ */
+using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<DerivedOutputGoal>>;
 
-    /* Ensure that pure, non-fixed-output derivations don't depend on
-       impure derivations. Only worth checking each input derivation
-       once, however many of its outputs we depend on. */
-    bool checkImpureInputs =
-        experimentalFeatureSettings.isEnabled(Xp::ImpureDerivations) && !type(drv).isImpure() && !type(drv).isFixed();
-
-    StorePathSet checkedInputDrvs;
-
-    for (const auto & input : drv.inputs) {
-        std::visit(
-            overloaded{
-                [&](const SingleDerivedPath::Opaque &) {
-                    /* Source paths don't need to be waited on */
-                },
-                [&](const SingleDerivedPath::Built & built) {
-                    /* For a dynamic derivation input, this checks the
-                       root derivation the chain is ultimately built
-                       from. */
-                    auto & inputDrvPath = built.drvPath->getBaseStorePath();
-                    if (checkImpureInputs && checkedInputDrvs.insert(inputDrvPath).second) {
-                        auto inputDrv = worker.evalStore.readDerivation(inputDrvPath);
-                        if (type(inputDrv).isImpure())
-                            throw Error(
-                                "pure derivation '%s' depends on impure derivation '%s'",
-                                worker.store.printStorePath(drvPath),
-                                worker.store.printStorePath(inputDrvPath));
-                    }
-
-                    auto inputDrvRef = make_ref<SingleDerivedPath>(input);
-                    auto g = worker.makeGoal(
-                        DerivedPath::Built{
-                            .drvPath = built.drvPath,
-                            .outputs = OutputsSpec::Names{built.output},
-                        },
-                        buildMode == bmRepair ? bmRepair : bmNormal);
-                    inputGoals.insert_or_assign(inputDrvRef, g);
-                    waitees.insert(std::move(g));
-                }},
-            input.raw());
-    }
-
-    co_await await(std::move(waitees));
-
-    trace("all inputs realised");
-
-    co_return inputGoals;
-}
-
-Goal::Co<decltype(DerivationResolutionGoal::resolvedDrv)>
-DerivationResolutionGoal::resolveDerivation(const Derivation & drv, const InputsGoalMap & inputGoals)
+/**
+ * Resolve `drv` with the output paths of its inputs, as found by
+ * `inputGoals`.
+ */
+static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGoals(
+    Worker & worker, const StorePath & drvPath, const Derivation & drv, const ResolutionInputGoals & inputGoals)
 {
     experimentalFeatureSettings.require(Xp::CaDerivations);
 
@@ -89,34 +46,15 @@ DerivationResolutionGoal::resolveDerivation(const Derivation & drv, const Inputs
     auto attempt = tryResolve(
         drv,
         worker.store,
-        [&](ref<const SingleDerivedPath> inputDrvPath, const std::string & outputName) -> std::optional<StorePath> {
-            auto inputDrvRef = make_ref<SingleDerivedPath>(SingleDerivedPath::Built{inputDrvPath, outputName});
-            auto mEntry = get(inputGoals, inputDrvRef);
-            if (!mEntry)
+        [&](ref<const SingleDerivedPath> inputDrv, const std::string & outputName) -> std::optional<StorePath> {
+            auto mGoal = get(inputGoals, SingleDerivedPath::Built{inputDrv, outputName});
+            if (!mGoal)
                 return std::nullopt;
-            auto & buildResult = (*mEntry)->buildResult;
-            return std::visit(
-                overloaded{
-                    [](const BuildResult::Failure &) -> std::optional<StorePath> { return std::nullopt; },
-                    [&](const BuildResult::Success & success) -> std::optional<StorePath> {
-                        auto i = get(success.builtOutputs, outputName);
-                        if (i)
-                            return i->outPath;
-                        return std::nullopt;
-                    },
-                },
-                buildResult.inner);
+            return (*mGoal)->outputPath;
         });
 
-    if (!attempt) {
-        /* TODO (impure derivations-induced tech debt) (see below):
-           The above attempt should have found it, but because we manage
-           inputDrvOutputs statefully, sometimes it gets out of sync with
-           the real source of truth (store). So we query the store
-           directly if there's a problem. */
-        attempt = tryResolve(drv, worker.store, &worker.evalStore);
-    }
-
+    /* Every input goal succeeded (see `init`), and a `DerivedOutputGoal`
+       that succeeds always knows its output path. */
     assert(attempt);
 
     auto pathResolved = computeStorePath(worker.store, unresolve(*attempt));
@@ -133,31 +71,45 @@ DerivationResolutionGoal::resolveDerivation(const Derivation & drv, const Inputs
             worker.store.printStorePath(pathResolved),
         }));
 
-    co_return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
+    return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
 }
 
-Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drv, BuildMode buildMode)
+Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRef, BuildMode buildMode)
 {
-    auto inputGoals = co_await realiseInputs(*drv, buildMode);
+    const Derivation & drv = *drvRef;
 
-    if (nrFailed != 0) {
-        auto msg =
-            fmt("Cannot build '%s'.\n"
-                "Reason: " ANSI_RED "%d %s failed" ANSI_NORMAL ".",
-                Magenta(worker.store.printStorePath(drvPath)),
-                nrFailed,
-                nrFailed == 1 ? "dependency" : "dependencies");
-        msg += showKnownOutputs(worker.store, *drv);
-        co_return BuildResult{
-            .inner = BuildResult::Failure{{
-                .status = BuildResult::Failure::DependencyFailed,
-                .msg = HintFmt(msg),
-            }},
-        };
+    ResolutionInputGoals inputGoals;
+    {
+        Goals waitees;
+
+        for (const auto & input : drv.inputs) {
+            std::visit(
+                overloaded{
+                    [&](const SingleDerivedPath::Opaque &) {
+                        /* Source paths don't need to be waited on */
+                    },
+                    [&](const SingleDerivedPath::Built & built) {
+                        auto g = worker.makeDerivedOutputGoal(built, buildMode == bmRepair ? bmRepair : bmNormal);
+                        inputGoals.insert_or_assign(built, g);
+                        waitees.insert(upcast_goal(g));
+                    }},
+                input.raw());
+        }
+
+        co_await await(std::move(waitees));
+
+        trace("all inputs realised");
     }
 
-    if (shouldResolve(*drv))
-        resolvedDrv = co_await resolveDerivation(*drv, inputGoals);
+    if (nrFailed != 0) {
+        co_return BuildResult{.inner = dependenciesFailed(worker.store, drvPath, drv, nrFailed)};
+    }
+
+    for (auto & [input, goal] : inputGoals)
+        if (goal->outputPath)
+            inputOrigins.insert_or_assign(*goal->outputPath, input);
+
+    resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
     co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
 }
 

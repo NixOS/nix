@@ -8,6 +8,8 @@
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/build/derivation-building-goal.hh"
 #include "nix/store/build/derivation-trampoline-goal.hh"
+#include "nix/store/build/build-trace-trampoline-goal.hh"
+#include "nix/store/build/derived-output-goal.hh"
 #include "nix/util/system-error.hh"
 #ifndef _WIN32 // TODO Enable building on Windows
 #  include "nix/store/build/hook-instance.hh"
@@ -82,7 +84,8 @@ std::shared_ptr<DerivationGoal> Worker::makeDerivationGoal(
     ref<const Derivation> drv,
     const OutputName & wantedOutput,
     BuildMode buildMode,
-    bool storeDerivation)
+    bool storeDerivation,
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
     return initGoalIfNeeded(
         derivationGoals[drvPath][wantedOutput],
@@ -91,7 +94,8 @@ std::shared_ptr<DerivationGoal> Worker::makeDerivationGoal(
         wantedOutput,
         *this,
         buildMode,
-        storeDerivation);
+        storeDerivation,
+        std::move(inputOrigins));
 }
 
 std::shared_ptr<DerivationResolutionGoal>
@@ -115,6 +119,17 @@ Worker::makePathSubstitutionGoal(const StorePath & path, RepairFlag repair, std:
 std::shared_ptr<DrvOutputSubstitutionGoal> Worker::makeDrvOutputSubstitutionGoal(const DrvOutput & id)
 {
     return initGoalIfNeeded(drvOutputSubstitutionGoals[id], id, *this);
+}
+
+std::shared_ptr<BuildTraceTrampolineGoal> Worker::makeBuildTraceTrampolineGoal(const SingleDerivedPath::Built & id)
+{
+    return initGoalIfNeeded(buildTraceTrampolineGoals.ensureSlot(id).value, id, *this);
+}
+
+std::shared_ptr<DerivedOutputGoal>
+Worker::makeDerivedOutputGoal(const SingleDerivedPath::Built & id, BuildMode buildMode)
+{
+    return initGoalIfNeeded(derivedOutputGoals.ensureSlot(id).value, id, *this, buildMode);
 }
 
 GoalPtr Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
@@ -141,6 +156,15 @@ void Worker::removeGoal(GoalPtr goal)
             map.erase(it);
     };
 
+    /* The same, for the goal maps keyed by output deriving paths. */
+    auto removeSlotIfSame = [&](auto & map, const SingleDerivedPath & key) {
+        map.removeSlot(key, [&](auto & node) {
+            if (node.value.lock() == goal)
+                node.value.reset();
+            return !node.value.expired();
+        });
+    };
+
     if (auto drvGoal = std::dynamic_pointer_cast<DerivationTrampolineGoal>(goal)) {
         derivationTrampolineGoals.removeSlot(*drvGoal->drvReq, [&](auto & node) {
             eraseIfSame(node.value, drvGoal->wantedOutputs);
@@ -161,6 +185,10 @@ void Worker::removeGoal(GoalPtr goal)
         eraseIfSame(substitutionGoals, subGoal->getStorePath());
     } else if (auto subGoal = std::dynamic_pointer_cast<DrvOutputSubstitutionGoal>(goal)) {
         eraseIfSame(drvOutputSubstitutionGoals, subGoal->id);
+    } else if (auto btGoal = std::dynamic_pointer_cast<BuildTraceTrampolineGoal>(goal)) {
+        removeSlotIfSame(buildTraceTrampolineGoals, btGoal->id);
+    } else if (auto doGoal = std::dynamic_pointer_cast<DerivedOutputGoal>(goal)) {
+        removeSlotIfSame(derivedOutputGoals, doGoal->id);
     } else {
         unreachable();
     }
@@ -272,6 +300,16 @@ GoalPtr upcast_goal(std::shared_ptr<DrvOutputSubstitutionGoal> subGoal)
 }
 
 GoalPtr upcast_goal(std::shared_ptr<DerivationGoal> subGoal)
+{
+    return subGoal;
+}
+
+GoalPtr upcast_goal(std::shared_ptr<BuildTraceTrampolineGoal> subGoal)
+{
+    return subGoal;
+}
+
+GoalPtr upcast_goal(std::shared_ptr<DerivedOutputGoal> subGoal)
 {
     return subGoal;
 }

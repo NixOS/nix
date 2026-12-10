@@ -37,7 +37,7 @@ rec {
   inputAddressed = mkDerivation {
     name = "input-addressed";
     buildCommand = ''
-      cat ${impure} > $out
+      cat ${impure}/n > $out
     '';
   };
 

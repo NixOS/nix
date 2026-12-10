@@ -47,6 +47,7 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
 
     if (search.found) {
         outputInfo = std::move(search.found);
+        worker.store.registerDrvOutput({*outputInfo, id}, CheckSigs);
         trace("finished");
         co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
     }
