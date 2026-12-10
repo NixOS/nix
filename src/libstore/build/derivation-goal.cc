@@ -57,7 +57,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
     /* The wanted output comes from the request for it, so the derivation
        might not have it. */
     if (!drv->outputs.contains(wantedOutput))
-        co_return failure(BuildError(
+        fail(BuildError(
             BuildResult::Failure::MiscFailure,
             "derivation '%s' does not have wanted output '%s'",
             worker.store.printStorePath(drvPath),
@@ -146,7 +146,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         });
 
         if (substituterFailed && !worker.settings.tryFallback) {
-            co_return failure(BuildError(
+            fail(BuildError(
                 BuildResult::Failure::TransientFailure,
                 "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
                 worker.store.printStorePath(drvPath)));
@@ -181,7 +181,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         if (nrFailed != 0) {
             auto * failure = resolutionGoal->buildResult->tryGetFailure();
             assert(failure);
-            co_return this->failure(*failure);
+            fail(*failure);
         }
 
         assert(resolutionGoal->resolvedDrv);
@@ -220,13 +220,16 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                     return this->success(status, *realisation, resolvedResult);
                 },
                 [&](const BuildResult::Failure &) -> BuildResult {
-                    return failure(
-                        {
-                            BuildResult::Failure::DependencyFailed,
-                            "build of resolved derivation '%s' failed",
-                            worker.store.printStorePath(pathResolved),
-                        },
-                        resolvedResult);
+                    BuildError ex{
+                        BuildResult::Failure::DependencyFailed,
+                        "build of resolved derivation '%s' failed",
+                        worker.store.printStorePath(pathResolved),
+                    };
+                    noteFailure(ex);
+                    /* Keep the statistics of the build of the resolved derivation. */
+                    auto res = resolvedResult;
+                    res.inner = std::move(ex);
+                    return res;
                 },
             },
             resolvedResult.inner);
@@ -298,7 +301,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         /* Counted as elsewhere: inputs that were cancelled because
            another one failed first do not count. */
         if (nrFailed != 0) {
-            co_return failure(dependenciesFailed(worker.store, drvPath, *drv, nrFailed));
+            fail(dependenciesFailed(worker.store, drvPath, *drv, nrFailed));
         }
 
         /* An input obtained this way always comes back with the path it
@@ -553,7 +556,7 @@ DerivationGoal::success(BuildResult::Success::Status status, UnkeyedRealisation 
     return res;
 }
 
-BuildResult DerivationGoal::failure(BuildError ex, BuildResult statsFrom)
+void DerivationGoal::noteFailure(const BuildError & ex)
 {
     mcExpectedBuilds.reset();
 
@@ -562,10 +565,6 @@ BuildResult DerivationGoal::failure(BuildError ex, BuildResult statsFrom)
         worker.failedBuilds++;
 
     worker.updateProgress();
-
-    auto res = std::move(statsFrom);
-    res.inner = std::move(ex);
-    return res;
 }
 
 } // namespace nix

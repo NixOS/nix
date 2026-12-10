@@ -102,7 +102,7 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
     }
 
     if (nrFailed != 0) {
-        co_return BuildResult{.inner = dependenciesFailed(worker.store, drvPath, drv, nrFailed)};
+        throw dependenciesFailed(worker.store, drvPath, drv, nrFailed);
     }
 
     for (auto & [input, goal] : inputGoals)

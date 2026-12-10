@@ -68,15 +68,11 @@ std::string DerivationTrampolineGoal::key()
 
 Goal::Co<BuildResult> DerivationTrampolineGoal::haveToLoadFromStore()
 {
-    auto loadResult = co_await loadDerivation();
-    if (auto * failure = std::get_if<BuildResult::Failure>(&loadResult))
-        co_return BuildResult{.inner = std::move(*failure)};
-
-    auto [drvPath, drv] = std::get<LoadedDerivation>(std::move(loadResult));
+    auto [drvPath, drv] = co_await loadDerivation();
     co_return co_await haveDerivation(std::move(drvPath), std::move(drv));
 }
 
-Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDerivation()
+Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::loadDerivation()
 {
     trace("need to load derivation from file");
 
@@ -118,7 +114,7 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
     trace("outer load and build derivation");
 
     if (nrFailed != 0) {
-        co_return BuildResult::Failure{{
+        throw BuildResult::Failure{{
             .status = BuildResult::Failure::DependencyFailed,
             .msg = HintFmt("failed to obtain derivation of '%s'", drvReq->to_string(worker.store)),
         }};

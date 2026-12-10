@@ -191,21 +191,19 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
     /* Also to account for the expected sizes the last attempt released. */
     worker.updateProgress();
 
-    co_return BuildResult{
-        .inner =
-            substituterFailed
-                ? BuildResult::Failure{{
-                      .status = BuildResult::Failure::TransientFailure,
-                      .msg = HintFmt(
-                          "some substituters failed to provide path '%s' (usually happens due to networking issues)",
-                          worker.store.printStorePath(storePath)),
-                  }}
-                : BuildResult::Failure{{
-                      .status = BuildResult::Failure::NoSubstituters,
-                      .msg = HintFmt(
-                          "path '%s' is required, but there is no substituter that can build it",
-                          worker.store.printStorePath(storePath)),
-                  }}};
+    throw substituterFailed
+        ? BuildResult::Failure{{
+              .status = BuildResult::Failure::TransientFailure,
+              .msg = HintFmt(
+                  "some substituters failed to provide path '%s' (usually happens due to networking issues)",
+                  worker.store.printStorePath(storePath)),
+          }}
+        : BuildResult::Failure{{
+              .status = BuildResult::Failure::NoSubstituters,
+              .msg = HintFmt(
+                  "path '%s' is required, but there is no substituter that can build it",
+                  worker.store.printStorePath(storePath)),
+          }};
 }
 
 namespace {
