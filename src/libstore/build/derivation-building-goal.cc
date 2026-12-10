@@ -82,6 +82,28 @@ showKnownOutputs(const StoreDirConfig & store, const derivation::Derivation<Inpu
 template std::string showKnownOutputs(const StoreDirConfig & store, const Derivation & drv);
 template std::string showKnownOutputs(const StoreDirConfig & store, const BasicDerivation & drv);
 
+template<typename InputsType>
+BuildError dependenciesFailed(
+    const StoreDirConfig & store,
+    const StorePath & drvPath,
+    const derivation::Derivation<InputsType, derivation::Output> & drv,
+    size_t nrFailed)
+{
+    auto msg =
+        fmt("Cannot build '%s'.\n"
+            "Reason: " ANSI_RED "%d %s failed" ANSI_NORMAL ".",
+            Magenta(store.printStorePath(drvPath)),
+            nrFailed,
+            nrFailed == 1 ? "dependency" : "dependencies");
+    msg += showKnownOutputs(store, drv);
+    return BuildError(BuildResult::Failure::DependencyFailed, msg);
+}
+
+template BuildError
+dependenciesFailed(const StoreDirConfig & store, const StorePath & drvPath, const Derivation & drv, size_t nrFailed);
+template BuildError dependenciesFailed(
+    const StoreDirConfig & store, const StorePath & drvPath, const BasicDerivation & drv, size_t nrFailed);
+
 namespace {
 
 struct LogSink : Sink
@@ -489,14 +511,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
     co_await realiseInputs();
 
     if (nrFailed != 0) {
-        auto msg =
-            fmt("Cannot build '%s'.\n"
-                "Reason: " ANSI_RED "%d %s failed" ANSI_NORMAL ".",
-                Magenta(worker.store.printStorePath(drvPath)),
-                nrFailed,
-                nrFailed == 1 ? "dependency" : "dependencies");
-        msg += showKnownOutputs(worker.store, *drv);
-        co_return BuildError(BuildResult::Failure::DependencyFailed, msg);
+        co_return dependenciesFailed(worker.store, drvPath, *drv, nrFailed);
     }
 
     /* Gather information necessary for computing the closure and/or

@@ -141,19 +141,7 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drv, 
     auto inputGoals = co_await realiseInputs(*drv, buildMode);
 
     if (nrFailed != 0) {
-        auto msg =
-            fmt("Cannot build '%s'.\n"
-                "Reason: " ANSI_RED "%d %s failed" ANSI_NORMAL ".",
-                Magenta(worker.store.printStorePath(drvPath)),
-                nrFailed,
-                nrFailed == 1 ? "dependency" : "dependencies");
-        msg += showKnownOutputs(worker.store, *drv);
-        co_return BuildResult{
-            .inner = BuildResult::Failure{{
-                .status = BuildResult::Failure::DependencyFailed,
-                .msg = HintFmt(msg),
-            }},
-        };
+        co_return BuildResult{.inner = dependenciesFailed(worker.store, drvPath, *drv, nrFailed)};
     }
 
     if (shouldResolve(*drv))
