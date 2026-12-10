@@ -1,9 +1,6 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
-# shellcheck source=common.sh
-source common.sh
-
-requireGit
+: "${system:?}"
 
 # Create a test repo with multiple commits for all our tests
 createGitRepo "$TEST_ROOT/shallow-parent"

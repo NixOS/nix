@@ -1,8 +1,5 @@
-#!/usr/bin/env bash
-
-source common.sh
-
-requireGit
+# shellcheck disable=SC2164
+# shellcheck shell=bash
 
 # Intentionally not in a canonical form
 # See https://github.com/NixOS/nix/issues/6195

@@ -1,14 +1,10 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
 # Rev-pinned fetches used to leave the fetched commit un-refed (only in
 # FETCH_HEAD), so a later rev-pinned fetch of the same URL had nothing to
 # negotiate from and re-downloaded objects already on disk. Nix now fetches
 # into refs/<reservedRefNamespace>/tip-<first two hex chars of the rev>, so a later fetch of a
 # rev in the same bucket can negotiate against it.
-
-source ../common.sh
-
-requireGit
 
 repo=$TEST_ROOT/repo
 trace=$TEST_ROOT/git-trace

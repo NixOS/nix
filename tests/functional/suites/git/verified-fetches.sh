@@ -1,8 +1,5 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
-source common.sh
-
-requireGit
 [[ $(type -p ssh-keygen) ]] || skipTest "ssh-keygen not installed" # require ssh-keygen
 
 enableFeatures "verified-fetches"

@@ -1,8 +1,4 @@
-#!/usr/bin/env bash
-
-source common.sh
-
-requireGit
+# shellcheck shell=bash
 
 # Exercise the remote-fetch cache path even though the fixture uses file://.
 export _NIX_FORCE_HTTP=1

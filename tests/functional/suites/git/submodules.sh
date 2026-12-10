@@ -1,8 +1,4 @@
-#!/usr/bin/env bash
-
-source common.sh
-
-requireGit
+# shellcheck shell=bash
 
 rootRepo=$TEST_ROOT/gitSubmodulesRoot
 subRepo=$TEST_ROOT/gitSubmodulesSub

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
 # Please see https://github.com/NixOS/nix/issues/13457
 # for a higher description of the purpose of the test.
@@ -10,10 +10,6 @@
 # from individual files to a single unifies file.
 # When this occurs, nix can no longer check for the presence of the ref to check
 # for the mtime and will refetch unnecessarily.
-
-source ../common.sh
-
-requireGit
 
 # Intentionally not in a canonical form
 # See https://github.com/NixOS/nix/issues/6195

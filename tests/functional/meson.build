@@ -97,12 +97,6 @@ suites = [
       'external-builders.sh',
       'extra-sandbox-profile.sh',
       'fetchClosure.sh',
-      'fetchGit.sh',
-      'fetchGitRev.sh',
-      'fetchGitRefs.sh',
-      'fetchGitShallow.sh',
-      'fetchGitSubmodules.sh',
-      'fetchGitVerification.sh',
       'fetchMercurial.sh',
       'fetchPath.sh',
       'fetchTree-file.sh',
@@ -217,7 +211,6 @@ subdir('suites')
 subdir('ca')
 subdir('dyn-drv')
 subdir('flakes')
-subdir('git')
 subdir('git-hashing')
 subdir('local-overlay-store')
 
