@@ -253,6 +253,19 @@ size_t EvalState::registerExtension(ExtensionFactory factory)
     return factories->size() - 1;
 }
 
+/**
+ * The error for an absolute path that pure eval mode doesn't allow,
+ * from an allow-list that sees paths relative to `prefix`.
+ */
+static MakeNotAllowedError makePureEvalNotAllowedError(CanonPath prefix)
+{
+    return [prefix{std::move(prefix)}](const CanonPath & path) -> RestrictedPathError {
+        return RestrictedPathError(
+            "access to absolute path '%1%' is forbidden in pure evaluation mode (use '--impure' to override)",
+            prefix / path);
+    };
+}
+
 EvalState::EvalState(
     const LookupPath & lookupPathFromArguments,
     ref<Store> store,
@@ -263,28 +276,56 @@ EvalState::EvalState(
     , settings{settings}
     , symbols(StaticEvalSymbols::staticSymbolTable())
     , repair(NoRepair)
-    , storeFS(makeMountedSourceAccessor({
-          {CanonPath::root, makeEmptyDirectorySourceAccessor()},
-          /* In the pure eval case, we can simply require
-             valid paths. However, in the *impure* eval
-             case this gets in the way of the union
-             mechanism, because an invalid access in the
-             upper layer will *not* be caught by the union
-             source accessor, but instead abort the entire
-             lookup.
+    , storeFS(
+          makeMountedSourceAccessor<StoreMountInfo>({
+              {
+                  CanonPath::root,
+                  {
+                      .accessor = settings.pureEval
+                          /* In pure eval mode, nothing is visible until it is
+                             mounted: `allowPath()` mounts valid store paths, and
+                             `mountInput()` mounts lazy ones. Everything else gets
+                             this error, rather than the "doesn't exist" error that
+                             an empty directory would give on its own. The store
+                             directory itself is allowed, but lists as empty, because
+                             we don't want to list store paths.
 
-             This happens when the store dir in the
-             ambient file system has a path (e.g. because
-             another Nix store there), but the relocated
-             store does not.
+                             An empty directory alone would make visible exactly
+                             the same things; the allow-list is only there for the
+                             error message, which tells the user about `--impure`.
+                             Its paths are relative to the store directory, so the
+                             message, and how they are shown, put that back in
+                             front. */
+                          ? [&] {
+                                auto accessor = AllowListSourceAccessor::create(
+                                    makeEmptyDirectorySourceAccessor(),
+                                    {},
+                                    {CanonPath::root},
+                                    makePureEvalNotAllowedError(CanonPath(store->storeDir)));
+                                accessor->setPathDisplay(store->storeDir);
+                                return accessor;
+                            }()
+                          /* Whereas in the pure eval case, we can simply require
+                             valid paths, in the *impure* eval case this would get in
+                             the way of the union mechanism. This is because an
+                             invalid access in the upper layer will *not* be caught
+                             by the union source accessor, but instead abort the
+                             entire lookup.
 
-             TODO make the various source accessors doing
-             access control all throw the same type of
-             exception, and make union source accessor
-             catch it, so we don't need to do this hack.
-           */
-          {CanonPath(store->storeDir), store->getFSAccessor(settings.pureEval)},
-      }))
+                             This happens when the store dir in the ambient file
+                             system has a path (e.g. because another Nix store
+                             there), but the relocated store does not.
+
+                             TODO make the various source accessors doing access
+                             control all throw the same type of exception, and make
+                             union source accessor catch it, so we don't need to do
+                             this hack.
+                           */
+                          : store->getFSAccessor(false),
+                      .info = {.lazy = false},
+                  },
+              },
+          }))
     , rootFS([&] {
         /* In pure eval mode, we provide a filesystem that only
            contains the Nix store.
@@ -310,18 +351,35 @@ EvalState::EvalState(
             "/"
 #endif
             ;
-        auto accessor = settings.pureEval ? storeFS.cast<SourceAccessor>()
-                                          : makeUnionSourceAccessor({makeFSSourceAccessor(hostRoot), storeFS});
+        auto storeAtStoreDir = makeMountedSourceAccessor({
+            {
+                CanonPath::root,
+                settings.pureEval
+                    /* Above the store directory, pure eval mode forbids
+                       everything, so that `..` out of the store gets the same
+                       error as any other absolute path. Allowing the store
+                       directory as a prefix lets its parents through. As in
+                       `storeFS`, an empty directory alone would make visible
+                       the same things; this is only for the error message. */
+                    ? AllowListSourceAccessor::create(
+                          makeEmptyDirectorySourceAccessor(),
+                          {CanonPath(store->storeDir)},
+                          {},
+                          makePureEvalNotAllowedError(CanonPath::root))
+                    : makeEmptyDirectorySourceAccessor(),
+            },
+            {CanonPath(store->storeDir), storeFS},
+        });
+        auto accessor = settings.pureEval ? storeAtStoreDir.cast<SourceAccessor>()
+                                          : makeUnionSourceAccessor({makeFSSourceAccessor(hostRoot), storeAtStoreDir});
         /* Cache positive lstat/readlink results to speed up resolveSymlinks. */
         accessor = makeCachingSourceAccessor(accessor);
 
         /* Apply access control if needed. */
-        if (settings.restrictEval || settings.pureEval)
-            accessor = AllowListSourceAccessor::create(
-                accessor, {}, {}, [&settings](const CanonPath & path) -> RestrictedPathError {
-                    auto modeInformation = settings.pureEval ? "in pure evaluation mode (use '--impure' to override)"
-                                                             : "in restricted mode";
-                    throw RestrictedPathError("access to absolute path '%1%' is forbidden %2%", path, modeInformation);
+        if (settings.restrictEval)
+            accessor =
+                AllowListSourceAccessor::create(accessor, {}, {}, [](const CanonPath & path) -> RestrictedPathError {
+                    throw RestrictedPathError("access to absolute path '%1%' is forbidden in restricted mode", path);
                 });
 
         return accessor;
@@ -392,24 +450,42 @@ EvalState::EvalState(
     /* Construct the Nix expression search path. */
     assert(lookupPath.elements.empty());
     if (!settings.pureEval) {
+        auto isHookScheme = [&](std::string_view scheme) { return settings.isLookupPathHookScheme(scheme); };
         for (auto & i : lookupPathFromArguments.elements) {
             lookupPath.elements.emplace_back(LookupPath::Elem{i});
         }
         /* $NIX_PATH overriding regular settings is implemented as a hack in `initGC()` */
-        for (auto & i : settings.nixPath.get()) {
-            lookupPath.elements.emplace_back(LookupPath::Elem::parse(i));
+        for (auto & i : settings.nixPath.get().elements) {
+            lookupPath.elements.emplace_back(i);
         }
         if (!settings.restrictEval) {
             for (auto & i : EvalSettings::getDefaultNixPath()) {
-                lookupPath.elements.emplace_back(LookupPath::Elem::parse(i));
+                lookupPath.elements.emplace_back(LookupPath::Elem::parse(i, isHookScheme));
             }
         }
     }
 
-    /* Allow access to all paths in the search path. */
-    if (rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-        for (auto & i : lookupPath.elements)
-            resolveLookupPathPath(i.path, true);
+    /* Allow access to all paths in the search path. Only for
+       restricted mode: pure eval only allows store paths, never
+       arbitrary paths. Only plain paths get access here; the other
+       kinds of entry are resolved lazily, when looked up. */
+    if (auto * rootFS2 = restrictedRootFS())
+        for (auto & i : lookupPath.elements) {
+            if (auto * plainPath = std::get_if<LookupPath::Path::PlainPath>(&i.path.raw)) {
+                /* As when it is looked up: not on the current drive,
+                   it can't be reached, so there is nothing to allow. */
+                auto path = maybeRootCanonPath(plainPath->path);
+                if (!path)
+                    continue;
+                rootFS2->allowPrefix(*path);
+                if (store->isInStore(path->abs())) {
+                    try {
+                        allowClosure(store->toStorePath(path->abs()).first);
+                    } catch (InvalidPath &) {
+                    }
+                }
+            }
+        }
 
     corepkgsFS->addFile(
         CanonPath("fetchurl.nix"),
@@ -443,21 +519,47 @@ EvalState::EvalState(
 
 EvalState::~EvalState() {}
 
-void EvalState::allowPathLegacy(const std::string & path)
+AllowListSourceAccessor * EvalState::restrictedRootFS() const
 {
-    if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-        rootFS2->allowPrefix(CanonPath(path));
+    if (!settings.restrictEval)
+        return nullptr;
+    auto * rootFS2 = dynamic_cast<AllowListSourceAccessor *>(&*rootFS);
+    /* `rootFS` only has the allow-list if restricted mode was already
+       on when it was built. The setting can still be turned on later:
+       by a flake's `nixConfig`, or by `--restrict-eval` coming after a
+       flag such as `--inputs-from` that already needed the evaluator.
+       Then there is no allow-list to grant access in or check against,
+       so refuse, rather than silently skipping that. (Reads through
+       `rootFS` itself don't come here, and are not restricted.) */
+    if (!rootFS2)
+        throw Error("'restrict-eval' was enabled after the evaluator was set up, so it cannot be enforced");
+    return rootFS2;
 }
 
 void EvalState::allowPath(const StorePath & storePath)
 {
-    if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
+    if (settings.pureEval) {
+        CanonPath mountPoint(storePath.to_string());
+        /* `mount()` keeps whatever is already mounted, lazily or not, so
+           don't look the store object up again just to throw it away. */
+        if (!storeFS->getMount(mountPoint)) {
+            /* A path that isn't valid (yet) stays forbidden. */
+            if (auto accessor = store->getFSAccessor(storePath))
+                storeFS->mount(std::move(mountPoint), ref{accessor}, {.lazy = false});
+        }
+    }
+    allowPathRestricted(storePath);
+}
+
+void EvalState::allowPathRestricted(const StorePath & storePath)
+{
+    if (auto * rootFS2 = restrictedRootFS())
         rootFS2->allowPrefix(CanonPath(store->printStorePath(storePath)));
 }
 
 void EvalState::allowClosure(const StorePath & storePath)
 {
-    if (!rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
+    if (!settings.pureEval && !settings.restrictEval)
         return;
 
     StorePathSet closure;
@@ -518,8 +620,7 @@ void EvalState::checkURI(const std::string & uri0)
             auto canonPath = maybeRootCanonPath(path);
             if (!canonPath)
                 throw RestrictedPathError("access to URI '%s' is forbidden in restricted mode", uri0);
-            if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-                rootFS2->checkAccess(*canonPath);
+            restrictedRootFS()->checkAccess(*canonPath);
             return;
         }
     }
@@ -530,8 +631,7 @@ void EvalState::checkURI(const std::string & uri0)
             auto canonPath = maybeRootCanonPath(urlPathToPath(uri.path));
             if (!canonPath)
                 throw RestrictedPathError("access to URI '%s' is forbidden in restricted mode", uri0);
-            if (auto rootFS2 = rootFS.dynamic_pointer_cast<AllowListSourceAccessor>())
-                rootFS2->checkAccess(*canonPath);
+            restrictedRootFS()->checkAccess(*canonPath);
             return;
         }
     } catch (BadURL &) {
@@ -3384,6 +3484,22 @@ SourcePath EvalState::findFile(const std::string_view path)
     return findFile(lookupPath, path);
 }
 
+/**
+ * Throw if `path` isn't allowed, whatever filter (restricted or pure
+ * eval mode's) is in the way. `maybeLstat()` treats such a path like
+ * one that doesn't exist, but `lstat()` throws a `RestrictedPathError`
+ * for it, as opposed to its error for a path that doesn't exist.
+ */
+static void throwIfNotAllowed(SourceAccessor & accessor, const CanonPath & path)
+{
+    try {
+        accessor.lstat(path);
+    } catch (RestrictedPathError &) {
+        throw;
+    } catch (Error &) {
+    }
+}
+
 SourcePath EvalState::findFile(const LookupPath & lookupPath, const std::string_view path, const PosIdx pos)
 {
     for (auto & i : lookupPath.elements) {
@@ -3415,8 +3531,8 @@ SourcePath EvalState::findFile(const LookupPath & lookupPath, const std::string_
 
         // Backward compatibility hack: throw an exception if access
         // to this path is not allowed.
-        if (auto accessor = res.accessor.dynamic_pointer_cast<FilteringSourceAccessor>())
-            accessor->checkAccess(res.path);
+        assert(res.accessor == rootFS);
+        throwIfNotAllowed(*rootFS, res.path);
 
         // Cache negative lookups too.
         r.resolvedPaths->emplace(suffixPath, std::nullopt);
@@ -3433,75 +3549,68 @@ SourcePath EvalState::findFile(const LookupPath & lookupPath, const std::string_
         .debugThrow();
 }
 
-std::shared_ptr<EvalState::LookupPathResolvedState>
-EvalState::resolveLookupPathPath(const LookupPath::Path & value0, bool initAccessControl)
+std::shared_ptr<EvalState::LookupPathResolvedState> EvalState::resolveLookupPathPath(const LookupPath::Path & value0)
 {
-    auto & value = value0.s;
-    if (auto cached = getConcurrent(*lookupPathResolved, value))
+    if (auto cached = getConcurrent(*lookupPathResolved, value0))
         return *cached;
 
-    auto finish = [&](std::optional<SourcePath> maybePath) {
-        std::shared_ptr<LookupPathResolvedState> res;
-        if (maybePath) {
-            debug("resolved search path element '%s' to '%s'", value, *maybePath);
-            res = std::make_shared<LookupPathResolvedState>(
-                *maybePath, make_ref<decltype(LookupPathResolvedState::resolvedPaths)::element_type>());
-        } else {
-            debug("failed to resolve search path element '%s'", value);
-        }
-        lookupPathResolved->emplace(std::string(value), res);
-        return res;
-    };
-
-    if (EvalSettings::isPseudoUrl(value)) {
-        try {
-            auto accessor = fetchers::downloadTarball(*store, fetchSettings, EvalSettings::resolvePseudoUrl(value));
-            auto storePath = fetchToStore(fetchSettings, *store, SourcePath(accessor), FetchMode::Copy);
-            return finish(this->storePath(storePath));
-        } catch (Error & e) {
-            logWarning({.msg = HintFmt("Nix search path entry '%1%' cannot be downloaded, ignoring", value)});
-        }
-    }
-
-    if (auto colPos = value.find(':'); colPos != value.npos) {
-        auto scheme = value.substr(0, colPos);
-        auto rest = value.substr(colPos + 1);
-        if (auto * hook = get(settings.lookupPathHooks, scheme)) {
-            auto res = (*hook)(*this, rest);
-            if (res)
-                return finish(std::move(*res));
-        }
-    }
-
-    if (auto canonPath = maybeRootCanonPath(std::filesystem::path{value}); !canonPath)
-        logWarning({.msg = HintFmt("Nix search path entry '%1%' is not on the current drive, ignoring", value)});
-    else {
-        SourcePath path{rootFS, std::move(*canonPath)};
-
-        /* Allow access to paths in the search path. */
-        if (initAccessControl) {
-            allowPathLegacy(path.path.abs());
-            if (store->isInStore(path.path.abs())) {
+    auto maybePath = std::visit(
+        overloaded{
+            [&](const LookupPath::Path::PseudoUrl & pseudoUrl) -> std::optional<SourcePath> {
                 try {
-                    allowClosure(store->toStorePath(path.path.abs()).first);
-                } catch (InvalidPath &) {
+                    auto accessor = fetchers::downloadTarball(*store, fetchSettings, pseudoUrl.url().to_string());
+                    auto storePath = fetchToStore(fetchSettings, *store, SourcePath(accessor), FetchMode::Copy);
+                    return this->storePath(storePath);
+                } catch (Error & e) {
+                    logWarning(
+                        {.msg = HintFmt(
+                             "Nix search path entry '%1%' cannot be downloaded, ignoring",
+                             pseudoUrl.url().to_string())});
+                    return std::nullopt;
                 }
-            }
-        }
+            },
+            [&](const LookupPath::Path::Hooked & hooked) -> std::optional<SourcePath> {
+                /* It was only parsed as `Hooked` because of this hook. */
+                auto * hook = get(settings.lookupPathHooks, hooked.scheme);
+                assert(hook);
+                return (*hook)(*this, hooked.rest);
+            },
+            [&](const LookupPath::Path::PlainPath & plainPath) -> std::optional<SourcePath> {
+                auto canonPath = maybeRootCanonPath(plainPath.path);
+                if (!canonPath) {
+                    logWarning(
+                        {.msg = HintFmt(
+                             "Nix search path entry %1% is not on the current drive, ignoring",
+                             PathFmt(plainPath.path))});
+                    return std::nullopt;
+                }
+                SourcePath path{rootFS, std::move(*canonPath)};
 
-        if (path.resolveSymlinks().pathExists())
-            return finish(std::move(path));
-        else {
-            // Backward compatibility hack: throw an exception if access
-            // to this path is not allowed.
-            if (auto accessor = path.accessor.dynamic_pointer_cast<FilteringSourceAccessor>())
-                accessor->checkAccess(path.path);
+                if (path.resolveSymlinks().pathExists())
+                    return path;
 
-            logWarning({.msg = HintFmt("Nix search path entry '%1%' does not exist, ignoring", value)});
-        }
+                // Backward compatibility hack: throw an exception if access
+                // to this path is not allowed.
+                assert(path.accessor == rootFS);
+                throwIfNotAllowed(*rootFS, path.path);
+
+                logWarning(
+                    {.msg = HintFmt("Nix search path entry %1% does not exist, ignoring", PathFmt(plainPath.path))});
+                return std::nullopt;
+            },
+        },
+        value0.raw);
+
+    std::shared_ptr<LookupPathResolvedState> res;
+    if (maybePath) {
+        debug("resolved search path element to '%s'", *maybePath);
+        res = std::make_shared<LookupPathResolvedState>(
+            *maybePath, make_ref<decltype(LookupPathResolvedState::resolvedPaths)::element_type>());
+    } else {
+        debug("failed to resolve search path element");
     }
-
-    return finish(std::nullopt);
+    lookupPathResolved->emplace(value0, res);
+    return res;
 }
 
 Expr * EvalState::parse(
