@@ -77,6 +77,32 @@ static int move_mount(int sourceDirFd, const char * source, int destDirFd, const
 
 #endif
 
+#if !HAVE_MOUNT_SETATTR
+
+/* version 0 struct is all there is as of 7.3 */
+struct mount_attr
+{
+    uint64_t attr_set;
+    uint64_t attr_clr;
+    uint64_t propagation;
+    uint64_t userns_fd;
+};
+
+static int mount_setattr(int dirfd, const char * path, unsigned int flags, struct mount_attr * uattr, size_t usize)
+{
+    return ::syscall(__NR_mount_setattr, dirfd, path, flags, uattr, usize);
+}
+
+#  ifndef MOUNT_ATTR_RDONLY
+#    define MOUNT_ATTR_RDONLY 0x00000001
+#  endif
+
+#  ifndef MOUNT_ATTR_NOSUID
+#    define MOUNT_ATTR_NOSUID 0x00000002
+#  endif
+
+#endif
+
 namespace nix {
 
 void setupSeccomp(const LocalSettings & localSettings)
@@ -251,7 +277,9 @@ static void doBind(
     Descriptor chrootRootDirFd,
     const std::filesystem::path & target,
     const std::filesystem::path & chrootRootDirPath,
-    bool optional = false)
+    bool optional = false,
+    bool readOnly = false,
+    bool noSuid = false)
 {
     /* `target` denotes a relative path inside the chroot directory. All operations happen
         relative to chrootRootDirFd. Bail out if the path is not what we expect. */
@@ -308,6 +336,23 @@ static void doBind(
             /* Cache and try the old fallback via procfs. */
             openTreeUnsupported.test_and_set();
             return fallbackBindMount(sourceFd, destFd);
+        }
+
+        /* Change mount attributes only if needed. */
+        if (noSuid || readOnly) {
+            uint64_t mountFlags = 0;
+            if (noSuid)
+                mountFlags |= MOUNT_ATTR_NOSUID;
+            if (readOnly)
+                mountFlags |= MOUNT_ATTR_RDONLY;
+            ::mount_attr attrs{.attr_set = mountFlags};
+
+            /* No luck, anything older than Linux 5.12 doesn't get readonly mounts.
+               It would be too painful to implement atomically.
+               TODO: Establish some sort of kernel minver support policy and make this all
+               a fatal error. */
+            if (::mount_setattr(treeFd.get(), "", AT_EMPTY_PATH, &attrs, sizeof(attrs)) == -1 && errno != ENOSYS)
+                throw SysError("modifying attributes of detached mount %1%", PathFmt(source));
         }
 
         if (::move_mount(treeFd.get(), "", destFd, "", MOVE_MOUNT_T_EMPTY_PATH | MOVE_MOUNT_F_EMPTY_PATH) == -1)
@@ -833,22 +878,32 @@ void ChrootLinuxDerivationBuilder::enterChroot()
     /* Bind-mount all the directories from the "host"
        filesystem that we want in the chroot
        environment. */
-    for (auto & i : pathsInChroot) {
-        if (i.second.source == "/proc")
+    for (const auto & [target, chrootPath] : pathsInChroot) {
+        if (chrootPath.source == "/proc")
             continue; // backwards compatibility
 #if HAVE_EMBEDDED_SANDBOX_SHELL
-        if (i.second.source == "__embedded_sandbox_shell__") {
+        if (chrootPath.source == "__embedded_sandbox_shell__") {
             static constexpr unsigned char sh[] = {
 #  embed EMBEDDED_SANDBOX_SHELL_PATH
             };
-            auto dst = chrootRootDir / i.first.relative_path();
+            auto dst = chrootRootDir / target.relative_path();
             createDirs(dst.parent_path());
             writeFile(dst, std::string_view((const char *) sh, sizeof(sh)));
             chmod(dst, 0555);
         } else
 #endif
         {
-            doBind(i.second.source, chrootRootDirFd.get(), i.first.relative_path(), chrootRootDir, i.second.optional);
+            const bool isTargetInStore = store->isInStore(target.native());
+            doBind(
+                chrootPath.source,
+                chrootRootDirFd.get(),
+                target.relative_path(),
+                chrootRootDir,
+                chrootPath.optional,
+                /* Anything located at the logical store location should be readonly.
+                   nosuid is just to further prevent oopsies. */
+                /*readOnly=*/isTargetInStore,
+                /*noSuid=*/isTargetInStore);
         }
     }
 
@@ -998,7 +1053,15 @@ void ChrootLinuxDerivationBuilder::addDependencyImpl(const StorePath & path)
         auto chrootRootDirFd = valueOr(
             openDirectory(chrootRootDir, FinalSymlink::DontFollow),
             NIX_THROW_NATIVE_SYS_ERROR_HANDLER("opening directory %s", PathFmt(chrootRootDir)));
-        doBind(source, chrootRootDirFd.get(), targetRelPath, chrootRootDir);
+
+        doBind(
+            source,
+            chrootRootDirFd.get(),
+            targetRelPath,
+            chrootRootDir,
+            /*optional=*/false,
+            /*readOnly=*/true,
+            /*noSuid=*/true);
 
         _exit(0);
     }));
