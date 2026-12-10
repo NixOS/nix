@@ -1873,6 +1873,27 @@ bool isLegalRefName(const std::string & refName)
     return false;
 }
 
+Hash parseGitOid(std::string_view hashStr)
+{
+    HashAlgorithm algo;
+    switch (hashStr.size()) {
+    case 40:
+        algo = HashAlgorithm::SHA1;
+        break;
+    case 64:
+        algo = HashAlgorithm::SHA256;
+        break;
+    default:
+        throw Error("invalid git hash '%s': expected 40 or 64 hex characters, but got %d", hashStr, hashStr.size());
+    }
+
+    Hash hash(algo);
+    auto bytes = base16::decode(hashStr);
+    assert(hash.hashSize == bytes.size()); /* Just to be safe. */
+    std::memcpy(hash.hash, bytes.data(), hash.hashSize);
+    return hash;
+}
+
 const std::filesystem::path & gitProgram()
 {
     static const std::filesystem::path program = GIT_PROGRAM;

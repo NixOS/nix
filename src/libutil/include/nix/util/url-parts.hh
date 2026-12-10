@@ -19,8 +19,8 @@ static const std::string fragmentRegex = "(?:" + pcharRegex + "|[/? \"^])*";
 static const std::string refRegexS = "[a-zA-Z0-9@][a-zA-Z0-9_.\\/@+-]*";
 extern std::regex refRegex;
 
-/// A Git revision (a SHA-1 commit hash).
-static const std::string revRegexS = "[0-9a-fA-F]{40}";
+/// A Git revision (a SHA-1 or SHA-256 commit hash).
+static const std::string revRegexS = "[0-9a-fA-F]{40,64}";
 extern std::regex revRegex;
 
 /// A ref or revision, or a ref followed by a revision.

@@ -155,4 +155,11 @@ struct GitRepoPool : merkle::FileSinkBuilder
  */
 bool isLegalRefName(const std::string & refName);
 
+/**
+ * @brief Parse a base16-encoded git hash (sha1 or sha256 oid).
+ *
+ * Both lowercase and uppercase encoding are accepted.
+ */
+Hash parseGitOid(std::string_view hashStr);
+
 } // namespace nix
