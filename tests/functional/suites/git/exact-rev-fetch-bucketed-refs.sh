@@ -10,6 +10,8 @@ repo=$TEST_ROOT/repo
 trace=$TEST_ROOT/git-trace
 pack=$TEST_ROOT/received.pack
 
+: "${gitDefaultObjectFormat:?}"
+
 createGitRepo "$repo"
 
 echo first > "$repo/first"
@@ -57,8 +59,8 @@ fi
 # file when nothing was received, so guard on size before indexing it.
 objectsReceived=0
 if [[ -s "$pack" ]]; then
-    git index-pack "$pack" >/dev/null
-    objectsReceived=$(git verify-pack -v "$pack" | grep -c '^[0-9a-f]\{40\} ')
+    git index-pack "--object-format=$gitDefaultObjectFormat" "$pack" >/dev/null
+    objectsReceived=$(git verify-pack "--object-format=$gitDefaultObjectFormat" -v "$pack" | grep -c '^[0-9a-f]\{40,64\} ')
 fi
 if [[ $objectsReceived -ge 6 ]]; then
     echo "Expected the second fetch to receive only new objects (got $objectsReceived, same as a full re-fetch would)." >&2

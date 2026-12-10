@@ -38,7 +38,8 @@ public:
     void SetUp() override
     {
         tmpDir = createTempDir() / "test-git-repo";
-        GitRepo::openRepo(tmpDir, {.create = true, .bare = true});
+        /* TODO: Parametrise the set by the object format. */
+        GitRepo::openRepo(tmpDir, {.createWithAlgo = GitObjectFormat::SHA1, .bare = true});
         delTmpDir = AutoDelete(tmpDir, true);
     }
 
@@ -49,12 +50,13 @@ public:
 
     ref<GitRepo> openRepo()
     {
-        return GitRepo::openRepo(tmpDir, {.create = false, .bare = true});
+        return GitRepo::openRepo(tmpDir, {.createWithAlgo = std::nullopt, .bare = true});
     }
 
     ref<GitRepoPool> openWriterPool()
     {
-        return GitRepoPool::create(tmpDir, {.create = true, .bare = true});
+        /* Why do we duplicate this here at all? */
+        return GitRepoPool::create(tmpDir, {.createWithAlgo = GitObjectFormat::SHA1, .bare = true});
     }
 
     std::string getRepoName() const

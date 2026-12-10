@@ -851,18 +851,25 @@ struct GitInputScheme : InputScheme
             if (!input.getRev())
                 input.attrs.insert_or_assign("rev", GitRepo::openRepo(repoDir, {})->resolveRef(ref).gitRev());
         } else {
-            auto repoUrl = std::get<ParsedURL>(repoInfo.location);
-            std::filesystem::path cacheDir = getCachePath(repoUrl.to_string(), shallow);
+            const std::string url = std::get<ParsedURL>(repoInfo.location).to_string();
+            std::filesystem::path cacheDir = getCachePath(url, shallow);
             repoDir = cacheDir;
             repoInfo.gitDir = ".";
 
             createDirs(cacheDir.parent_path());
             PathLocks cacheDirLock({cacheDir.string()});
+            const auto shouldCreate =
+                pathExists(cacheDir) ? std::nullopt : std::optional(detectRemoteObjectFormat(url));
 
-            auto repo = GitRepo::openRepo(cacheDir, {.create = true, .bare = true});
+            auto repo = GitRepo::openRepo(
+                cacheDir,
+                {
+                    .createWithAlgo = shouldCreate,
+                    .bare = true,
+                });
 
             // We need to set the origin so resolving submodule URLs works
-            repo->setRemote("origin", repoUrl.to_string());
+            repo->setRemote("origin", url);
 
             auto localRefFile = ref.compare(0, 5, "refs/") == 0 ? cacheDir / ref : cacheDir / "refs/heads" / ref;
 
@@ -900,7 +907,7 @@ struct GitInputScheme : InputScheme
                                     : ref == "HEAD"                   ? "HEAD:HEAD"
                                                                       : fmt("%1%:%1%", "refs/heads/" + ref);
 
-                    repo->fetch(repoUrl.to_string(), fetchRef, shallow);
+                    repo->fetch(url, fetchRef, shallow);
                 } catch (Error & e) {
                     if (!std::filesystem::exists(localRefFile))
                         throw;
@@ -916,7 +923,7 @@ struct GitInputScheme : InputScheme
                 } catch (Error & e) {
                     warn("could not update mtime for file %s: %s", PathFmt(localRefFile), e.info().msg);
                 }
-                if (usesDefaultRef && !storeCachedHead(repoUrl.to_string(), shallow, ref))
+                if (usesDefaultRef && !storeCachedHead(url, shallow, ref))
                     warn("could not update cached head '%s' for '%s'", ref, repoInfo.locationToArg());
             }
 

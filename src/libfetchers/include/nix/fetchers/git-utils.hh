@@ -23,13 +23,29 @@ struct GitAccessorOptions
     bool smudgeLfs = false;
 };
 
+enum class GitObjectFormat : std::underlying_type_t<HashAlgorithm> {
+    SHA1 = std::to_underlying(HashAlgorithm::SHA1),
+    SHA256 = std::to_underlying(HashAlgorithm::SHA256),
+};
+
+/**
+ * @brief Detect which object format the remote adversises.
+ *
+ * @param url URL of the remote.
+ */
+GitObjectFormat detectRemoteObjectFormat(const std::string & url);
+
 struct GitRepo
 {
     virtual ~GitRepo() = default;
 
     struct Options
     {
-        bool create = false;
+        /**
+         * @brief Which algorithm to initialise the repository with.
+         * Use nullopt to indicate that an existing repository is to be used.
+         */
+        std::optional<GitObjectFormat> createWithAlgo = std::nullopt;
         bool bare = false;
         bool packfilesOnly = false;
         /**
