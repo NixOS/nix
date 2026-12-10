@@ -938,7 +938,10 @@ configure_shell_profile() {
         if [ -e "$profile_target" ]; then
             {
                 shell_source_lines
-                cat "$profile_target"
+                # Read the backup so tee cannot truncate our input.
+                if [ -e "$profile_target$PROFILE_BACKUP_SUFFIX" ]; then
+                    cat "$profile_target$PROFILE_BACKUP_SUFFIX"
+                fi
             } | _sudo "extend your $profile_target with nix-daemon settings" \
                       tee "$profile_target"
         fi
