@@ -97,9 +97,15 @@ private:
 
     Co<BuildResult> repairClosure();
 
-    BuildResult success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput);
+    /**
+     * Finish with the given outcome. `statsFrom` is the result whose
+     * statistics of the build (e.g. its start time and CPU time)
+     * to keep, if any.
+     */
+    BuildResult
+    success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput, BuildResult statsFrom = {});
 
-    BuildResult failure(BuildError ex);
+    BuildResult failure(BuildError ex, BuildResult statsFrom = {});
 };
 
 } // namespace nix

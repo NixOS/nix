@@ -353,7 +353,10 @@ Goal::Co<BuildResult> DerivationBuildingGoal::init()
         result);
 
     worker.updateProgress();
-    co_return BuildResult{.inner = std::move(result)};
+
+    /* Keep the statistics of the build (e.g. its start time and CPU time) that were recorded in `buildResult`. */
+    buildResult.inner = std::move(result);
+    co_return buildResult;
 }
 
 /**
