@@ -200,8 +200,10 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
 
         /* Report the exit status of *some* failing goal. This might not be strictly
            correct, since multiple subgoals can fail independently, but this should be
-           a good enough heuristic without --keep-going. */
-        co_return BuildResult{.inner = *failure};
+           a good enough heuristic without --keep-going. Return its whole result,
+           including the statistics of the build (e.g. its start time and CPU
+           time). */
+        co_return g->buildResult;
     }
 
     SingleDrvOutputs outputs;
@@ -241,13 +243,18 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
         return toPriority(a) < toPriority(b);
     };
 
-    co_return BuildResult{
-        .inner =
-            BuildResult::Success{
-                .status = std::ranges::min(statuses, compareSuccesses),
-                .builtOutputs = std::move(outputs),
-            },
+    /* The subgoals are for outputs of the same derivation, so take the statistics of
+       the build (e.g. its start time and CPU time) from the one that built the most.
+       (Others may not have built anything, e.g. if their output was already valid.) */
+    auto mostBuilt = *std::ranges::max_element(
+        concreteDrvGoals, {}, [](const GoalPtr & goal) { return goal->buildResult.timesBuilt; });
+    BuildResult result = mostBuilt->buildResult;
+    result.inner = BuildResult::Success{
+        .status = std::ranges::min(statuses, compareSuccesses),
+        .builtOutputs = std::move(outputs),
     };
+
+    co_return result;
 }
 
 } // namespace nix
