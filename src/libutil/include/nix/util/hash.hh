@@ -131,14 +131,11 @@ public:
      */
     [[nodiscard]] std::string to_string(HashFormat hashFormat, bool includeAlgo) const;
 
-    [[nodiscard]] std::string gitRev() const
-    {
-        return to_string(HashFormat::Base16, false);
-    }
+    [[nodiscard]] std::string gitRev() const;
 
     [[nodiscard]] std::string gitShortRev() const
     {
-        return std::string(to_string(HashFormat::Base16, false), 0, 7);
+        return std::string(gitRev(), 0, 7);
     }
 
     static Hash dummy;
