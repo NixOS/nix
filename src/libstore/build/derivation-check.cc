@@ -79,6 +79,159 @@ void checkCAOutput(
         outputSpec.raw);
 }
 
+void checkOutput(
+    Store & store,
+    const StorePath & drvPath,
+    std::string_view drvName,
+    const DerivationOutput & outputSpec,
+    const derivation::OutputChecks<StorePath> & checks,
+    const std::map<std::string, ValidPathInfo> & outputs,
+    const std::string & outputName,
+    const ValidPathInfo & info)
+{
+    std::map<StorePath, const ValidPathInfo &> outputsByPath;
+    for (auto & output : outputs)
+        outputsByPath.emplace(output.second.path, output.second);
+
+    if (outputPathName(drvName, outputName) != info.path.name()) {
+        throw BuildError(
+            BuildResult::Failure::OutputRejected,
+            "derivation '%s' output '%s' (at '%s') was named '%s', expected '%s'",
+            store.printStorePath(drvPath),
+            outputName,
+            store.printStorePath(info.path),
+            info.path.name(),
+            outputPathName(drvName, outputName));
+    }
+
+    checkCAOutput(store, drvPath, outputSpec, info, outputName);
+
+    /* Compute the closure and closure size of some output. This
+       is slightly tricky because some of its references (namely
+       other outputs) may not be valid yet. */
+    auto getClosure = [&](const StorePath & path) {
+        uint64_t closureSize = 0;
+        StorePathSet pathsDone;
+        std::queue<StorePath> pathsLeft;
+        pathsLeft.push(path);
+
+        while (!pathsLeft.empty()) {
+            auto path = pathsLeft.front();
+            pathsLeft.pop();
+            if (!pathsDone.insert(path).second)
+                continue;
+
+            auto i = outputsByPath.find(path);
+            if (i != outputsByPath.end()) {
+                closureSize += i->second.narSize;
+                for (auto & ref : i->second.references)
+                    pathsLeft.push(ref);
+            } else {
+                auto info = store.queryPathInfo(path);
+                closureSize += info->narSize;
+                for (auto & ref : info->references)
+                    pathsLeft.push(ref);
+            }
+        }
+
+        return std::make_pair(std::move(pathsDone), closureSize);
+    };
+
+    if (checks.maxSize && info.narSize > *checks.maxSize)
+        throw BuildError(
+            BuildResult::Failure::OutputRejected,
+            "path '%s' is too large at %d bytes; limit is %d bytes",
+            store.printStorePath(info.path),
+            info.narSize,
+            *checks.maxSize);
+
+    if (checks.maxClosureSize) {
+        uint64_t closureSize = getClosure(info.path).second;
+        if (closureSize > *checks.maxClosureSize)
+            throw BuildError(
+                BuildResult::Failure::OutputRejected,
+                "closure of path '%s' is too large at %d bytes; limit is %d bytes",
+                store.printStorePath(info.path),
+                closureSize,
+                *checks.maxClosureSize);
+    }
+
+    auto checkRefs = [&](const std::set<DrvRef<StorePath>> & value, bool allowed, bool recursive) {
+        /* Parse a list of reference specifiers.  Each element must
+           either be a store path, or the symbolic name of the output
+           of the derivation (such as `out'). */
+        StorePathSet spec;
+        for (auto & i : value) {
+            std::visit(
+                overloaded{
+                    [&](const StorePath & path) { spec.insert(path); },
+                    [&](const OutputName & refOutputName) {
+                        if (auto output = get(outputs, refOutputName))
+                            spec.insert(output->path);
+                        else {
+                            throw BuildError(
+                                BuildResult::Failure::OutputRejected,
+                                "derivation '%s' output check for '%s' contains output name '%s',"
+                                " but this is not a valid output of this derivation."
+                                " (Valid outputs are [%s].)",
+                                store.printStorePath(drvPath),
+                                outputName,
+                                refOutputName,
+                                concatMapStringsSep(", ", outputs, [](auto & o) { return o.first; }));
+                        }
+                    }},
+                i);
+        }
+
+        auto used = recursive ? getClosure(info.path).first : info.references;
+
+        if (recursive && checks.ignoreSelfRefs)
+            used.erase(info.path);
+
+        StorePathSet badPaths;
+
+        for (auto & i : used)
+            if (allowed) {
+                if (!spec.count(i))
+                    badPaths.insert(i);
+            } else {
+                if (spec.count(i))
+                    badPaths.insert(i);
+            }
+
+        if (!badPaths.empty()) {
+            std::string badPathsStr;
+            for (auto & i : badPaths) {
+                badPathsStr += "\n  ";
+                badPathsStr += store.printStorePath(i);
+            }
+            throw BuildError(
+                BuildResult::Failure::OutputRejected,
+                "output '%s' is not allowed to refer to the following paths:%s",
+                store.printStorePath(info.path),
+                badPathsStr);
+        }
+    };
+
+    /* Mandatory check: absent whitelist, and present but empty
+       whitelist mean very different things. */
+    if (auto & refs = checks.allowedReferences) {
+        checkRefs(*refs, true, false);
+    }
+    if (auto & refs = checks.allowedRequisites) {
+        checkRefs(*refs, true, true);
+    }
+
+    /* Optimization: don't need to do anything when
+       disallowed and empty set. */
+    if (!checks.disallowedReferences.empty()) {
+        checkRefs(checks.disallowedReferences, false, false);
+    }
+    if (!checks.disallowedRequisites.empty()) {
+        checkRefs(checks.disallowedRequisites, false, true);
+    }
+}
+
 void checkOutputs(
     Store & store,
     const StorePath & drvPath,
@@ -86,9 +239,7 @@ void checkOutputs(
     const decltype(DerivationOptions<StorePath>::outputChecks) & outputChecks,
     const std::map<std::string, ValidPathInfo> & outputs)
 {
-    std::map<StorePath, const ValidPathInfo &> outputsByPath;
-    for (auto & output : outputs)
-        outputsByPath.emplace(output.second.path, output.second);
+    const derivation::OutputChecks<StorePath> noChecks;
 
     for (auto & pair : outputs) {
         // We can't use auto destructuring here because
@@ -106,156 +257,16 @@ void checkOutputs(
                 concatMapStringsSep(", ", outputs, [](auto & o) { return o.first; }));
         }
 
-        if (outputPathName(drv.name, outputName) != info.path.name()) {
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
-                "derivation '%s' output '%s' (at '%s') was named '%s', expected '%s'",
-                store.printStorePath(drvPath),
-                outputName,
-                store.printStorePath(info.path),
-                info.path.name(),
-                outputPathName(drv.name, outputName));
-        }
-
-        checkCAOutput(store, drvPath, *outputSpec, info, outputName);
-
-        /* Compute the closure and closure size of some output. This
-           is slightly tricky because some of its references (namely
-           other outputs) may not be valid yet. */
-        auto getClosure = [&](const StorePath & path) {
-            uint64_t closureSize = 0;
-            StorePathSet pathsDone;
-            std::queue<StorePath> pathsLeft;
-            pathsLeft.push(path);
-
-            while (!pathsLeft.empty()) {
-                auto path = pathsLeft.front();
-                pathsLeft.pop();
-                if (!pathsDone.insert(path).second)
-                    continue;
-
-                auto i = outputsByPath.find(path);
-                if (i != outputsByPath.end()) {
-                    closureSize += i->second.narSize;
-                    for (auto & ref : i->second.references)
-                        pathsLeft.push(ref);
-                } else {
-                    auto info = store.queryPathInfo(path);
-                    closureSize += info->narSize;
-                    for (auto & ref : info->references)
-                        pathsLeft.push(ref);
-                }
-            }
-
-            return std::make_pair(std::move(pathsDone), closureSize);
-        };
-
-        auto applyChecks = [&](const derivation::OutputChecks<StorePath> & checks) {
-            if (checks.maxSize && info.narSize > *checks.maxSize)
-                throw BuildError(
-                    BuildResult::Failure::OutputRejected,
-                    "path '%s' is too large at %d bytes; limit is %d bytes",
-                    store.printStorePath(info.path),
-                    info.narSize,
-                    *checks.maxSize);
-
-            if (checks.maxClosureSize) {
-                uint64_t closureSize = getClosure(info.path).second;
-                if (closureSize > *checks.maxClosureSize)
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
-                        "closure of path '%s' is too large at %d bytes; limit is %d bytes",
-                        store.printStorePath(info.path),
-                        closureSize,
-                        *checks.maxClosureSize);
-            }
-
-            auto checkRefs = [&](const std::set<DrvRef<StorePath>> & value, bool allowed, bool recursive) {
-                /* Parse a list of reference specifiers.  Each element must
-                   either be a store path, or the symbolic name of the output
-                   of the derivation (such as `out'). */
-                StorePathSet spec;
-                for (auto & i : value) {
-                    std::visit(
-                        overloaded{
-                            [&](const StorePath & path) { spec.insert(path); },
-                            [&](const OutputName & refOutputName) {
-                                if (auto output = get(outputs, refOutputName))
-                                    spec.insert(output->path);
-                                else {
-                                    throw BuildError(
-                                        BuildResult::Failure::OutputRejected,
-                                        "derivation '%s' output check for '%s' contains output name '%s',"
-                                        " but this is not a valid output of this derivation."
-                                        " (Valid outputs are [%s].)",
-                                        store.printStorePath(drvPath),
-                                        outputName,
-                                        refOutputName,
-                                        concatMapStringsSep(", ", outputs, [](auto & o) { return o.first; }));
-                                }
-                            }},
-                        i);
-                }
-
-                auto used = recursive ? getClosure(info.path).first : info.references;
-
-                if (recursive && checks.ignoreSelfRefs)
-                    used.erase(info.path);
-
-                StorePathSet badPaths;
-
-                for (auto & i : used)
-                    if (allowed) {
-                        if (!spec.count(i))
-                            badPaths.insert(i);
-                    } else {
-                        if (spec.count(i))
-                            badPaths.insert(i);
-                    }
-
-                if (!badPaths.empty()) {
-                    std::string badPathsStr;
-                    for (auto & i : badPaths) {
-                        badPathsStr += "\n  ";
-                        badPathsStr += store.printStorePath(i);
-                    }
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
-                        "output '%s' is not allowed to refer to the following paths:%s",
-                        store.printStorePath(info.path),
-                        badPathsStr);
-                }
-            };
-
-            /* Mandatory check: absent whitelist, and present but empty
-               whitelist mean very different things. */
-            if (auto & refs = checks.allowedReferences) {
-                checkRefs(*refs, true, false);
-            }
-            if (auto & refs = checks.allowedRequisites) {
-                checkRefs(*refs, true, true);
-            }
-
-            /* Optimization: don't need to do anything when
-               disallowed and empty set. */
-            if (!checks.disallowedReferences.empty()) {
-                checkRefs(checks.disallowedReferences, false, false);
-            }
-            if (!checks.disallowedRequisites.empty()) {
-                checkRefs(checks.disallowedRequisites, false, true);
-            }
-        };
-
-        std::visit(
+        const auto * checks = std::visit(
             overloaded{
-                [&](const derivation::OutputChecks<StorePath> & checks) { applyChecks(checks); },
+                [&](const derivation::OutputChecks<StorePath> & checks) { return &checks; },
                 [&](const std::map<std::string, derivation::OutputChecks<StorePath>, std::less<>> & checksPerOutput) {
-                    if (auto outputChecks = get(checksPerOutput, outputName))
-
-                        applyChecks(*outputChecks);
+                    return get(checksPerOutput, outputName);
                 },
             },
             outputChecks);
+
+        checkOutput(store, drvPath, drv.name, *outputSpec, checks ? *checks : noChecks, outputs, outputName, info);
     }
 }
 
