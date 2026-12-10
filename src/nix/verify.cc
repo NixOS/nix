@@ -3,7 +3,7 @@
 #include "nix/store/store-open.hh"
 #include "nix/util/thread-pool.hh"
 #include "nix/util/signals.hh"
-#include "nix/store/keys.hh"
+#include "nix/store/named-key.hh"
 
 #include <atomic>
 
@@ -123,15 +123,17 @@ struct CmdVerify : StorePathsCommand
 
                     else {
 
-                        std::set<Signature> sigsSeen;
+                        std::set<std::pair<KeyName, Signature>> sigsSeen;
+                        auto fingerprint = info->fingerprint(*store);
                         size_t actualSigsNeeded = std::max(sigsNeeded, (size_t) 1);
                         size_t validSigs = 0;
 
-                        auto doSigs = [&](std::set<Signature> sigs) {
-                            for (const auto & sig : sigs) {
-                                if (!sigsSeen.insert(sig).second)
+                        auto doSigs = [&](const NamedSignatures & sigs) {
+                            for (auto && [keyName, sig] : sigs.entries()) {
+                                if (!sigsSeen.emplace(keyName, sig).second)
                                     continue;
-                                if (validSigs < ValidPathInfo::maxSigs && info->checkSignature(*store, publicKeys, sig))
+                                if (validSigs < ValidPathInfo::maxSigs
+                                    && verifyDetached(fingerprint, keyName, sig, publicKeys))
                                     validSigs++;
                             }
                         };

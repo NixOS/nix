@@ -293,7 +293,7 @@ public:
                 if (!queryNAR.isNull(9))
                     narInfo->deriver = StorePath(queryNAR.getStr(9));
                 for (auto & sig : tokenizeString<Strings>(queryNAR.getStr(10), " "))
-                    narInfo->sigs.insert(Signature::parse(sig));
+                    narInfo->sigs.insert(parseNamedSignature(sig));
                 narInfo->ca = ContentAddress::parseOpt(queryNAR.getStr(11));
 
                 return {oValid, narInfo};
@@ -373,7 +373,7 @@ public:
                     .apply(info->narSize)
                     .apply(concatStringsSep(" ", info->shortRefs()))
                     .apply(info->deriver ? std::string(info->deriver->to_string()) : "", (bool) info->deriver)
-                    .apply(concatStringsSep(" ", Signature::toStrings(info->sigs)))
+                    .apply(concatStringsSep(" ", info->sigs.toStrings()))
                     .apply(renderContentAddress(info->ca))
                     .apply(time(nullptr))
                     .exec();

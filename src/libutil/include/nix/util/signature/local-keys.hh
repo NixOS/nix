@@ -3,77 +3,39 @@
 
 #include "nix/util/json-impls.hh"
 
-#include <map>
+#include <string>
+#include <string_view>
 
 namespace nix {
 
 /**
- * A cryptographic signature along with the name of the key that produced it.
- *
- * Serialized as `<key-name>:<signature-in-Base64>`.
+ * A cryptographic signature, without saying which key produced
+ * it.
  */
 struct Signature
 {
-    std::string keyName;
-
     /**
-     * The raw decoded signature bytes.
+     * The raw signature bytes.
      */
     std::string sig;
-
-    /**
-     * Parse a signature in the format `<key-name>:<signature-in-Base64>`.
-     */
-    static Signature parse(std::string_view);
-
-    /**
-     * Parse multiple signatures from a container of strings.
-     *
-     * Each string must be in the format `<key-name>:<signature-in-Base64>`.
-     */
-    template<typename Container>
-    static std::set<Signature> parseMany(const Container & sigStrs);
-
-    std::string to_string() const;
-
-    static Strings toStrings(const std::set<Signature> & sigs);
 
     auto operator<=>(const Signature &) const = default;
 };
 
-extern template std::set<Signature> Signature::parseMany(const Strings &);
-extern template std::set<Signature> Signature::parseMany(const StringSet &);
-
-struct Key
-{
-    std::string name;
-    std::string key;
-
-    std::string to_string() const;
-
-protected:
-
-    /**
-     * Construct Key from a string in the format
-     * ‘<name>:<key-in-base64>’.
-     *
-     * @param sensitiveValue Avoid displaying the raw Base64 in error
-     * messages to avoid leaking private keys.
-     */
-    Key(std::string_view s, bool sensitiveValue);
-
-    Key(std::string_view name, std::string && key)
-        : name(name)
-        , key(std::move(key))
-    {
-    }
-};
-
 struct PublicKey;
 
-struct SecretKey : Key
+struct SecretKey
 {
-    SecretKey(std::string_view s);
+    /**
+     * The raw secret key bytes: the 32-byte seed followed by the
+     * 32-byte public key.
+     */
+    std::string key;
+
+    /**
+     * @param key the raw secret key bytes.
+     */
+    static SecretKey fromRaw(std::string key);
 
     /**
      * Return a detached signature of the given string.
@@ -82,51 +44,41 @@ struct SecretKey : Key
 
     PublicKey toPublicKey() const;
 
-    static SecretKey generate(std::string_view name);
+    static SecretKey generate();
 
 private:
-    SecretKey(std::string_view name, std::string && key)
-        : Key(name, std::move(key))
+
+    explicit SecretKey(std::string key)
+        : key(std::move(key))
     {
     }
 };
 
-struct PublicKey : Key
+struct PublicKey
 {
-    PublicKey(std::string_view data);
+    /**
+     * The raw public key bytes.
+     */
+    std::string key;
 
     /**
-     * @return true iff `sig` and this key's names match, and `sig` is a
-     * correct signature over `data` using the given public key.
+     * @param key the raw public key bytes.
+     */
+    static PublicKey fromRaw(std::string key);
+
+    /**
+     * @return true iff `sig` is a correct signature over `data` using
+     * this key.
      */
     bool verifyDetached(std::string_view data, const Signature & sig) const;
 
-    /**
-     * @return true iff `sig` is a correct signature over `data` using the
-     * given public key.
-     *
-     * @param sig the raw signature bytes (not Base64 encoded).
-     */
-    bool verifyDetachedAnon(std::string_view data, const Signature & sig) const;
-
 private:
-    PublicKey(std::string_view name, std::string && key)
-        : Key(name, std::move(key))
+
+    explicit PublicKey(std::string key)
+        : key(std::move(key))
     {
     }
-    friend struct SecretKey;
 };
-
-/**
- * Map from key names to public keys
- */
-typedef std::map<std::string, PublicKey> PublicKeys;
-
-/**
- * @return true iff ‘sig’ is a correct signature over ‘data’ using one
- * of the given public keys.
- */
-bool verifyDetached(std::string_view data, const Signature & sig, const PublicKeys & publicKeys);
 
 } // namespace nix
 

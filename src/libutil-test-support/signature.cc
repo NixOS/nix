@@ -1,0 +1,15 @@
+#include <exception> // IWYU pragma: keep (Needed by rapidcheck on Darwin and FreeBSD)
+#include <rapidcheck.h>
+
+#include "nix/util/tests/signature.hh"
+
+namespace rc {
+
+Gen<nix::Signature> Arbitrary<nix::Signature>::arbitrary()
+{
+    return gen::map(gen::nonEmpty(gen::arbitrary<std::string>()), [](std::string s) {
+        return nix::Signature{.sig = std::move(s)};
+    });
+}
+
+} // namespace rc

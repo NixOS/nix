@@ -12,6 +12,7 @@ headers = files(
   'json-characterization.hh',
   'nix_api_util.hh',
   'result.hh',
+  'signature.hh',
   'string_callback.hh',
   'test-data.hh',
 )
