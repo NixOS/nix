@@ -1,8 +1,4 @@
-#!/usr/bin/env bash
-
-source ../common.sh
-
-requireGit
+# shellcheck shell=bash
 
 repo=$TEST_ROOT/repo
 link=$TEST_ROOT/link

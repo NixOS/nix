@@ -391,7 +391,7 @@ initGitRepo() {
     local extraArgs="${2-}"
 
     # shellcheck disable=SC2086 # word splitting of extraArgs is intended
-    git -C "$repo" init --initial-branch=master $extraArgs
+    git -C "$repo" init --initial-branch=master --object-format=${gitDefaultObjectFormat:-sha1} $extraArgs
     git -C "$repo" config user.email "foobar@example.com"
     git -C "$repo" config user.name "Foobar"
 }

@@ -1,0 +1,11 @@
+set +x
+
+gitDefaultObjectFormat=@GIT_OBJECT_FORMAT@
+
+source "$_NIX_TEST_SOURCE_DIR"/common.sh
+
+requireGit
+
+# TODO: skipTest when sha256 and we can't support it (checked with e.g. nix --version --json)
+
+set -x
