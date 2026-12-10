@@ -261,21 +261,8 @@ rec {
               withMimalloc = false;
               withPluginCApi = false;
             };
-            # Also, temporarily stuff newer libgit2 for more coverage of ifdefs.
-            # Would be nicer for this to be somehow a private input, but we can't
-            # override nixDependencies easily.
-            libgit2 = self.callPackage (
-              { pkgs, fetchFromGitHub }:
-              pkgs.libgit2.overrideAttrs rec {
-                version = "2.0.0-rc.1";
-                src = fetchFromGitHub {
-                  owner = "libgit2";
-                  repo = "libgit2";
-                  tag = "v${version}";
-                  hash = "sha256-J3e9BGk0L3Fd1wLW0B969T5IzK0km6rnVLLNqAGFuTE=";
-                };
-              }
-            ) { };
+            # Also test with libgit2 that doesn't support sha256.
+            libgit2 = self.callPackage ({ pkgs }: pkgs.libgit2) { };
           }
         )
       );

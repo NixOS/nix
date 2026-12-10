@@ -83,4 +83,15 @@ scope: {
         buildPhase = lib.replaceStrings [ "--without-python" ] [ "" ] old.buildPhase;
         installPhase = lib.replaceStrings [ "--without-python" ] [ "" ] old.installPhase;
       });
+
+  # By the time for the next release, hopefully libgit2 2.0 is released properly.
+  libgit2 = pkgs.libgit2.overrideAttrs rec {
+    version = "2.0.0-rc.1";
+    src = pkgs.fetchFromGitHub {
+      owner = "libgit2";
+      repo = "libgit2";
+      tag = "v${version}";
+      hash = "sha256-J3e9BGk0L3Fd1wLW0B969T5IzK0km6rnVLLNqAGFuTE=";
+    };
+  };
 }
