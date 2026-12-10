@@ -153,23 +153,18 @@ void HttpBinaryCacheStore::disable(const Error & cause)
     int t = 60;
     printError("disabling binary cache '%s' for %s seconds", config->getHumanReadableURI(), t);
     /* Take a copy of the error to attach the note to, so that the original,
-       which the caller is about to rethrow, is left alone. `throwClone` is
-       the only way to copy an `Error` without slicing it. */
-    try {
-        cause.throwClone();
-    } catch (Error & e) {
-        e.addTrace(
-            nullptr,
-            "substituter '%s' is temporarily disabled because of this error we received before",
-            config->getHumanReadableURI());
-        state->disabled = Disabled{
-            .until = std::chrono::steady_clock::now() + std::chrono::seconds(t),
-            .cause = std::current_exception(),
-        };
-    } catch (...) {
-        // `throwClone` only ever throws an `Error`.
-        unreachable();
-    }
+       which the caller is about to rethrow, is left alone. */
+    state->disabled = Disabled{
+        .until = std::chrono::steady_clock::now() + std::chrono::seconds(t),
+        .cause = ExceptionPtr<Error>::clone(
+            cause,
+            [&](Error & e) {
+                e.addTrace(
+                    nullptr,
+                    "substituter '%s' is temporarily disabled because of this error we received before",
+                    config->getHumanReadableURI());
+            }),
+    };
 }
 
 void HttpBinaryCacheStore::checkEnabled()
@@ -182,7 +177,7 @@ void HttpBinaryCacheStore::checkEnabled()
         debug("re-enabling binary cache '%s'", config->getHumanReadableURI());
         return;
     }
-    std::rethrow_exception(state->disabled->cause);
+    state->disabled->cause.rethrow();
 }
 
 bool HttpBinaryCacheStore::fileExists(const std::string & path)

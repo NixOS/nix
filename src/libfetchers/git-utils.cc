@@ -1,5 +1,6 @@
 #include "nix/fetchers/git-utils.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/exception-ptr.hh"
 
 #include "fetchers-config-private.hh"
 #include "nix/fetchers/git-lfs-fetch.hh"
@@ -279,7 +280,7 @@ static Object peelToTreeOrBlob(git_object * obj)
 
 struct PackBuilderContext
 {
-    std::exception_ptr exception;
+    ExceptionPtrNullable<std::exception> exception;
 
     void handleException(const char * activity, int errCode)
     {
@@ -290,7 +291,7 @@ struct PackBuilderContext
             if (!exception)
                 panic("PackBuilderContext::handleException: user error, but exception was not set");
 
-            std::rethrow_exception(exception);
+            ExceptionPtr(std::move(exception)).rethrow();
         default:
             throw Error("%s: %i, %s", Uncolored(activity), errCode, git_error_last()->message);
         }
@@ -309,7 +310,7 @@ static int packBuilderProgressCheckInterrupt(int stage, uint32_t current, uint32
         checkInterrupt();
         return GIT_OK;
     } catch (const std::exception & e) {
-        args.exception = std::current_exception();
+        args.exception = ExceptionPtr<std::exception>::current(e);
         return GIT_EUSER;
     }
 };
@@ -644,8 +645,8 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
                     auto & state = *static_cast<State *>(payload);
                     try {
                         state.sink(std::string_view(static_cast<const char *>(buf), size));
-                    } catch (...) {
-                        state.packBuilderContext.exception = std::current_exception();
+                    } catch (const std::exception & e) {
+                        state.packBuilderContext.exception = ExceptionPtr<std::exception>::current(e);
                         return GIT_EUSER;
                     }
                     return GIT_OK;

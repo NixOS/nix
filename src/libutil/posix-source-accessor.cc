@@ -6,6 +6,7 @@
 #include "nix/util/signals.hh"
 #include "nix/util/util.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/exception-ptr.hh"
 
 #include "file-descriptor-private.hh"
 
@@ -804,7 +805,7 @@ class FailedFSSourceAccessor : public SourceAccessor
     void anchor() override {}
 
     /** The error from opening the root. */
-    std::exception_ptr error;
+    ExceptionPtr<Error> error;
 
     /** Whether that error just means there is nothing at the root. */
     bool missing;
@@ -813,11 +814,11 @@ class FailedFSSourceAccessor : public SourceAccessor
     {
         /* A copy, so that handlers adding traces do not change it for
            the next use. */
-        rethrowExceptionCopy(error);
+        error.rethrow();
     }
 
 public:
-    FailedFSSourceAccessor(std::exception_ptr error, bool missing, const std::filesystem::path & root)
+    FailedFSSourceAccessor(ExceptionPtr<Error> error, bool missing, const std::filesystem::path & root)
         : error(std::move(error))
         , missing(missing)
     {
@@ -873,10 +874,10 @@ ref<SourceAccessor> makeFSSourceAccessorOrError(std::filesystem::path root, Make
         return makeFSSourceAccessor(root, params);
     } catch (SystemError & e) {
         bool missing = e.is(std::errc::no_such_file_or_directory, std::errc::not_a_directory);
-        return make_ref<FailedFSSourceAccessor>(std::current_exception(), missing, root);
-    } catch (Error &) {
+        return make_ref<FailedFSSourceAccessor>(ExceptionPtr<Error>::current(e), missing, root);
+    } catch (Error & e) {
         /* E.g. an unsupported file type, such as a device. */
-        return make_ref<FailedFSSourceAccessor>(std::current_exception(), false, root);
+        return make_ref<FailedFSSourceAccessor>(ExceptionPtr<Error>::current(e), false, root);
     }
 }
 

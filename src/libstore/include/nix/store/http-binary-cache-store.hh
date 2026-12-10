@@ -5,6 +5,7 @@
 #include "nix/store/binary-cache-store.hh"
 #include "nix/store/filetransfer.hh"
 #include "nix/util/sync.hh"
+#include "nix/util/exception-ptr.hh"
 
 #include <chrono>
 #include <exception>
@@ -100,12 +101,13 @@ class HttpBinaryCacheStore : public virtual BinaryCacheStore
         std::chrono::steady_clock::time_point until;
         /**
          * A copy of the error that got the cache disabled, with a note
-         * saying so already attached. Rethrown as-is for every request
-         * until `until`, so callers learn the actual reason and not
-         * merely that the cache is disabled. An `std::exception_ptr`
-         * rather than an `Error` so the dynamic type is kept.
+         * saying so already attached. Rethrown (as a copy, so that what
+         * handlers add to it does not accumulate) for every request until
+         * `until`, so callers learn the actual reason and not merely that
+         * the cache is disabled. An `ExceptionPtr` rather
+         * than an `Error` so the dynamic type is kept.
          */
-        std::exception_ptr cause;
+        ExceptionPtr<Error> cause;
     };
 
     struct State

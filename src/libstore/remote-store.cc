@@ -123,7 +123,7 @@ void RemoteStore::initConnection(Connection & conn)
 
         auto ex = conn.processStderrReturn();
         if (ex)
-            std::rethrow_exception(ex);
+            ExceptionPtr(std::move(ex)).rethrow();
     } catch (Error & e) {
         throw Error("cannot open connection to remote store '%s': %s", config.getHumanReadableURI(), e.what());
     }
@@ -161,7 +161,7 @@ void RemoteStore::setOptions(Connection & conn)
 
     auto ex = conn.processStderrReturn();
     if (ex)
-        std::rethrow_exception(ex);
+        ExceptionPtr(std::move(ex)).rethrow();
 }
 
 RemoteStore::ConnectionHandle::~ConnectionHandle()
