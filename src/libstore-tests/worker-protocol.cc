@@ -582,6 +582,122 @@ VERSIONED_CHARACTERIZATION_TEST(
 
 VERSIONED_CHARACTERIZATION_TEST(
     WorkerProtoTest,
+    buildResult_json_build_result,
+    "build-result-json-build-result",
+    (WorkerProto::Version{
+        .number =
+            {
+                .major = 1,
+                .minor = 38,
+            },
+        .features = {"realisation-with-path-not-hash", "json-build-result"},
+    }),
+    ({
+        using namespace std::literals::chrono_literals;
+        std::tuple<BuildResult, BuildResult, BuildResult> t{
+            BuildResult{.inner{BuildResult::Failure{{
+                .status = BuildResult::Failure::OutputRejected,
+                .msg = HintFmt("no idea why"),
+            }}}},
+            BuildResult{
+                .inner{BuildResult::Failure{{
+                    .status = BuildResult::Failure::NotDeterministic,
+                    .msg = HintFmt("no idea why"),
+                    .isNonDeterministic = true,
+                }}},
+                .timesBuilt = 3,
+                .startTime = 30,
+                .stopTime = 50,
+            },
+            BuildResult{
+                .inner{BuildResult::Success{
+                    .status = BuildResult::Success::Built,
+                    .builtOutputs =
+                        {
+                            {
+                                "foo",
+                                {
+                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                },
+                            },
+                            {
+                                "bar",
+                                {
+                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
+                                },
+                            },
+                        },
+                }},
+                .timesBuilt = 1,
+                .startTime = 30,
+                .stopTime = 50,
+                .cpuUser = std::chrono::microseconds(500s),
+                .cpuSystem = std::chrono::microseconds(604s),
+            },
+        };
+        t;
+    }))
+
+VERSIONED_CHARACTERIZATION_TEST(
+    WorkerProtoTest,
+    keyedBuildResult_json_build_result,
+    "keyed-build-result-json-build-result",
+    (WorkerProto::Version{
+        .number =
+            {
+                .major = 1,
+                .minor = 38,
+            },
+        .features = {"realisation-with-path-not-hash", "json-build-result"},
+    }),
+    ({
+        using namespace std::literals::chrono_literals;
+        std::tuple<KeyedBuildResult, KeyedBuildResult> t{
+            KeyedBuildResult{
+                BuildResult{.inner{KeyedBuildResult::Failure{{
+                    .status = KeyedBuildResult::Failure::OutputRejected,
+                    .msg = HintFmt("no idea why"),
+                }}}},
+                /* .path = */
+                DerivedPath::Opaque{
+                    StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-xxx"},
+                },
+            },
+            KeyedBuildResult{
+                BuildResult{
+                    .inner{KeyedBuildResult::Success{
+                        .status = KeyedBuildResult::Success::Built,
+                        .builtOutputs =
+                            {
+                                {
+                                    "out",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
+                                    },
+                                },
+                            },
+                    }},
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                    .cpuUser = std::chrono::microseconds(500s),
+                    .cpuSystem = std::chrono::microseconds(604s),
+                },
+                /* .path = */
+                DerivedPath::Built{
+                    .drvPath = makeConstantStorePathRef(
+                        StorePath{
+                            "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar.drv",
+                        }),
+                    .outputs = OutputsSpec::Names{"out"},
+                },
+            },
+        };
+        t;
+    }))
+
+VERSIONED_CHARACTERIZATION_TEST(
+    WorkerProtoTest,
     unkeyedValidPathInfo_1_15,
     "unkeyed-valid-path-info-1.15",
     (WorkerProto::Version{
