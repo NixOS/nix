@@ -102,7 +102,6 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
@@ -176,7 +175,6 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
@@ -267,7 +265,6 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 /**
@@ -446,7 +443,6 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
 
     // Verify the goal succeeded
     ASSERT_TRUE(goal->result);
-    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 /**
@@ -513,28 +509,20 @@ TEST_F(WorkerSubstitutionTest, buildTraceRespectsAllowSubstitutes)
         goals.push_back(goal);
         worker.run(goals);
 
-        /* A failure may be thrown by the goal rather than returned, and
-           if finding it out did not need a build, there is no build
-           result either. */
-        auto result = goal->getFailure() ? BuildResult{.inner = *goal->getFailure()}
-                      : goal->result->built
-                          ? *goal->result->built
-                          : BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
-        return std::pair{std::move(result), dummyStore->queryRealisation({drvPath, "out"})};
+        return std::pair{goal->getFailure() != nullptr, dummyStore->queryRealisation({drvPath, "out"})};
     };
 
     {
-        auto [result, realisation] = lookUp(true);
-        ASSERT_TRUE(result.tryGetSuccess());
+        auto [failed, realisation] = lookUp(true);
+        ASSERT_FALSE(failed);
         ASSERT_TRUE(realisation);
     }
 
     {
-        auto [result, realisation] = lookUp(false);
+        auto [failed, realisation] = lookUp(false);
         // Not looked up in the substituter, so it falls back on building,
         // which this store cannot do.
-        auto * failure = result.tryGetFailure();
-        ASSERT_TRUE(failure);
+        ASSERT_TRUE(failed);
         ASSERT_FALSE(realisation);
     }
 }

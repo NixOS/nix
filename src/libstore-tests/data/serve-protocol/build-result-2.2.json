@@ -1,28 +1,31 @@
 [
   {
-    "errorMsg": "no idea why",
-    "isNonDeterministic": false,
-    "startTime": 0,
-    "status": "OutputRejected",
-    "stopTime": 0,
-    "success": false,
-    "timesBuilt": 0
+    "error": {
+      "errorMsg": "no idea why",
+      "kind": "OutputRejected"
+    },
+    "success": false
   },
   {
-    "errorMsg": "no idea why",
-    "isNonDeterministic": false,
-    "startTime": 0,
-    "status": "NotDeterministic",
-    "stopTime": 0,
-    "success": false,
-    "timesBuilt": 0
+    "error": {
+      "errorMsg": "no idea why",
+      "kind": "NotDeterministic"
+    },
+    "success": false
   },
   {
-    "builtOutputs": {},
-    "startTime": 0,
-    "status": "Built",
-    "stopTime": 0,
     "success": true,
-    "timesBuilt": 0
+    "value": {
+      "built": {
+        "outputs": {},
+        "timings": {
+          "startTime": 0,
+          "stopTime": 0,
+          "timesBuilt": 0
+        }
+      },
+      "obtained": {},
+      "type": "derivation"
+    }
   }
 ]

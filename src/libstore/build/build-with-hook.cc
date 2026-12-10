@@ -68,7 +68,7 @@ struct HookInstance
 
 #endif
 
-asio::awaitable<BuildResult::Success> buildWithHook(
+asio::awaitable<SingleDrvOutputs> buildWithHook(
     GoalContext & goal,
     const StorePath & drvPath,
     const BasicDerivation & drv,
@@ -175,8 +175,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
     /* Check the exit status. */
     if (!statusOk(status)) {
         /* TODO (once again) support fine-grained error codes, see issue #12641. */
-        throw fixupBuilderFailureErrorMessage(
-            worker.store, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, buildLog);
+        throw BuildError(builderFailureMessage(worker.store, drvPath, drv, status, "", buildLog));
     }
 
     /* Compute the FS closure of the outputs and register them as
@@ -195,10 +194,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
     if (!allValid(outputs))
         throw Error("some outputs are unexpectedly invalid");
 
-    co_return BuildResult::Success{
-        .status = BuildResult::Success::Built,
-        .builtOutputs = validOutputs(outputs),
-    };
+    co_return validOutputs(outputs);
 #endif
 }
 

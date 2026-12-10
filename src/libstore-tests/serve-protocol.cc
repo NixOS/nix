@@ -143,16 +143,14 @@ VERSIONED_CHARACTERIZATION_TEST(
     ({
         using namespace std::literals::chrono_literals;
         std::tuple<BuildResult, BuildResult, BuildResult> t{
-            BuildResult{.inner{BuildResult::Failure{{
-                .status = BuildResult::Failure::OutputRejected,
-                .msg = HintFmt("no idea why"),
-            }}}},
-            BuildResult{.inner{BuildResult::Failure{{
-                .status = BuildResult::Failure::NotDeterministic,
-                .msg = HintFmt("no idea why"),
-            }}}},
-            BuildResult{.inner{BuildResult::Success{
-                .status = BuildResult::Success::Built,
+            BuildResult{ExceptionPtr<BuildError>::make(build_error::OutputRejected("no idea why"))},
+            BuildResult{ExceptionPtr<BuildError>::make(build_error::NotDeterministic("no idea why"))},
+            BuildResult{BuildSuccess{build_success::DerivationOutputs{
+                .built =
+                    build_success::Built<SingleDrvOutputs>{
+                        .value = {},
+                        .timings = BuildTimings{},
+                    },
             }}},
         };
         t;
@@ -169,31 +167,26 @@ VERSIONED_CHARACTERIZATION_TEST(
     ({
         using namespace std::literals::chrono_literals;
         std::tuple<BuildResult, BuildResult, BuildResult> t{
-            BuildResult{.inner{BuildResult::Failure{{
-                .status = BuildResult::Failure::OutputRejected,
-                .msg = HintFmt("no idea why"),
-            }}}},
-            BuildResult{
-                .inner{BuildResult::Failure{{
-                    .status = BuildResult::Failure::NotDeterministic,
-                    .msg = HintFmt("no idea why"),
-                    .isNonDeterministic = true,
-                }}},
-                .timings{
+            BuildResult{ExceptionPtr<BuildError>::make(build_error::OutputRejected("no idea why"))},
+            BuildResult{build_error::withTimings(
+                build_error::NotDeterministic("no idea why"),
+                BuildTimings{
                     .timesBuilt = 3,
                     .startTime = 30,
                     .stopTime = 50,
-                },
-            },
-            BuildResult{
-                .inner{BuildResult::Success{
-                    .status = BuildResult::Success::Built,
-                }},
-                .timings{
-                    .startTime = 30,
-                    .stopTime = 50,
-                },
-            },
+                })},
+            BuildResult{BuildSuccess{build_success::DerivationOutputs{
+                .built =
+                    build_success::Built<SingleDrvOutputs>{
+                        .value = {},
+                        .timings =
+                            BuildTimings{
+                                .timesBuilt = 1,
+                                .startTime = 30,
+                                .stopTime = 50,
+                            },
+                    },
+            }}},
         };
         t;
     }))
@@ -212,56 +205,40 @@ VERSIONED_READ_CHARACTERIZATION_TEST(
     ({
         using namespace std::literals::chrono_literals;
         std::tuple<BuildResult, BuildResult, BuildResult> t{
-            BuildResult{.inner{BuildResult::Failure{{
-                .status = BuildResult::Failure::OutputRejected,
-                .msg = HintFmt("no idea why"),
-            }}}},
-            BuildResult{
-                .inner{BuildResult::Failure{{
-                    .status = BuildResult::Failure::NotDeterministic,
-                    .msg = HintFmt("no idea why"),
-                    .isNonDeterministic = true,
-                }}},
-                .timings{
+            BuildResult{ExceptionPtr<BuildError>::make(build_error::OutputRejected("no idea why"))},
+            BuildResult{build_error::withTimings(
+                build_error::NotDeterministic("no idea why"),
+                BuildTimings{
                     .timesBuilt = 3,
                     .startTime = 30,
                     .stopTime = 50,
-                },
-            },
-            BuildResult{
-                .inner{BuildResult::Success{
-                    .status = BuildResult::Success::Built,
-                    .builtOutputs =
-                        {
+                })},
+            BuildResult{BuildSuccess{build_success::DerivationOutputs{
+                .built =
+                    build_success::Built<SingleDrvOutputs>{
+                        .value =
                             {
-                                "foo",
                                 {
-                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                    "foo",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                    },
+                                },
+                                {
+                                    "bar",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
+                                    },
                                 },
                             },
-                            {
-                                "bar",
-                                {
-                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
-                                },
+                        .timings =
+                            BuildTimings{
+                                .timesBuilt = 1,
+                                .startTime = 30,
+                                .stopTime = 50,
                             },
-                        },
-                }},
-                .timings{
-                    .timesBuilt = 1,
-                    .startTime = 30,
-                    .stopTime = 50,
-                },
-#if 0
-                // These fields are not yet serialized.
-                // FIXME Include in next version of protocol or document
-                // why they are skipped.
-                .timings{
-                    .cpuUser = std::chrono::milliseconds(500s),
-                    .cpuSystem = std::chrono::milliseconds(604s),
-                },
-#endif
-            },
+                    },
+            }}},
         };
         t;
     }))
@@ -277,56 +254,40 @@ VERSIONED_CHARACTERIZATION_TEST(
     ({
         using namespace std::literals::chrono_literals;
         std::tuple<BuildResult, BuildResult, BuildResult> t{
-            BuildResult{.inner{BuildResult::Failure{{
-                .status = BuildResult::Failure::OutputRejected,
-                .msg = HintFmt("no idea why"),
-            }}}},
-            BuildResult{
-                .inner{BuildResult::Failure{{
-                    .status = BuildResult::Failure::NotDeterministic,
-                    .msg = HintFmt("no idea why"),
-                    .isNonDeterministic = true,
-                }}},
-                .timings{
+            BuildResult{ExceptionPtr<BuildError>::make(build_error::OutputRejected("no idea why"))},
+            BuildResult{build_error::withTimings(
+                build_error::NotDeterministic("no idea why"),
+                BuildTimings{
                     .timesBuilt = 3,
                     .startTime = 30,
                     .stopTime = 50,
-                },
-            },
-            BuildResult{
-                .inner{BuildResult::Success{
-                    .status = BuildResult::Success::Built,
-                    .builtOutputs =
-                        {
+                })},
+            BuildResult{BuildSuccess{build_success::DerivationOutputs{
+                .built =
+                    build_success::Built<SingleDrvOutputs>{
+                        .value =
                             {
-                                "foo",
                                 {
-                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                    "foo",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                    },
+                                },
+                                {
+                                    "bar",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
+                                    },
                                 },
                             },
-                            {
-                                "bar",
-                                {
-                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
-                                },
+                        .timings =
+                            BuildTimings{
+                                .timesBuilt = 1,
+                                .startTime = 30,
+                                .stopTime = 50,
                             },
-                        },
-                }},
-                .timings{
-                    .timesBuilt = 1,
-                    .startTime = 30,
-                    .stopTime = 50,
-                },
-#if 0
-                // These fields are not yet serialized.
-                // FIXME Include in next version of protocol or document
-                // why they are skipped.
-                .timings{
-                    .cpuUser = std::chrono::milliseconds(500s),
-                    .cpuSystem = std::chrono::milliseconds(604s),
-                },
-#endif
-            },
+                    },
+            }}},
         };
         t;
     }))
@@ -638,47 +599,40 @@ VERSIONED_CHARACTERIZATION_TEST(
     ({
         using namespace std::literals::chrono_literals;
         std::tuple<BuildResult, BuildResult, BuildResult> t{
-            BuildResult{.inner{BuildResult::Failure{{
-                .status = BuildResult::Failure::OutputRejected,
-                .msg = HintFmt("no idea why"),
-            }}}},
-            BuildResult{
-                .inner{BuildResult::Failure{{
-                    .status = BuildResult::Failure::NotDeterministic,
-                    .msg = HintFmt("no idea why"),
-                    .isNonDeterministic = true,
-                }}},
-                .timings{
+            BuildResult{ExceptionPtr<BuildError>::make(build_error::OutputRejected("no idea why"))},
+            BuildResult{build_error::withTimings(
+                build_error::NotDeterministic("no idea why"),
+                BuildTimings{
                     .timesBuilt = 3,
                     .startTime = 30,
                     .stopTime = 50,
-                },
-            },
-            BuildResult{
-                .inner{BuildResult::Success{
-                    .status = BuildResult::Success::Built,
-                    .builtOutputs =
-                        {
+                })},
+            BuildResult{BuildSuccess{build_success::DerivationOutputs{
+                .built =
+                    build_success::Built<SingleDrvOutputs>{
+                        .value =
                             {
-                                "foo",
                                 {
-                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                    "foo",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                    },
+                                },
+                                {
+                                    "bar",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
+                                    },
                                 },
                             },
-                            {
-                                "bar",
-                                {
-                                    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
-                                },
+                        .timings =
+                            BuildTimings{
+                                .timesBuilt = 1,
+                                .startTime = 30,
+                                .stopTime = 50,
                             },
-                        },
-                }},
-                .timings{
-                    .timesBuilt = 1,
-                    .startTime = 30,
-                    .stopTime = 50,
-                },
-            },
+                    },
+            }}},
         };
         t;
     }))

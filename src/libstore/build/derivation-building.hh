@@ -88,7 +88,7 @@ struct LogFile
     ~LogFile();
 };
 
-asio::awaitable<BuildResult::Success> buildWithHook(
+asio::awaitable<SingleDrvOutputs> buildWithHook(
     GoalContext & goal,
     const StorePath & drvPath,
     const BasicDerivation & drv,
@@ -97,7 +97,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
     const StorePathSet & inputPaths,
     const std::map<std::string, InitialOutput> & initialOutputs);
 
-asio::awaitable<BuildResult::Success> buildLocally(
+asio::awaitable<SingleDrvOutputs> buildLocally(
     GoalContext & goal,
     const StorePath & drvPath,
     const BasicDerivation & drv,
@@ -143,11 +143,16 @@ bool allValid(const std::map<std::string, InitialOutput> & outputs);
  */
 SingleDrvOutputs validOutputs(const std::map<std::string, InitialOutput> & outputs);
 
-BuildError fixupBuilderFailureErrorMessage(
+/**
+ * The message to fail with when the builder of `drv` exited with
+ * `builderStatus`: what it was, and the tail of its log.
+ */
+std::string builderFailureMessage(
     const StoreDirConfig & store,
     const StorePath & drvPath,
     const BasicDerivation & drv,
-    BuilderFailureError msg,
+    int builderStatus,
+    std::string_view extraMsgAfter,
     BuildLog & buildLog);
 
 } // namespace nix

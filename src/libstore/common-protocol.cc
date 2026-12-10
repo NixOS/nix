@@ -85,58 +85,149 @@ void CommonProto::Serialise<Signature>::write(
     conn.to << sig.to_string();
 }
 
-/**
- * Mapping from protocol wire values to BuildResultStatus.
- *
- * The array index is the wire value.
- * Note: HashMismatch is not in the protocol; it gets converted
- * to OutputRejected before serialization.
- */
-constexpr static BuildResultStatus buildResultStatusTable[] = {
-    BuildResultSuccessStatus::Built,                  // 0
-    BuildResultSuccessStatus::Substituted,            // 1
-    BuildResultSuccessStatus::AlreadyValid,           // 2
-    BuildResultFailureStatus::PermanentFailure,       // 3
-    BuildResultFailureStatus::InputRejected,          // 4
-    BuildResultFailureStatus::OutputRejected,         // 5
-    BuildResultFailureStatus::TransientFailure,       // 6
-    BuildResultFailureStatus::CachedFailure,          // 7
-    BuildResultFailureStatus::TimedOut,               // 8
-    BuildResultFailureStatus::MiscFailure,            // 9
-    BuildResultFailureStatus::DependencyFailed,       // 10
-    BuildResultFailureStatus::LogLimitExceeded,       // 11
-    BuildResultFailureStatus::NotDeterministic,       // 12
-    BuildResultSuccessStatus::ResolvesToAlreadyValid, // 13
-    BuildResultFailureStatus::NoSubstituters,         // 14
-};
+BuildResultStatus buildResultStatus(const BuildSuccess & success)
+{
+    namespace bs = build_success;
+    using S = BuildResultStatus;
+    return std::visit(
+        overloaded{
+            [](const bs::PathSubstitution & path) {
+                return std::holds_alternative<bs::Substituted<>>(path) ? S::Substituted : S::AlreadyValid;
+            },
+            [](const bs::DerivationOutputs & outputs) {
+                if (outputs.built)
+                    return S::Built;
+                auto status = S::ResolvesToAlreadyValid;
+                for (auto & [_, output] : outputs.obtained)
+                    std::visit(
+                        overloaded{
+                            [&](const bs::Substituted<UnkeyedRealisation> &) { status = S::Substituted; },
+                            [&](const bs::AlreadyValid<UnkeyedRealisation> &) {
+                                if (status == S::ResolvesToAlreadyValid)
+                                    status = S::AlreadyValid;
+                            },
+                            [&](const bs::ResolvesToAlreadyValid<UnkeyedRealisation> &) {},
+                        },
+                        output);
+                return status;
+            },
+        },
+        success);
+}
+
+BuildResultStatus buildResultStatus(const BuildError & failure)
+{
+    auto kind = build_error::kindName(failure);
+#define KIND(k)     \
+    if (kind == #k) \
+        return BuildResultStatus::k;
+    KIND(PermanentFailure)
+    KIND(InputRejected)
+    KIND(OutputRejected)
+    KIND(TransientFailure)
+    KIND(TimedOut)
+    KIND(MiscFailure)
+    KIND(DependencyFailed)
+    KIND(LogLimitExceeded)
+    KIND(NotDeterministic)
+    KIND(NoSubstituters)
+#undef KIND
+    /* The protocols do not know about hash mismatches yet, but expect
+       them to be output rejections, which they are. */
+    if (kind == "HashMismatch")
+        return BuildResultStatus::OutputRejected;
+    unreachable();
+}
+
+bool isSuccess(BuildResultStatus status)
+{
+    using enum BuildResultStatus;
+    return status == Built || status == Substituted || status == AlreadyValid || status == ResolvesToAlreadyValid;
+}
+
+ExceptionPtr<BuildError> buildErrorOfStatus(BuildResultStatus status, HintFmt msg, std::optional<BuildTimings> timings)
+{
+    using enum BuildResultStatus;
+    auto failure = [&]() -> ExceptionPtr<BuildError> {
+        NIX_INCOMPLETE_SWITCH_BEGIN
+        switch (status) {
+#define KIND(k) \
+    case k:     \
+        return build_error::makeOfKind(#k, std::move(msg));
+            KIND(PermanentFailure)
+            KIND(InputRejected)
+            KIND(OutputRejected)
+            KIND(TransientFailure)
+            KIND(TimedOut)
+            KIND(MiscFailure)
+            KIND(DependencyFailed)
+            KIND(LogLimitExceeded)
+            KIND(NotDeterministic)
+            KIND(NoSubstituters)
+#undef KIND
+        /* No longer used, but what it was. */
+        case CachedFailure:
+            return build_error::makeOfKind("PermanentFailure", std::move(msg));
+        default:
+            throw Error("build result status %d is not that of a failure", (int) status);
+        }
+        NIX_INCOMPLETE_SWITCH_END
+    }();
+    if (timings)
+        return build_error::withTimings(*failure, std::move(*timings));
+    return failure;
+}
+
+BuildSuccess buildSuccessOfStatus(
+    BuildResultStatus status, bool derivation, SingleDrvOutputs outputs, std::optional<BuildTimings> timings)
+{
+    using namespace build_success;
+
+    if (!derivation) {
+        if (status == BuildResultStatus::Substituted)
+            return PathSubstitution{Substituted<>{}};
+        return PathSubstitution{AlreadyValid<>{}};
+    }
+
+    DerivationOutputs res;
+    if (status == BuildResultStatus::Built) {
+        res.built = Built<SingleDrvOutputs>{
+            .value = std::move(outputs),
+            .timings = timings.value_or(BuildTimings{}),
+        };
+        return res;
+    }
+    for (auto & [name, output] : outputs)
+        res.obtained.insert_or_assign(name, [&]() -> ObtainedOutput {
+            NIX_INCOMPLETE_SWITCH_BEGIN
+            switch (status) {
+            case BuildResultStatus::Substituted:
+                return Substituted<UnkeyedRealisation>{std::move(output)};
+            case BuildResultStatus::ResolvesToAlreadyValid:
+                return ResolvesToAlreadyValid<UnkeyedRealisation>{std::move(output)};
+            default:
+                return AlreadyValid<UnkeyedRealisation>{std::move(output)};
+            }
+            NIX_INCOMPLETE_SWITCH_END
+        }());
+    return res;
+}
 
 BuildResultStatus
 CommonProto::Serialise<BuildResultStatus>::read(const StoreDirConfig & store, CommonProto::ReadConn conn)
 {
     auto rawStatus = readNum<uint8_t>(conn.from);
 
-    if (rawStatus >= std::size(buildResultStatusTable))
+    if (rawStatus > (uint8_t) BuildResultStatus::NoSubstituters)
         throw Error("Invalid BuildResult status %d from remote", rawStatus);
 
-    return buildResultStatusTable[rawStatus];
+    return BuildResultStatus{rawStatus};
 }
 
 void CommonProto::Serialise<BuildResultStatus>::write(
     const StoreDirConfig & store, CommonProto::WriteConn conn, const BuildResultStatus & status)
 {
-    /* See definition, the protocols don't know about `HashMismatch`
-       yet, so change it to `OutputRejected`, which they expect
-       for this case (hash mismatch is a type of output
-       rejection). */
-    if (status == BuildResultStatus{BuildResultFailureStatus::HashMismatch}) {
-        return write(store, conn, BuildResultFailureStatus::OutputRejected);
-    }
-    for (auto && [wire, val] : enumerate(buildResultStatusTable))
-        if (val == status) {
-            conn.to << uint8_t(wire);
-            return;
-        }
-    unreachable();
+    conn.to << uint8_t(status);
 }
 
 Verbosity CommonProto::Serialise<Verbosity>::read(const StoreDirConfig & store, CommonProto::ReadConn conn)

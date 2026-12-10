@@ -2,6 +2,7 @@
 ///@file
 
 #include "nix/store/common-protocol.hh"
+#include "nix/store/build-result.hh"
 
 namespace nix {
 
@@ -15,7 +16,6 @@ struct StoreDirConfig;
 struct Source;
 
 // items being serialised
-struct BuildResult;
 struct UnkeyedValidPathInfo;
 
 namespace build_trace {

@@ -1,37 +1,45 @@
 [
   {
-    "errorMsg": "no idea why",
-    "isNonDeterministic": false,
-    "startTime": 0,
-    "status": "OutputRejected",
-    "stopTime": 0,
-    "success": false,
-    "timesBuilt": 0
+    "error": {
+      "errorMsg": "no idea why",
+      "kind": "OutputRejected"
+    },
+    "success": false
   },
   {
-    "errorMsg": "no idea why",
-    "isNonDeterministic": true,
-    "startTime": 30,
-    "status": "NotDeterministic",
-    "stopTime": 50,
-    "success": false,
-    "timesBuilt": 3
-  },
-  {
-    "builtOutputs": {
-      "bar": {
-        "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar",
-        "signatures": []
-      },
-      "foo": {
-        "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo",
-        "signatures": []
+    "error": {
+      "errorMsg": "no idea why",
+      "kind": "NotDeterministic",
+      "timings": {
+        "startTime": 30,
+        "stopTime": 50,
+        "timesBuilt": 3
       }
     },
-    "startTime": 30,
-    "status": "Built",
-    "stopTime": 50,
+    "success": false
+  },
+  {
     "success": true,
-    "timesBuilt": 1
+    "value": {
+      "built": {
+        "outputs": {
+          "bar": {
+            "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar",
+            "signatures": []
+          },
+          "foo": {
+            "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo",
+            "signatures": []
+          }
+        },
+        "timings": {
+          "startTime": 30,
+          "stopTime": 50,
+          "timesBuilt": 1
+        }
+      },
+      "obtained": {},
+      "type": "derivation"
+    }
   }
 ]

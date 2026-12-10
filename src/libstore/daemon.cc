@@ -702,7 +702,7 @@ static void performOp(
             drvPath = store->writeDerivation(unresolve(drv));
         }
 
-        auto res = builder.buildDerivation(drvPath, drv, buildMode);
+        auto res = buildDerivationResult(builder, drvPath, drv, buildMode);
         logger->stopWork();
         WorkerProto::write(*store, wconn, res);
         break;

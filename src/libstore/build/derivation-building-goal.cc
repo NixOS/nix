@@ -33,7 +33,7 @@ namespace nix {
 
 namespace derivation_building_goal {
 
-static asio::awaitable<BuildResult::Success> tryToBuild(
+static asio::awaitable<build_success::DerivationBuild> tryToBuild(
     GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -63,7 +63,7 @@ template std::string showKnownOutputs(const StoreDirConfig & store, const Deriva
 template std::string showKnownOutputs(const StoreDirConfig & store, const BasicDerivation & drv);
 
 template<typename InputsType>
-BuildError dependenciesFailed(
+build_error::DependencyFailed dependenciesFailed(
     const StoreDirConfig & store,
     const StorePath & drvPath,
     const derivation::Derivation<InputsType, derivation::Output> & drv,
@@ -76,12 +76,12 @@ BuildError dependenciesFailed(
             nrFailed,
             nrFailed == 1 ? "dependency" : "dependencies");
     msg += showKnownOutputs(store, drv);
-    return BuildError(BuildResult::Failure::DependencyFailed, msg);
+    return build_error::DependencyFailed(msg);
 }
 
-template BuildError
+template build_error::DependencyFailed
 dependenciesFailed(const StoreDirConfig & store, const StorePath & drvPath, const Derivation & drv, size_t nrFailed);
-template BuildError dependenciesFailed(
+template build_error::DependencyFailed dependenciesFailed(
     const StoreDirConfig & store, const StorePath & drvPath, const BasicDerivation & drv, size_t nrFailed);
 
 RunningBuildLog::~RunningBuildLog() = default;
@@ -170,7 +170,7 @@ static asio::awaitable<void> runPostBuildHook(
 
 } // namespace derivation_building_goal
 
-asio::awaitable<BuildResult> buildBasicDerivation(
+asio::awaitable<build_success::DerivationBuild> buildBasicDerivation(
     GoalContext & goal,
     StorePath drvPath,
     ref<const BasicDerivation> drv,
@@ -185,39 +185,34 @@ asio::awaitable<BuildResult> buildBasicDerivation(
        recorded as the build goes. */
     BuildTimings timings;
 
-    /* Failures are caught here rather than left to the scheduler, so
-       that the result keeps the statistics of the failed build. */
-    decltype(BuildResult::inner) result;
     try {
-        result = co_await tryToBuild(goal, drvPath, drv, buildMode, timings);
+        auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, timings);
+
+        mcExpectedBuilds.reset();
+
+        if (auto * built = std::get_if<build_success::Built<SingleDrvOutputs>>(&result)) {
+            /* Now that the build is over, its timings are complete. */
+            built->timings = timings;
+            worker.doneBuilds++;
+        }
+
+        worker.updateProgress();
+
+        co_return result;
     } catch (BuildError & e) {
-        /* XXX: Slicing! */
-        result = std::move(e);
+        mcExpectedBuilds.reset();
+
+        worker.exitStatusFlags.update(e);
+        if (!dynamic_cast<const build_error::DependencyFailed *>(&e))
+            worker.failedBuilds++;
+
+        worker.updateProgress();
+
+        /* If the builder ran, report how it went along with the failure. */
+        if (timings.timesBuilt > 0)
+            e.throwFromBuild(timings);
+        throw;
     }
-
-    mcExpectedBuilds.reset();
-
-    std::visit(
-        overloaded{
-            [&](const BuildResult::Success & success) {
-                if (success.status == BuildResult::Success::Built)
-                    worker.doneBuilds++;
-            },
-            [&](const BuildResult::Failure & failure) {
-                worker.exitStatusFlags.updateFromStatus(failure.status);
-                if (failure.status != BuildResult::Failure::DependencyFailed)
-                    worker.failedBuilds++;
-            },
-        },
-        result);
-
-    worker.updateProgress();
-
-    /* Keep the statistics of the build (e.g. its start time and CPU time) that were recorded in `timings`. */
-    co_return BuildResult{
-        .inner = std::move(result),
-        .timings = std::move(timings),
-    };
 }
 
 namespace derivation_building_goal {
@@ -226,7 +221,7 @@ namespace derivation_building_goal {
  * How we can build `drv` locally, or else the error saying why we
  * cannot.
  */
-static std::variant<LocalBuildCapability, BuildError> checkLocalBuild(
+static std::variant<LocalBuildCapability, build_error::InputRejected> checkLocalBuild(
     Worker & worker,
     const StorePath & drvPath,
     const BasicDerivation & drv,
@@ -234,8 +229,7 @@ static std::variant<LocalBuildCapability, BuildError> checkLocalBuild(
 {
     auto * localStore = dynamic_cast<LocalStore *>(&worker.store);
     if (!localStore)
-        return BuildError(
-            BuildResult::Failure::InputRejected,
+        return build_error::InputRejected(
             "Unable to build with a primary store that isn't a local store; "
             "either pass a different '--store' or enable remote builds.\n\n"
             "For more information check 'man nix.conf' and search for '/machines'.");
@@ -289,7 +283,7 @@ static std::variant<LocalBuildCapability, BuildError> checkLocalBuild(
             fmt("\nNote: run `%s` to run programs for x86_64-darwin",
                 Magenta("/usr/sbin/softwareupdate --install-rosetta && launchctl stop org.nixos.nix-daemon"));
 
-    return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
+    return build_error::InputRejected(std::move(msg));
 }
 
 /**
@@ -306,7 +300,7 @@ static void assertInputsPresent(Worker & worker, const BasicDerivation & drv)
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
-static asio::awaitable<BuildResult::Success> tryToBuild(
+static asio::awaitable<build_success::DerivationBuild> tryToBuild(
     GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -381,7 +375,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
 
     /* Lock the outputs, and check them again: either they turn out to be
        valid already, or we have them to build. */
-    auto lockOutputs = [&]() -> asio::awaitable<std::variant<BuildResult::Success, Locked>> {
+    auto lockOutputs = [&]() -> asio::awaitable<std::variant<build_success::AlreadyValid<SingleDrvOutputs>, Locked>> {
         PathLocks outputLocks;
         goal.trace("trying to build");
 
@@ -443,10 +437,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
             debug("skipping build of derivation '%s', someone beat us to it", worker.store.printStorePath(drvPath));
             outputLocks.setDeletion(true);
             outputLocks.unlock();
-            co_return BuildResult::Success{
-                .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = validOutputs(outputs),
-            };
+            co_return build_success::AlreadyValid<SingleDrvOutputs>{validOutputs(outputs)};
         }
 
         /* If any of the outputs already exist but are not valid, delete
@@ -467,7 +458,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
     /* What is left to do once either the hook or a local build has
        built the outputs, while we still hold their locks. */
     auto finishBuilt = [&](PathLocks & outputLocks,
-                           BuildResult::Success success) -> asio::awaitable<BuildResult::Success> {
+                           SingleDrvOutputs builtOutputs) -> asio::awaitable<build_success::DerivationBuild> {
         StorePathSet outputPaths;
         /* In the check case we install no store objects, and so
            `builtOutputs` is empty. However, per issue #14287, there is
@@ -479,8 +470,8 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
         if (buildMode == bmCheck)
-            success.builtOutputs = validOutputs(outputStatuses(worker, drvPath, *drv, buildMode));
-        for (auto & [_, output] : success.builtOutputs) {
+            builtOutputs = validOutputs(outputStatuses(worker, drvPath, *drv, buildMode));
+        for (auto & [_, output] : builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
             outputPaths.insert(output.outPath);
@@ -505,9 +496,9 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            among those the builder returned: add them, so that whoever
            wanted one of them gets it. */
         for (auto & [outputName, output] : validOutputs(outputStatuses(worker, drvPath, *drv, buildMode)))
-            success.builtOutputs.try_emplace(outputName, output);
+            builtOutputs.try_emplace(outputName, output);
 
-        co_return success;
+        co_return build_success::Built<SingleDrvOutputs>{.value = std::move(builtOutputs)};
     };
 
     auto * localBuildCap = std::get_if<LocalBuildCapability>(&localBuild);
@@ -518,7 +509,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
 
     while (true) {
         auto lockedOrValid = co_await lockOutputs();
-        if (auto * alreadyValid = std::get_if<BuildResult::Success>(&lockedOrValid))
+        if (auto * alreadyValid = std::get_if<build_success::AlreadyValid<SingleDrvOutputs>>(&lockedOrValid))
             co_return std::move(*alreadyValid);
         auto & [outputLocks, outputs] = std::get<Locked>(lockedOrValid);
 
@@ -559,7 +550,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
         }
 
         if (!localBuildCap)
-            throw std::get<BuildError>(localBuild);
+            throw std::get<build_error::InputRejected>(localBuild);
 
         if (!buildSlot)
             buildSlot = worker.buildSemaphore.tryAcquire();
@@ -591,18 +582,19 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
 
 } // namespace derivation_building_goal
 
-BuildError fixupBuilderFailureErrorMessage(
+std::string builderFailureMessage(
     const StoreDirConfig & store,
     const StorePath & drvPath,
     const BasicDerivation & drv,
-    BuilderFailureError e,
+    int builderStatus,
+    std::string_view extraMsgAfter,
     BuildLog & buildLog)
 {
     auto msg =
         fmt("Cannot build '%s'.\n"
             "Reason: " ANSI_RED "builder %s" ANSI_NORMAL ".",
             Magenta(store.printStorePath(drvPath)),
-            statusToString(e.builderStatus));
+            statusToString(builderStatus));
 
     msg += showKnownOutputs(store, drv);
 
@@ -622,9 +614,9 @@ BuildError fixupBuilderFailureErrorMessage(
             fmt("For full logs, run:\n  " ANSI_BOLD "%s %s" ANSI_NORMAL, nixLogCommand, store.printStorePath(drvPath));
     }
 
-    msg += e.extraMsgAfter;
+    msg += extraMsgAfter;
 
-    return BuildError{e.status, msg};
+    return msg;
 }
 
 LogFile::LogFile(Store & store, const StorePath & drvPath, const LogFileSettings & logSettings)

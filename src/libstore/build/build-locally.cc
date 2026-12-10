@@ -22,7 +22,7 @@ namespace nix {
  * builder, and with it the build process, is gone, so the caller may
  * release the output locks.
  */
-asio::awaitable<BuildResult::Success> buildLocally(
+asio::awaitable<SingleDrvOutputs> buildLocally(
     GoalContext & goal,
     const StorePath & drvPath,
     const BasicDerivation & drv,
@@ -179,17 +179,16 @@ asio::awaitable<BuildResult::Success> buildLocally(
     /* Check the exit status. */
     if (!statusOk(status)) {
         builder->cleanupBuild(false);
-        throw fixupBuilderFailureErrorMessage(
+        auto msg = builderFailureMessage(
             worker.store,
             drvPath,
             drv,
-            {
-                !derivation::type(drv).isSandboxed() || diskFull ? BuildResult::Failure::TransientFailure
-                                                                 : BuildResult::Failure::PermanentFailure,
-                status,
-                diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
-            },
+            status,
+            diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
             buildLog);
+        if (!derivation::type(drv).isSandboxed() || diskFull)
+            throw build_error::TransientFailure(msg);
+        throw build_error::PermanentFailure(msg);
     }
 
     SingleDrvOutputs builtOutputs;
@@ -202,13 +201,10 @@ asio::awaitable<BuildResult::Success> buildLocally(
                            : builder->registerOutputs(localBuildCap.localStore);
         builder->cleanupBuild(true);
     } catch (BuilderFailureError & e) {
-        throw fixupBuilderFailureErrorMessage(worker.store, drvPath, drv, std::move(e), buildLog);
+        throw BuildError(builderFailureMessage(worker.store, drvPath, drv, e.builderStatus, e.extraMsgAfter, buildLog));
     }
 
-    co_return BuildResult::Success{
-        .status = BuildResult::Success::Built,
-        .builtOutputs = std::move(builtOutputs),
-    };
+    co_return builtOutputs;
 }
 
 } // namespace nix

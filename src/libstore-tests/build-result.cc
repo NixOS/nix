@@ -42,60 +42,52 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         std::pair{
             "not-deterministic",
-            BuildResult{
-                .inner{BuildResult::Failure{{
-                    .status = BuildResult::Failure::NotDeterministic,
-                    .msg = HintFmt("no idea why"),
-                    .isNonDeterministic = false, // Note: This field is separate from the status
-                }}},
-                .timings{
+            BuildResult{build_error::withTimings(
+                build_error::NotDeterministic("no idea why"),
+                BuildTimings{
                     .timesBuilt = 1,
-                },
-            },
+                })},
         },
         std::pair{
             "output-rejected",
-            BuildResult{
-                .inner{BuildResult::Failure{{
-                    .status = BuildResult::Failure::OutputRejected,
-                    .msg = HintFmt("no idea why"),
-                    .isNonDeterministic = false,
-                }}},
-                .timings{
+            BuildResult{build_error::withTimings(
+                build_error::OutputRejected("no idea why"),
+                BuildTimings{
                     .timesBuilt = 3,
                     .startTime = 30,
                     .stopTime = 50,
-                },
-            },
+                })},
         },
         std::pair{
             "success",
-            BuildResult{
-                .inner{BuildResult::Success{
-                    .status = BuildResult::Success::Built,
-                    .builtOutputs{
-                        {
-                            "foo",
+            BuildResult{BuildSuccess{build_success::DerivationOutputs{
+                .built =
+                    build_success::Built<SingleDrvOutputs>{
+                        .value =
                             {
-                                .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                {
+                                    "foo",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                                    },
+                                },
+                                {
+                                    "bar",
+                                    {
+                                        .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
+                                    },
+                                },
                             },
-                        },
-                        {
-                            "bar",
-                            {
-                                .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar"},
+                        .timings =
+                            BuildTimings{
+                                .timesBuilt = 3,
+                                .startTime = 30,
+                                .stopTime = 50,
+                                .cpuUser = std::chrono::seconds(500),
+                                .cpuSystem = std::chrono::seconds(604),
                             },
-                        },
                     },
-                }},
-                .timings{
-                    .timesBuilt = 3,
-                    .startTime = 30,
-                    .stopTime = 50,
-                    .cpuUser = std::chrono::seconds(500),
-                    .cpuSystem = std::chrono::seconds(604),
-                },
-            },
+            }}},
         }));
 
 } // namespace nix

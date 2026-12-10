@@ -150,7 +150,7 @@ public:
 /**
  * Read some output from one of a child process's pipes into `buf`,
  * returning its size, or zero if the child has closed its end. Throws
- * @ref TimedOut if one of `timeouts` passes first; the timeout is part
+ * @ref build_error::TimedOut if one of `timeouts` passes first; the timeout is part
  * of the read's completion token, see @ref Timeout.
  */
 asio::awaitable<size_t>
@@ -158,7 +158,7 @@ readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * 
 
 /**
  * Read a builder's log (its merged standard output and error) until it
- * ends. Throws @ref TimedOut, or a log-limit error naming `name` if the
+ * ends. Throws @ref build_error::TimedOut, or a log-limit error naming `name` if the
  * log gets larger than `maxLogSize`.
  */
 asio::awaitable<void> readBuilderLog(

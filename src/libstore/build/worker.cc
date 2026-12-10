@@ -101,7 +101,7 @@ derivationTrampolineGoalName(const Store & store, const SingleDerivedPath & drvR
             wantedOutputs.raw));
 }
 
-std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationTrampolineGoal(
+std::shared_ptr<Goal<build_success::DerivationOutputs>> Worker::makeDerivationTrampolineGoal(
     ref<const SingleDerivedPath> drvReq, const OutputsSpec & wantedOutputs, BuildMode buildMode)
 {
     return initGoalIfNeeded(
@@ -109,7 +109,7 @@ std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationTrampolineGoal(
         [this, drvReq, wantedOutputs](const GoalPtr & goal) {
             removeTrampolineIfSame(derivationTrampolineGoals, *drvReq, wantedOutputs, goal);
         },
-        [&](GoalImpl<BuildResult> & goal) {
+        [&](GoalImpl<build_success::DerivationOutputs> & goal) {
             goal.name = derivationTrampolineGoalName(store, *drvReq, wantedOutputs);
             goal.trace("created outer");
             updateProgress();
@@ -117,13 +117,13 @@ std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationTrampolineGoal(
         });
 }
 
-std::shared_ptr<Goal<BuildResult>>
+std::shared_ptr<Goal<build_success::OutputRealisation>>
 Worker::makeOutputRealisationGoal(const SingleDerivedPath::Built & id, BuildMode buildMode)
 {
     return initGoalIfNeeded(
         outputRealisationGoals.ensureSlot(id).value,
         [this, id](const GoalPtr & goal) { removeSlotIfSame(outputRealisationGoals, id, goal); },
-        [&](GoalImpl<BuildResult> & goal) {
+        [&](GoalImpl<build_success::OutputRealisation> & goal) {
             goal.name = fmt("realising output '%s'", id.to_string(store));
             goal.trace("created");
             return realiseOutput(goal, id, buildMode);
@@ -166,13 +166,13 @@ Worker::makeDerivationResolutionGoal(const StorePath & drvPath, ref<const Deriva
     return slot;
 }
 
-std::shared_ptr<Goal<BuildResult>>
+std::shared_ptr<Goal<build_success::DerivationBuild>>
 Worker::makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode)
 {
     return initGoalIfNeeded(
         derivationBuildingGoals[drvPath],
         [this, drvPath](const GoalPtr & goal) { eraseIfSame(derivationBuildingGoals, drvPath, goal); },
-        [&](GoalImpl<BuildResult> & goal) {
+        [&](GoalImpl<build_success::DerivationBuild> & goal) {
             goal.name = fmt("building derivation '%s'", store.printStorePath(drvPath));
             goal.trace("created");
 
@@ -188,13 +188,13 @@ Worker::makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDer
         });
 }
 
-std::shared_ptr<Goal<BuildResult>>
+std::shared_ptr<Goal<build_success::PathSubstitution>>
 Worker::makeStoreObjectSubstitutionGoal(const StorePath & path, RepairFlag repair, std::optional<ContentAddress> ca)
 {
     return initGoalIfNeeded(
         storeObjectSubstitutionGoals[path],
         [this, path](const GoalPtr & goal) { eraseIfSame(storeObjectSubstitutionGoals, path, goal); },
-        [&](GoalImpl<BuildResult> & goal) {
+        [&](GoalImpl<build_success::PathSubstitution> & goal) {
             goal.name = fmt("substitution of '%s'", store.printStorePath(path));
             goal.trace("created");
             return substituteStoreObject(goal, path, repair, std::move(ca));
@@ -214,14 +214,14 @@ Worker::makeBuildTraceEntrySubstitutionGoal(const DrvOutput & id)
         });
 }
 
-std::shared_ptr<Goal<BuildResult>> Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
+GoalPtr Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
 {
     return std::visit(
         overloaded{
-            [&](const DerivedPath::Built & bfd) -> std::shared_ptr<Goal<BuildResult>> {
+            [&](const DerivedPath::Built & bfd) -> GoalPtr {
                 return makeDerivationTrampolineGoal(bfd.drvPath, bfd.outputs, buildMode);
             },
-            [&](const DerivedPath::Opaque & bo) -> std::shared_ptr<Goal<BuildResult>> {
+            [&](const DerivedPath::Opaque & bo) -> GoalPtr {
                 return makeStoreObjectSubstitutionGoal(bo.path, buildMode == bmRepair ? Repair : NoRepair);
             },
         },

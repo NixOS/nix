@@ -28,8 +28,8 @@ int main(int argc, char ** argv)
         const auto results = store->getBuilder()->buildPathsWithResults(paths, bmNormal);
 
         for (const auto & result : results) {
-            if (auto * successP = result.tryGetSuccess()) {
-                for (const auto & [outputName, realisation] : successP->builtOutputs) {
+            if (result.result.has_value()) {
+                for (const auto & [outputName, realisation] : buildResultOutputs(result.result.value())) {
                     std::cout << store->printStorePath(realisation.outPath) << "\n";
                 }
             }

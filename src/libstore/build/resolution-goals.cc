@@ -36,8 +36,8 @@ resolveDerivation(GoalContext & goal, StorePath drvPath, ref<const Derivation> d
 
     auto inputPath = [&](const SingleDerivedPath::Built & input) -> const StorePath & {
         auto * g = get(inputGoals, input);
-        assert(g && (*g)->result && (*g)->result->value);
-        return (*g)->result->value->outPath;
+        assert(g && (*g)->result);
+        return (*g)->result->value.outPath;
     };
 
     auto resolution = std::make_shared<Resolution>(Resolution{
@@ -103,9 +103,10 @@ namespace output_goals {
  * Fail with @p ex, accounting for it in the exit status. (Builds are
  * counted by the goals building them.)
  */
-[[noreturn]] static void fail(Worker & worker, BuildError ex)
+template<typename E>
+[[noreturn]] static void fail(Worker & worker, E ex)
 {
-    worker.exitStatusFlags.updateFromStatus(ex.status);
+    worker.exitStatusFlags.update(ex);
     throw std::move(ex);
 }
 
@@ -122,11 +123,9 @@ asio::awaitable<LoadedDerivation> getDerivation(GoalContext & goal, const Single
                 goal.trace("need to realise dynamic derivation first");
                 auto g = worker.makeOutputRealisationGoal(built, bmNormal);
                 if (co_await goal.await({g}) > 0)
-                    throw BuildError(
-                        BuildResult::Failure::DependencyFailed,
-                        "failed to obtain derivation of '%s'",
-                        drvReq.to_string(worker.store));
-                co_return g->result->tryGetSuccess()->builtOutputs.at(built.output).outPath;
+                    throw build_error::DependencyFailed(
+                        "failed to obtain derivation of '%s'", drvReq.to_string(worker.store));
+                co_return std::visit([](const auto & obtained) { return obtained.value.outPath; }, *g->result);
             },
         },
         drvReq.raw());
@@ -147,10 +146,7 @@ asio::awaitable<LoadedDerivation> getDerivation(GoalContext & goal, const Single
         goal.trace("need to obtain drv");
         auto g = worker.makeStoreObjectSubstitutionGoal(drvPath);
         if (co_await goal.await({g}) > 0)
-            throw BuildError(
-                BuildResult::Failure::DependencyFailed,
-                "failed to obtain derivation of '%s'",
-                drvReq.to_string(worker.store));
+            throw build_error::DependencyFailed("failed to obtain derivation of '%s'", drvReq.to_string(worker.store));
     }
 
     /* It is probably in the eval store, but it might be in the main
@@ -180,10 +176,7 @@ checkHasOutput(Worker & worker, const StorePath & drvPath, const Derivation & dr
         fail(
             worker,
             BuildError(
-                BuildResult::Failure::MiscFailure,
-                "derivation '%s' does not have wanted output '%s'",
-                worker.store.printStorePath(drvPath),
-                output));
+                "derivation '%s' does not have wanted output '%s'", worker.store.printStorePath(drvPath), output));
 }
 
 static DerivationOptions<SingleDerivedPath>
@@ -249,7 +242,7 @@ static asio::awaitable<std::optional<build_trace::Value>> lookUpOutput(
     auto g = worker.makeBuildTraceEntrySubstitutionGoal(key);
     g->preserveFailure = true;
     if (co_await goal.await({g}) > 0)
-        throw *g->getFailure();
+        g->rethrowFailure();
     co_return *g->result;
 }
 
@@ -262,7 +255,7 @@ static asio::awaitable<std::optional<build_trace::Value>> lookUpOutput(
  * it when resolution is stuck, and `realiseOutput` when an output it
  * knows the path of cannot be obtained otherwise, and when checking.
  */
-static asio::awaitable<BuildResult> buildOutput(
+static asio::awaitable<build_success::OutputRealisation> buildOutput(
     GoalContext & goal,
     const StorePath & drvPath,
     const ref<const Derivation> & drv,
@@ -359,40 +352,49 @@ static asio::awaitable<BuildResult> buildOutput(
 
     goal.trace("build done");
 
-    auto result = g->result ? *g->result : BuildResult{.inner = *g->getFailure()};
+    if (!g->result) {
+        if (!resolved)
+            g->rethrowFailure();
+        /* Thrown with the statistics of the build, if there was one.
+           Being `DependencyFailed`, it needs no accounting for in the
+           exit status anyway. */
+        build_error::DependencyFailed ex{
+            "build of resolved derivation '%s' failed", worker.store.printStorePath(resolution->drvPath)};
+        if (auto * timings = g->getFailure()->buildTimings())
+            ex.throwFromBuild(*timings);
+        throw ex;
+    }
 
-    if (auto * success = result.tryGetSuccess()) {
-        /* The builder gives us info for our output, but also for other
-           outputs. Filter down to just our output so as not to leak info
-           on unrelated things. */
-        std::erase_if(success->builtOutputs, [&](auto & o) { return o.first != output; });
+    /* The builder gives us info for our output, but also for other
+       outputs. Take just our output so as not to leak info on unrelated
+       things. In checking mode, the builder will not register any
+       outputs. So we take the one we checked, which is there, as it
+       was. */
+    auto valueOf = [&](const SingleDrvOutputs & outputs) -> build_trace::Value {
+        if (auto * value = get(outputs, output))
+            return *value;
+        if (auto real = worker.store.queryRealisation({.drvPath = resolution->drvPath, .outputName = output}))
+            return *real;
+        if (auto path = resolution->drv->outputs.at(output).path(worker.store, resolution->drv->name, output))
+            return {.outPath = std::move(*path)};
+        throw Error("some outputs are unexpectedly invalid");
+    };
 
-        /* In checking mode, the builder will not register any outputs. So
-           we take the one we checked, which is there, as it was. */
-        if (!success->builtOutputs.contains(output)) {
-            auto value = [&]() -> build_trace::Value {
-                if (auto real = worker.store.queryRealisation({.drvPath = resolution->drvPath, .outputName = output}))
-                    return *real;
-                if (auto path = resolution->drv->outputs.at(output).path(worker.store, resolution->drv->name, output))
-                    return {.outPath = std::move(*path)};
-                throw Error("some outputs are unexpectedly invalid");
-            }();
-            success->builtOutputs.insert_or_assign(output, std::move(value));
-        }
-
-        if (resolved && success->status == BuildResult::Success::AlreadyValid)
-            success->status = BuildResult::Success::ResolvesToAlreadyValid;
-    } else if (resolved)
-        /* Returned rather than thrown (with `fail`), to keep the
-           statistics of the build. Being `DependencyFailed`, it needs no
-           accounting for in the exit status anyway. */
-        result.inner = BuildError{
-            BuildResult::Failure::DependencyFailed,
-            "build of resolved derivation '%s' failed",
-            worker.store.printStorePath(resolution->drvPath),
-        };
-
-    co_return result;
+    co_return std::visit(
+        overloaded{
+            [&](const build_success::Built<SingleDrvOutputs> & built) -> build_success::OutputRealisation {
+                return build_success::Built<UnkeyedRealisation>{
+                    .value = valueOf(built.value),
+                    .timings = built.timings,
+                };
+            },
+            [&](const build_success::AlreadyValid<SingleDrvOutputs> & valid) -> build_success::OutputRealisation {
+                if (resolved)
+                    return build_success::ResolvesToAlreadyValid<UnkeyedRealisation>{valueOf(valid.value)};
+                return build_success::AlreadyValid<UnkeyedRealisation>{valueOf(valid.value)};
+            },
+        },
+        *g->result);
 }
 
 /**
@@ -517,11 +519,10 @@ static asio::awaitable<bool> substituteOutput(
     if (co_await goal.await({g}) == 0)
         co_return true;
 
-    if (!worker.settings.tryFallback && g->getFailure()->status != BuildResult::Failure::NoSubstituters)
+    if (!worker.settings.tryFallback && !dynamic_cast<const build_error::NoSubstituters *>(g->getFailure()))
         fail(
             worker,
-            BuildError(
-                BuildResult::Failure::TransientFailure,
+            build_error::TransientFailure(
                 "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
                 worker.store.printStorePath(drvPath)));
 
@@ -533,7 +534,7 @@ static asio::awaitable<bool> substituteOutput(
  * with the output as it is, which must therefore be obtained without
  * building it.
  */
-static asio::awaitable<BuildResult>
+static asio::awaitable<build_success::OutputRealisation>
 checkOutput(GoalContext & goal, const StorePath & drvPath, const ref<const Derivation> & drv, const OutputName & output)
 {
     auto & worker = goal.worker;
@@ -567,16 +568,16 @@ asio::awaitable<OutputResolution> resolveOutput(GoalContext & goal, SingleDerive
 
     /* Stuck: no build trace has an entry for it. Building it adds one. */
     goal.trace("no build trace entry, building");
-    auto result = co_await buildOutput(goal, drvPath, drv, id.output, bmNormal);
+    auto built = co_await buildOutput(goal, drvPath, drv, id.output, bmNormal);
 
-    OutputResolution resolution;
-    if (auto * success = result.tryGetSuccess())
-        resolution.value = success->builtOutputs.at(id.output);
-    resolution.built = std::move(result);
-    co_return resolution;
+    co_return OutputResolution{
+        .value = std::visit([](const auto & obtained) { return obtained.value; }, built),
+        .built = std::move(built),
+    };
 }
 
-asio::awaitable<BuildResult> realiseOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode)
+asio::awaitable<build_success::OutputRealisation>
+realiseOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode)
 {
     using namespace output_goals;
 
@@ -609,27 +610,29 @@ asio::awaitable<BuildResult> realiseOutput(GoalContext & goal, SingleDerivedPath
     /* We will finish with its failure ourselves, as if it were ours. */
     resolutionGoal->preserveFailure = true;
     if (co_await goal.await({resolutionGoal}) > 0) {
-        if (resolutionGoal->result && resolutionGoal->result->built)
-            co_return *resolutionGoal->result->built;
-        fail(worker, BuildError(*resolutionGoal->getFailure()));
+        worker.exitStatusFlags.update(*resolutionGoal->getFailure());
+        resolutionGoal->rethrowFailure();
     }
     if (resolutionGoal->result->built)
         co_return *resolutionGoal->result->built;
-    auto & value = *resolutionGoal->result->value;
+    auto & value = resolutionGoal->result->value;
 
     /* Otherwise it is valid already (and, when repairing, not corrupt),
        or can be substituted, or else it is built. */
-    auto status = co_await [&]() -> asio::awaitable<std::optional<BuildResult::Success::Status>> {
+    auto obtained = co_await [&]() -> asio::awaitable<std::optional<build_success::OutputRealisation>> {
         if (worker.store.isValidPath(value.outPath)
             && (buildMode != bmRepair || worker.pathContentsGood(value.outPath)))
-            co_return buildMode == bmNormal && shouldResolve(*drv) ? BuildResult::Success::ResolvesToAlreadyValid
-                                                                   : BuildResult::Success::AlreadyValid;
+            co_return buildMode == bmNormal && shouldResolve(*drv)
+                ? build_success::OutputRealisation{build_success::ResolvesToAlreadyValid<UnkeyedRealisation>{value}}
+                : build_success::OutputRealisation{build_success::AlreadyValid<UnkeyedRealisation>{value}};
         if (co_await substituteOutput(goal, drvPath, *drv, value, buildMode == bmRepair ? Repair : NoRepair))
-            co_return buildMode == bmRepair ? BuildResult::Success::AlreadyValid : BuildResult::Success::Substituted;
+            co_return buildMode == bmRepair
+                ? build_success::OutputRealisation{build_success::AlreadyValid<UnkeyedRealisation>{value}}
+                : build_success::OutputRealisation{build_success::Substituted<UnkeyedRealisation>{value}};
         co_return std::nullopt;
     }();
 
-    if (!status)
+    if (!obtained)
         co_return co_await buildOutput(goal, drvPath, drv, wantedOutput, buildMode);
 
     /* Record it in the build trace, if its path is static: we may know it
@@ -653,14 +656,10 @@ asio::awaitable<BuildResult> realiseOutput(GoalContext & goal, SingleDerivedPath
     if (buildMode == bmRepair)
         co_await repairClosure(goal, drvPath, *drv, wantedOutput);
 
-    co_return BuildResult{
-        .inner = BuildResult::Success{
-            .status = *status,
-            .builtOutputs = {{wantedOutput, value}},
-        }};
+    co_return std::move(*obtained);
 }
 
-asio::awaitable<BuildResult> derivationTrampoline(
+asio::awaitable<build_success::DerivationOutputs> derivationTrampoline(
     GoalContext & goal, ref<const SingleDerivedPath> drvReq, OutputsSpec wantedOutputs, BuildMode buildMode)
 {
     auto & worker = goal.worker;
@@ -685,90 +684,56 @@ asio::awaitable<BuildResult> derivationTrampoline(
 
     goal.trace("will kick off goals per wanted output");
 
-    /* One goal per output, shared with any other request for it. */
-    std::vector<std::shared_ptr<Goal<BuildResult>>> concreteDrvGoals;
+    /* One goal per output, shared with any other request for it, in
+       request order. */
+    std::vector<std::pair<OutputName, std::shared_ptr<Goal<build_success::OutputRealisation>>>> concreteDrvGoals;
     for (auto & output : outputNames) {
         auto g = worker.makeOutputRealisationGoal({drvReq, output}, buildMode);
         /* We will finish with it ourselves, as if we were the derivational goal. */
         g->preserveFailure = true;
-        concreteDrvGoals.push_back(std::move(g));
+        concreteDrvGoals.emplace_back(output, std::move(g));
     }
 
-    auto nrFailed = co_await goal.await(Goals(concreteDrvGoals.begin(), concreteDrvGoals.end()));
+    Goals waitees;
+    for (auto & [_, g] : concreteDrvGoals)
+        waitees.push_back(g);
+    auto nrFailed = co_await goal.await(std::move(waitees));
 
     goal.trace("outer build done");
 
     if (nrFailed != 0) {
-        auto gi = std::ranges::find_if(concreteDrvGoals, [](const auto & goal) -> bool {
+        auto gi = std::ranges::find_if(concreteDrvGoals, [](const auto & entry) -> bool {
             /* Note that without --keep-going waitees might be cancelled before
                we are woken up. */
-            return goal->getFailure();
+            return entry.second->getFailure();
         });
 
         assert(gi != concreteDrvGoals.end() && "expected a failing goal");
-        auto & g = *gi;
-        const auto * failure = g->getFailure();
-        assert(failure && "failing goal does not report a failed build result");
 
         /* Report the exit status of *some* failing goal. This might not be strictly
            correct, since multiple subgoals can fail independently, but this should be
-           a good enough heuristic without --keep-going. Return its whole result,
-           including the statistics of the build (e.g. its start time and CPU
-           time). */
-        if (g->result)
-            co_return *g->result;
-        throw *failure;
+           a good enough heuristic without --keep-going. Its failure keeps the
+           statistics of the build (e.g. its start time and CPU time), if any. */
+        gi->second->rethrowFailure();
     }
 
-    SingleDrvOutputs outputs;
+    build_success::DerivationOutputs outputs;
 
-    auto successes = std::views::transform(concreteDrvGoals, [](const auto & a) -> const BuildResult::Success & {
-        auto * success = a->result->tryGetSuccess();
-        assert(success && "goal succeeded, but some waitees do not report a successful status");
-        return *success;
-    });
+    for (auto & [output, g] : concreteDrvGoals)
+        std::visit(
+            overloaded{
+                [&](const build_success::Built<UnkeyedRealisation> & built) {
+                    /* The outputs built were built by at most one build, so
+                       they share its timings. */
+                    if (!outputs.built)
+                        outputs.built = build_success::Built<SingleDrvOutputs>{.timings = built.timings};
+                    outputs.built->value.insert_or_assign(output, built.value);
+                },
+                [&](const auto & obtained) { outputs.obtained.insert_or_assign(output, obtained); },
+            },
+            *g->result);
 
-    for (const auto & success : successes)
-        std::ranges::copy(success.builtOutputs, std::inserter(outputs, outputs.end()));
-
-    auto statuses = successes | std::views::transform(&BuildResult::Success::status);
-
-    /* Aggregate the status code. If some outputs we already valid, but we had
-       to build/substitute the other ones, report it as the smallest common
-       denominator. */
-    auto compareSuccesses = [](auto a, auto b) {
-        /* This is technically an identity mapping of the underlying values, but
-           it would be worse to rely on the enum ordering here. */
-        auto toPriority = [](auto st) {
-            using enum BuildResult::Success::Status;
-            switch (st) {
-            case Built:
-                return 0;
-            case Substituted:
-                return 1;
-            case AlreadyValid:
-                return 2;
-            case ResolvesToAlreadyValid:
-                return 3;
-            default:
-                unreachable();
-            }
-        };
-        return toPriority(a) < toPriority(b);
-    };
-
-    /* The subgoals are for outputs of the same derivation, so take the statistics of
-       the build (e.g. its start time and CPU time) from the one that built the most.
-       (Others may not have built anything, e.g. if their output was already valid.) */
-    auto mostBuilt = *std::ranges::max_element(
-        concreteDrvGoals, {}, [](const auto & goal) { return goal->result->timings.timesBuilt; });
-    BuildResult result = *mostBuilt->result;
-    result.inner = BuildResult::Success{
-        .status = std::ranges::min(statuses, compareSuccesses),
-        .builtOutputs = std::move(outputs),
-    };
-
-    co_return result;
+    co_return outputs;
 }
 
 } // namespace nix

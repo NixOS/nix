@@ -2,6 +2,7 @@
 ///@file
 
 #include "nix/store/store-api.hh"
+#include "nix/store/build-result.hh"
 
 namespace nix {
 
@@ -74,8 +75,11 @@ struct Builder
      *     subvert dependency coherence (i.e. the property that one doesn't end
      *     up with multiple different versions of dependencies without
      *     explicitly choosing to allow it).
+     *
+     * @return The outputs of the derivation, and how they were
+     * obtained. Throws a `BuildError` (of whichever kind) if that fails.
      */
-    virtual BuildResult
+    virtual build_success::DerivationOutputs
     buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode = bmNormal) = 0;
 
     /**
@@ -97,5 +101,13 @@ struct Builder
 
     virtual ~Builder() = default;
 };
+
+/**
+ * `Builder::buildDerivation`, but handing its failure over as a
+ * `BuildResult` rather than throwing it, as the protocols do: any `Error`
+ * (not only a `BuildError`), as a `BuildError` with its message.
+ */
+BuildResult
+buildDerivationResult(Builder & builder, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode);
 
 } // namespace nix

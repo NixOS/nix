@@ -126,8 +126,7 @@ TEST(readBuilderLog, logLimit)
     ASSERT_TRUE(res.error);
     try {
         std::rethrow_exception(res.error);
-    } catch (BuildError & e) {
-        EXPECT_EQ(e.status, BuildResult::Failure::LogLimitExceeded);
+    } catch (build_error::LogLimitExceeded & e) {
         EXPECT_EQ(
             filterANSIEscapes(e.msg(), true), "error: the build killed after writing more than 5 bytes of log output");
     }

@@ -109,7 +109,13 @@ asio::awaitable<SubstitutionResult> tryToRun(
 
 } // namespace
 
-asio::awaitable<BuildResult>
+/**
+ * What trying one substituter amounted to, when it did amount to
+ * something: we got the path, or know it cannot be got at all.
+ */
+using SubstitutionAttempt = std::variant<build_success::Substituted<>, ExceptionPtr<BuildError>>;
+
+asio::awaitable<build_success::PathSubstitution>
 substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair, std::optional<ContentAddress> ca)
 {
     auto & worker = goal.worker;
@@ -122,7 +128,7 @@ substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair
 
     /* If the path already exists we're done. */
     if (!repair && worker.store.isValidPath(storePath)) {
-        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
+        co_return build_success::AlreadyValid<>{};
     }
 
     if (worker.store.config.getReadOnly())
@@ -131,7 +137,7 @@ substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair
 
     bool substituterFailed = false;
 
-    auto attempt = [&](ref<Store> sub) -> asio::awaitable<std::optional<BuildResult>> {
+    auto attempt = [&](ref<Store> sub) -> asio::awaitable<std::optional<SubstitutionAttempt>> {
         goal.trace("trying next substituter");
 
         /* The path the substituter refers to the path as. This will be
@@ -210,15 +216,13 @@ substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair
                Anything worse is a failure in its own right. */
             bool onlyLackOfSubstituters = std::ranges::all_of(refGoals, [](const GoalPtr & g) {
                 auto * failure = g->getFailure();
-                return !failure || failure->status == BuildResult::Failure::NoSubstituters;
+                return !failure || dynamic_cast<const build_error::NoSubstituters *>(failure);
             });
-            co_return BuildResult{
-                .inner = BuildResult::Failure{{
-                    .status = onlyLackOfSubstituters ? BuildResult::Failure::NoSubstituters
-                                                     : BuildResult::Failure::DependencyFailed,
-                    .msg = HintFmt(
-                        "some references of path '%s' could not be realised", worker.store.printStorePath(storePath)),
-                }}};
+            auto msg =
+                HintFmt("some references of path '%s' could not be realised", worker.store.printStorePath(storePath));
+            if (onlyLackOfSubstituters)
+                co_return ExceptionPtr<BuildError>::make(build_error::NoSubstituters(std::move(msg)));
+            co_return ExceptionPtr<BuildError>::make(build_error::DependencyFailed(std::move(msg)));
         }
 
         SubstitutionResult res = co_await tryToRun(
@@ -233,16 +237,20 @@ substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair
             std::move(maintainExpectedDownload),
             maintainExpectedSubstitutions);
         if (res == SubstitutionResult::Ok)
-            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
+            co_return build_success::Substituted<>{};
 
         substituterFailed = substituterFailed || (res == SubstitutionResult::SubstituterFailed);
         co_return std::nullopt;
     };
 
-    auto search = co_await findFromSubstituters<std::optional<BuildResult>>(worker, worker.getSubstituters(), attempt);
+    auto search =
+        co_await findFromSubstituters<std::optional<SubstitutionAttempt>>(worker, worker.getSubstituters(), attempt);
 
-    if (search.found)
-        co_return std::move(*search.found);
+    if (search.found) {
+        if (auto * failure = std::get_if<ExceptionPtr<BuildError>>(&*search.found))
+            failure->rethrow();
+        co_return std::get<build_success::Substituted<>>(*search.found);
+    }
 
     /* A substituter that could not even be asked counts as a failed one,
        just like one that had the path but failed to deliver it. */
@@ -256,19 +264,12 @@ substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair
     /* Also to account for the expected sizes the last attempt released. */
     worker.updateProgress();
 
-    throw substituterFailed
-        ? BuildResult::Failure{{
-              .status = BuildResult::Failure::TransientFailure,
-              .msg = HintFmt(
-                  "some substituters failed to provide path '%s' (usually happens due to networking issues)",
-                  worker.store.printStorePath(storePath)),
-          }}
-        : BuildResult::Failure{{
-              .status = BuildResult::Failure::NoSubstituters,
-              .msg = HintFmt(
-                  "path '%s' is required, but there is no substituter that can build it",
-                  worker.store.printStorePath(storePath)),
-          }};
+    if (substituterFailed)
+        throw build_error::TransientFailure(
+            "some substituters failed to provide path '%s' (usually happens due to networking issues)",
+            worker.store.printStorePath(storePath));
+    throw build_error::NoSubstituters(
+        "path '%s' is required, but there is no substituter that can build it", worker.store.printStorePath(storePath));
 }
 
 namespace {
@@ -410,8 +411,7 @@ asio::awaitable<std::optional<build_trace::Value>> substituteBuildTraceEntry(Goa
         /* Unless we may fall back on building, a substituter failing is
            not the same as none having the entry. */
         if (!worker.settings.tryFallback)
-            throw BuildError(
-                BuildResult::Failure::TransientFailure,
+            throw build_error::TransientFailure(
                 "some substituters failed to provide derivation output '%s' (usually happens due to networking issues); try '--fallback' to build derivation from source ",
                 id.render(worker.store));
     }

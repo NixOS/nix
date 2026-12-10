@@ -88,8 +88,10 @@ class GoalScheduling : public GoalContext
     /**
      * The `BuildError` the top-level coroutine threw, if it did: that is
      * how the goal finished, rather than with a result (see @ref spawn).
+     * Kept as thrown rather than as a copy, so that a subclass such as
+     * `FailedBuild` is kept whole.
      */
-    std::optional<BuildResult::Failure> thrownFailure;
+    std::optional<ExceptionPtr<BuildError>> thrownFailure;
 
     GoalScheduling(Worker & worker)
         : GoalContext(worker)
@@ -105,11 +107,6 @@ class GoalScheduling : public GoalContext
      * Whether the top-level coroutine has returned a result.
      */
     virtual bool hasResult() const = 0;
-
-    /**
-     * What the goal's result failed with, if it is a failure.
-     */
-    virtual const BuildResult::Failure * getResultFailure() const = 0;
 
     /**
      * Spawn the top-level coroutine, with @ref cancelSignal connected to
@@ -130,9 +127,9 @@ class GoalScheduling : public GoalContext
     /**
      * @copydoc GoalBase::getFailure
      */
-    const BuildResult::Failure * failure() const
+    const BuildError * failure() const
     {
-        return thrownFailure ? &*thrownFailure : getResultFailure();
+        return thrownFailure ? &**thrownFailure : nullptr;
     }
 
     /**
@@ -213,11 +210,6 @@ class GoalImpl final : public Goal<T>, public GoalScheduling
         return this->result.has_value();
     }
 
-    const BuildResult::Failure * getResultFailure() const override
-    {
-        return this->result ? goalFailure(*this->result) : nullptr;
-    }
-
     void spawn() override
     {
         asio::co_spawn(
@@ -232,7 +224,7 @@ class GoalImpl final : public Goal<T>, public GoalScheduling
                 try {
                     co_return co_await std::move(top);
                 } catch (BuildError & e) {
-                    goal.thrownFailure = std::move(e);
+                    goal.thrownFailure = ExceptionPtr<BuildError>::current(e);
                     co_return std::nullopt;
                 }
             }(std::move(topCoroutine), *this),
@@ -266,9 +258,15 @@ public:
         return hasFinished();
     }
 
-    const BuildResult::Failure * getFailure() const override
+    const BuildError * getFailure() const override
     {
         return failure();
+    }
+
+    const ExceptionPtr<BuildError> & getFailurePtr() const override
+    {
+        assert(thrownFailure);
+        return *thrownFailure;
     }
 };
 

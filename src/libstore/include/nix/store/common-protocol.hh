@@ -5,6 +5,8 @@
 
 #include <variant>
 
+#include "nix/store/build-result.hh"
+
 namespace nix {
 
 struct StoreDirConfig;
@@ -23,8 +25,6 @@ using DrvOutput = build_trace::Key;
 using Realisation = build_trace::Entry;
 
 struct Signature;
-enum struct BuildResultSuccessStatus : uint8_t;
-enum struct BuildResultFailureStatus : uint8_t;
 
 /**
  * Shared serializers between the worker protocol, serve protocol, and a
@@ -119,9 +119,60 @@ template<>
 DECLARE_COMMON_SERIALISER(std::optional<ContentAddress>);
 
 /**
- * The success and failure codes never overlay in enum tag values in the wire formats
+ * What the protocols report a `BuildResult` by: one number, for either
+ * how it succeeded, or what kind of failure it was. The values are
+ * those on the wire.
  */
-using BuildResultStatus = std::variant<BuildResultSuccessStatus, BuildResultFailureStatus>;
+enum struct BuildResultStatus : uint8_t {
+    Built = 0,
+    Substituted = 1,
+    AlreadyValid = 2,
+    PermanentFailure = 3,
+    InputRejected = 4,
+    OutputRejected = 5,
+    TransientFailure = 6,
+    /// No longer used
+    CachedFailure = 7,
+    TimedOut = 8,
+    MiscFailure = 9,
+    DependencyFailed = 10,
+    LogLimitExceeded = 11,
+    NotDeterministic = 12,
+    ResolvesToAlreadyValid = 13,
+    NoSubstituters = 14,
+};
+
+/**
+ * The status of @p success. For outputs of a derivation obtained in
+ * different ways, the smallest common denominator: built, over
+ * substituted, over already valid.
+ */
+BuildResultStatus buildResultStatus(const BuildSuccess & success);
+
+/**
+ * The status of @p failure, by its kind.
+ */
+BuildResultStatus buildResultStatus(const BuildError & failure);
+
+/**
+ * Whether @p status is that of a success.
+ */
+bool isSuccess(BuildResultStatus status);
+
+/**
+ * The failure @p status, with @p msg, and @p timings if a build was
+ * performed.
+ */
+ExceptionPtr<BuildError> buildErrorOfStatus(BuildResultStatus status, HintFmt msg, std::optional<BuildTimings> timings);
+
+/**
+ * The success @p status of a request for a store path (@p derivation
+ * false), or for the outputs of a derivation, @p outputs, all of which
+ * the status applies to. @p timings are those of a build, if the status
+ * is that one was performed.
+ */
+BuildSuccess buildSuccessOfStatus(
+    BuildResultStatus status, bool derivation, SingleDrvOutputs outputs, std::optional<BuildTimings> timings);
 
 template<>
 DECLARE_COMMON_SERIALISER(BuildResultStatus);

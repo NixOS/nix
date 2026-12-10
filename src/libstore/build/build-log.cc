@@ -95,7 +95,7 @@ static bool isChildEOF(const boost::system::error_code & ec)
 /**
  * Read some output from one of a child process's pipes into `buf`,
  * returning its size, or zero if the child has closed its end. Throws
- * @ref TimedOut if one of `timeouts` passes first; the timeout is part
+ * @ref build_error::TimedOut if one of `timeouts` passes first; the timeout is part
  * of the read's completion token, see @ref Timeout.
  */
 asio::awaitable<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts)
@@ -107,7 +107,7 @@ asio::awaitable<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buff
        otherwise always win the race against the timer. No deadline is
        never reached. */
     if (Timeout::Clock::now() >= deadline.transform([](auto & d) { return d.first; }))
-        throw TimedOut(deadline->second.count());
+        throw build_error::TimedOut(deadline->second.count());
 
     if (deadline)
         timeouts->timeout.expiresAt(deadline->first);
@@ -122,7 +122,7 @@ asio::awaitable<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buff
 
     if (ec == asio::error::operation_aborted) {
         if (deadline && timeouts->timeout.expired())
-            throw TimedOut(deadline->second.count());
+            throw build_error::TimedOut(deadline->second.count());
         throw boost::system::system_error(ec);
     }
 
@@ -134,7 +134,7 @@ asio::awaitable<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buff
 
 /**
  * Read a builder's log (its merged standard output and error) until it
- * ends. Throws @ref TimedOut, or a log-limit error naming `name` if the
+ * ends. Throws @ref build_error::TimedOut, or a log-limit error naming `name` if the
  * log gets larger than `maxLogSize`.
  */
 asio::awaitable<void> readBuilderLog(
@@ -151,11 +151,8 @@ asio::awaitable<void> readBuilderLog(
         std::string_view data(buf.data(), n);
         logSize += n;
         if (maxLogSize && logSize > maxLogSize)
-            throw BuildError(
-                BuildResult::Failure::LogLimitExceeded,
-                "%s killed after writing more than %d bytes of log output",
-                name,
-                maxLogSize);
+            throw build_error::LogLimitExceeded(
+                "%s killed after writing more than %d bytes of log output", name, maxLogSize);
         buildLog(data);
         if (logFile)
             (*logFile)(data);

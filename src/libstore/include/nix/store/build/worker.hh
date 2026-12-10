@@ -149,7 +149,8 @@ public:
     void buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMode) override;
     std::vector<KeyedBuildResult>
     buildPathsWithResults(const std::vector<DerivedPath> & reqs, BuildMode buildMode) override;
-    BuildResult buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
+    build_success::DerivationOutputs
+    buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
     void ensurePath(const StorePath & path) override;
     void repairPath(const StorePath & path) override;
 
@@ -205,9 +206,10 @@ private:
      * same derivation / path.
      */
 
-    DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<Goal<BuildResult>>>> derivationTrampolineGoals;
+    DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<Goal<build_success::DerivationOutputs>>>>
+        derivationTrampolineGoals;
 
-    DerivedPathMap<std::weak_ptr<Goal<BuildResult>>> outputRealisationGoals;
+    DerivedPathMap<std::weak_ptr<Goal<build_success::OutputRealisation>>> outputRealisationGoals;
     DerivedPathMap<std::weak_ptr<Goal<OutputResolution>>> outputResolutionGoals;
     /**
      * Unlike the other goals, kept once they have finished, for as long as
@@ -217,8 +219,8 @@ private:
      * building it.
      */
     std::map<StorePath, std::shared_ptr<Goal<std::shared_ptr<const Resolution>>>> derivationResolutionGoals;
-    std::map<StorePath, std::weak_ptr<Goal<BuildResult>>> derivationBuildingGoals;
-    std::map<StorePath, std::weak_ptr<Goal<BuildResult>>> storeObjectSubstitutionGoals;
+    std::map<StorePath, std::weak_ptr<Goal<build_success::DerivationBuild>>> derivationBuildingGoals;
+    std::map<StorePath, std::weak_ptr<Goal<build_success::PathSubstitution>>> storeObjectSubstitutionGoals;
     std::map<DrvOutput, std::weak_ptr<Goal<std::optional<build_trace::Value>>>> buildTraceEntrySubstitutionGoals;
 
     /**
@@ -309,13 +311,13 @@ private:
         F && makeTopCoroutine);
 
 public:
-    std::shared_ptr<Goal<BuildResult>> makeDerivationTrampolineGoal(
+    std::shared_ptr<Goal<build_success::DerivationOutputs>> makeDerivationTrampolineGoal(
         ref<const SingleDerivedPath> drvReq, const OutputsSpec & wantedOutputs, BuildMode buildMode);
 
     /**
      * @ref realiseOutput "output realisation goal"
      */
-    std::shared_ptr<Goal<BuildResult>>
+    std::shared_ptr<Goal<build_success::OutputRealisation>>
     makeOutputRealisationGoal(const SingleDerivedPath::Built & id, BuildMode buildMode);
 
     /**
@@ -332,13 +334,13 @@ public:
     /**
      * @ref buildBasicDerivation "derivation building goal"
      */
-    std::shared_ptr<Goal<BuildResult>>
+    std::shared_ptr<Goal<build_success::DerivationBuild>>
     makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode);
 
     /**
      * @ref substituteStoreObject "substitution goal"
      */
-    std::shared_ptr<Goal<BuildResult>> makeStoreObjectSubstitutionGoal(
+    std::shared_ptr<Goal<build_success::PathSubstitution>> makeStoreObjectSubstitutionGoal(
         const StorePath & storePath, RepairFlag repair = NoRepair, std::optional<ContentAddress> ca = std::nullopt);
     /**
      * @ref substituteBuildTraceEntry "build trace entry substitution goal"
@@ -351,7 +353,7 @@ public:
      * It will be a `derivationTrampoline` for a `DerivedPath::Built` or
      * a `substituteStoreObject` for a `DerivedPath::Opaque`.
      */
-    std::shared_ptr<Goal<BuildResult>> makeGoal(const DerivedPath & req, BuildMode buildMode = bmNormal);
+    GoalPtr makeGoal(const DerivedPath & req, BuildMode buildMode = bmNormal);
 
     /**
      * Remove a dead goal, from the map of goals it was created in
@@ -392,7 +394,8 @@ public:
     void buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMode) override;
     std::vector<KeyedBuildResult>
     buildPathsWithResults(const std::vector<DerivedPath> & reqs, BuildMode buildMode) override;
-    BuildResult buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
+    build_success::DerivationOutputs
+    buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode) override;
     void ensurePath(const StorePath & path) override;
     void repairPath(const StorePath & path) override;
 };

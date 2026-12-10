@@ -1,19 +1,26 @@
 {
-  "builtOutputs": {
-    "bar": {
-      "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar",
-      "signatures": []
-    },
-    "foo": {
-      "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo",
-      "signatures": []
-    }
-  },
-  "cpuSystem": 604000000,
-  "cpuUser": 500000000,
-  "startTime": 30,
-  "status": "Built",
-  "stopTime": 50,
   "success": true,
-  "timesBuilt": 3
+  "value": {
+    "built": {
+      "outputs": {
+        "bar": {
+          "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar",
+          "signatures": []
+        },
+        "foo": {
+          "outPath": "g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo",
+          "signatures": []
+        }
+      },
+      "timings": {
+        "cpuSystem": 604000000,
+        "cpuUser": 500000000,
+        "startTime": 30,
+        "stopTime": 50,
+        "timesBuilt": 3
+      }
+    },
+    "obtained": {},
+    "type": "derivation"
+  }
 }

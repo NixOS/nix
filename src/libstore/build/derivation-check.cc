@@ -25,8 +25,7 @@ void checkCAOutput(
                 assert(info.ca);
                 auto & got = info.ca->hash;
                 if (wanted != got) {
-                    throw BuildError(
-                        BuildResult::Failure::HashMismatch,
+                    throw build_error::HashMismatch(
                         "hash mismatch in fixed-output derivation '%s':\n  specified: %s\n     got:    %s",
                         store.printStorePath(drvPath),
                         wanted.to_string(HashFormat::SRI, true),
@@ -34,8 +33,7 @@ void checkCAOutput(
                 }
                 if (!info.references.empty()) {
                     auto numViolations = info.references.size();
-                    throw BuildError(
-                        BuildResult::Failure::HashMismatch,
+                    throw build_error::HashMismatch(
                         "fixed-output derivations must not reference store paths: '%s' references %d distinct paths, e.g. '%s'",
                         store.printStorePath(drvPath),
                         numViolations,
@@ -44,16 +42,14 @@ void checkCAOutput(
             },
             [&](const DerivationOutput::CAFloating & dof) {
                 if (!info.ca.has_value()) {
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
+                    throw build_error::OutputRejected(
                         "floating content-addressing derivation '%s' output '%s' (at '%s') was not content-addressed",
                         store.printStorePath(drvPath),
                         outputName,
                         store.printStorePath(info.path));
                 }
                 if (info.ca->method != dof.method) {
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
+                    throw build_error::OutputRejected(
                         "content-addressing derivation '%s' output '%s' (at '%s') was hashed with method '%s', expected '%s'",
                         store.printStorePath(drvPath),
                         outputName,
@@ -62,8 +58,7 @@ void checkCAOutput(
                         dof.method.render());
                 }
                 if (info.ca->hash.algo != dof.hashAlgo) {
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
+                    throw build_error::OutputRejected(
                         "content-addressing derivation '%s' output '%s' (at '%s') was hashed with algorithm '%s', expected '%s'",
                         store.printStorePath(drvPath),
                         outputName,
@@ -98,8 +93,7 @@ void checkOutputs(
 
         auto * outputSpec = get(drv.outputs, outputName);
         if (!outputSpec) {
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
+            throw build_error::OutputRejected(
                 "builder for '%s' submitted unknown output '%s' (Valid outputs are [%s])",
                 store.printStorePath(drvPath),
                 outputName,
@@ -107,8 +101,7 @@ void checkOutputs(
         }
 
         if (outputPathName(drv.name, outputName) != info.path.name()) {
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
+            throw build_error::OutputRejected(
                 "derivation '%s' output '%s' (at '%s') was named '%s', expected '%s'",
                 store.printStorePath(drvPath),
                 outputName,
@@ -152,8 +145,7 @@ void checkOutputs(
 
         auto applyChecks = [&](const derivation::OutputChecks<StorePath> & checks) {
             if (checks.maxSize && info.narSize > *checks.maxSize)
-                throw BuildError(
-                    BuildResult::Failure::OutputRejected,
+                throw build_error::OutputRejected(
                     "path '%s' is too large at %d bytes; limit is %d bytes",
                     store.printStorePath(info.path),
                     info.narSize,
@@ -162,8 +154,7 @@ void checkOutputs(
             if (checks.maxClosureSize) {
                 uint64_t closureSize = getClosure(info.path).second;
                 if (closureSize > *checks.maxClosureSize)
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
+                    throw build_error::OutputRejected(
                         "closure of path '%s' is too large at %d bytes; limit is %d bytes",
                         store.printStorePath(info.path),
                         closureSize,
@@ -183,8 +174,7 @@ void checkOutputs(
                                 if (auto output = get(outputs, refOutputName))
                                     spec.insert(output->path);
                                 else {
-                                    throw BuildError(
-                                        BuildResult::Failure::OutputRejected,
+                                    throw build_error::OutputRejected(
                                         "derivation '%s' output check for '%s' contains output name '%s',"
                                         " but this is not a valid output of this derivation."
                                         " (Valid outputs are [%s].)",
@@ -219,8 +209,7 @@ void checkOutputs(
                         badPathsStr += "\n  ";
                         badPathsStr += store.printStorePath(i);
                     }
-                    throw BuildError(
-                        BuildResult::Failure::OutputRejected,
+                    throw build_error::OutputRejected(
                         "output '%s' is not allowed to refer to the following paths:%s",
                         store.printStorePath(info.path),
                         badPathsStr);

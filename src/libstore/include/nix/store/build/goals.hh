@@ -45,7 +45,7 @@ namespace nix {
  * @param repair Whether to try to repair a valid path.
  * @param ca Content address for recomputing the store path.
  */
-asio::awaitable<BuildResult>
+asio::awaitable<build_success::PathSubstitution>
 substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair, std::optional<ContentAddress> ca);
 
 /**
@@ -85,7 +85,7 @@ asio::awaitable<std::optional<build_trace::Value>> substituteBuildTraceEntry(Goa
  * @param mcExpectedBuilds Counts this build among the expected builds
  * until it finishes.
  */
-asio::awaitable<BuildResult> buildBasicDerivation(
+asio::awaitable<build_success::DerivationBuild> buildBasicDerivation(
     GoalContext & goal,
     StorePath drvPath,
     ref<const BasicDerivation> drv,
@@ -180,10 +180,9 @@ asio::awaitable<LoadedDerivation> getDerivation(GoalContext & goal, const Single
 struct OutputResolution
 {
     /**
-     * The value of the output's (derived) build trace entry. Only
-     * missing if finding it out needed a build that failed (`built`).
+     * The value of the output's (derived) build trace entry.
      */
-    std::optional<build_trace::Value> value;
+    build_trace::Value value;
 
     /**
      * If finding it out needed building the output (because no build
@@ -191,13 +190,8 @@ struct OutputResolution
      * output. Building it also obtained the output itself, as well as
      * the derivation's other outputs.
      */
-    std::optional<BuildResult> built;
+    std::optional<build_success::OutputRealisation> built;
 };
-
-inline const BuildResult::Failure * goalFailure(const OutputResolution & result)
-{
-    return result.built ? result.built->tryGetFailure() : nullptr;
-}
 
 /**
  * Find out which store object an output of a derivation is: the
@@ -232,7 +226,8 @@ asio::awaitable<OutputResolution> resolveOutput(GoalContext & goal, SingleDerive
  * (see `derivationTrampoline`), so that requests for overlapping sets of
  * outputs share it.
  */
-asio::awaitable<BuildResult> realiseOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode);
+asio::awaitable<build_success::OutputRealisation>
+realiseOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode);
 
 /**
  * Realise a set of outputs of a derivation, for a request for them (a
@@ -247,7 +242,7 @@ asio::awaitable<BuildResult> realiseOutput(GoalContext & goal, SingleDerivedPath
  * @param drvReq How to obtain the derivation (its path, or, for dynamic
  * derivations, the output of another derivation that it is).
  */
-asio::awaitable<BuildResult> derivationTrampoline(
+asio::awaitable<build_success::DerivationOutputs> derivationTrampoline(
     GoalContext & goal, ref<const SingleDerivedPath> drvReq, OutputsSpec wantedOutputs, BuildMode buildMode);
 
 } // namespace nix

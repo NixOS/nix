@@ -187,12 +187,13 @@ nix_err nix_store_realise(
 
         // Check if any builds failed
         for (auto & result : results)
-            result.tryThrowBuildError();
+            if (!result.result)
+                result.result.error().rethrow();
 
         if (callback) {
             for (const auto & result : results) {
-                if (auto * success = result.tryGetSuccess()) {
-                    for (const auto & [outputName, realisation] : success->builtOutputs) {
+                if (result.result) {
+                    for (const auto & [outputName, realisation] : nix::buildResultOutputs(result.result.value())) {
                         StorePath p{realisation.outPath};
                         callback(userdata, outputName.c_str(), &p);
                     }
