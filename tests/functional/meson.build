@@ -118,6 +118,7 @@ suites = [
       'gc-concurrent.sh',
       'gc-non-blocking.sh',
       'gc-runtime.sh',
+      'gc-summary.sh',
       'gc.sh',
       'hash-convert.sh',
       'hash-path.sh',
