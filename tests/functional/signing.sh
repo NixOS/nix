@@ -30,6 +30,18 @@ nix store verify -r "$outPath" --sigs-needed 2 --trusted-public-keys "$pk1 $pk2"
 
 nix store verify --all --sigs-needed 2 --trusted-public-keys "$pk1 $pk2"
 
+# A key of an unsupported type (e.g. not 32 bytes long) should be
+# ignored with a warning rather than causing an error.
+unknownKey="cache3.example.org:$(head -c 64 /dev/zero | base64 -w0)"
+nix store verify -r "$outPath" --no-trust --trusted-public-keys "$unknownKey" 2>&1 \
+    | grepQuiet "ignoring unsupported or invalid trusted public key 'cache3.example.org'"
+nix store verify -r "$outPath" --sigs-needed 2 --trusted-public-keys "$pk1 $unknownKey $pk2"
+expect 2 nix store verify -r "$outPath" --sigs-needed 1 --trusted-public-keys "$unknownKey"
+echo "cache3.example.org:$(head -c 128 /dev/zero | base64 -w0)" > "$TEST_ROOT/sk-unknown"
+nix store verify -r "$outPath" --no-trust --secret-key-files "$TEST_ROOT/sk-unknown" 2>&1 \
+    | grepQuiet "ignoring unsupported or invalid secret key file '$TEST_ROOT/sk-unknown'"
+nix store verify -r "$outPath" --sigs-needed 1 --trusted-public-keys "$pk1" --secret-key-files "$TEST_ROOT/sk-unknown"
+
 # Build something unsigned.
 outPath2=$(nix-build simple.nix --no-out-link)
 
