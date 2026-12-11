@@ -160,20 +160,27 @@ typedef std::unique_ptr<git_packbuilder, Deleter<git_packbuilder_free>> PackBuil
 typedef std::unique_ptr<git_indexer, Deleter<git_indexer_free>> Indexer;
 typedef std::unique_ptr<git_index, Deleter<git_index_free>> Index;
 
+#if LIBGIT2_VERSION_CHECK(2, 0, 0)
+static GitObjectFormat toObjectFormat(git_oid_t type)
+{
+    switch (type) {
+    case GIT_OID_SHA1:
+        return GitObjectFormat::SHA1;
+#  if LIBGIT2_VERSION_CHECK(2, 0, 0)
+    case GIT_OID_SHA256:
+        return GitObjectFormat::SHA256;
+#  endif
+    default:
+        unreachable();
+    }
+}
+#endif
+
 static Hash toHash(const git_oid & oid)
 {
     HashAlgorithm algo;
 #if LIBGIT2_VERSION_CHECK(2, 0, 0)
-    switch (oid.type) {
-    case GIT_OID_SHA1:
-        algo = HashAlgorithm::SHA1;
-        break;
-    case GIT_OID_SHA256:
-        algo = HashAlgorithm::SHA256;
-        break;
-    default:
-        unreachable();
-    }
+    algo = static_cast<HashAlgorithm>(toObjectFormat(static_cast<git_oid_t>(oid.type)));
 #else
     algo = HashAlgorithm::SHA1;
 #endif
@@ -377,14 +384,7 @@ try {
     if (::git_remote_oid_type(&oid_type, remote.get()))
         throw GitError("figuring out remote repo object format");
 
-    switch (oid_type) {
-    case GIT_OID_SHA1:
-        return GitObjectFormat::SHA1;
-    case GIT_OID_SHA256:
-        return GitObjectFormat::SHA256;
-    default:
-        unreachable();
-    }
+    return toObjectFormat(oid_type);
 #else
     /* We can't support sha256 git repos without newer libgit2, so assume sha1. */
     return GitObjectFormat::SHA1;
@@ -641,15 +641,7 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
     GitObjectFormat getObjectFormat() const override
     {
 #if LIBGIT2_VERSION_CHECK(2, 0, 0)
-        git_oid_t type = git_repository_oid_type(repo.get());
-        switch (type) {
-        case GIT_OID_SHA1:
-            return GitObjectFormat::SHA1;
-        case GIT_OID_SHA256:
-            return GitObjectFormat::SHA256;
-        default:
-            unreachable();
-        }
+        return toObjectFormat(git_repository_oid_type(repo.get()));
 #else
         return GitObjectFormat::SHA1;
 #endif
