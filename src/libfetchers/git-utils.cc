@@ -10,6 +10,7 @@
 #include "nix/util/os-string.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/signals.hh"
+#include "nix/util/terminal.hh"
 #include "nix/util/users.hh"
 #include "nix/util/sync.hh"
 #include "nix/util/strings.hh"
@@ -829,13 +830,14 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
             OS_STR("--git-dir"),
             OS_STR("."),
             OS_STR("fetch"),
-            OS_STR("--progress"),
             OS_STR("--force"),
         };
         if (shallow) {
             gitArgs.push_back(OS_STR("--depth"));
             gitArgs.push_back(OS_STR("1"));
         }
+        if (isTTY(getStandardError()))
+            gitArgs.push_back(OS_STR("--progress"));
         gitArgs.push_back(OS_STR("--"));
         gitArgs.push_back(string_to_os_string(url));
         gitArgs.push_back(string_to_os_string(refspec));
