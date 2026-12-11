@@ -770,6 +770,27 @@ VERSIONED_CHARACTERIZATION_TEST(
         bmCheck,
     }))
 
+VERSIONED_CHARACTERIZATION_TEST_NO_JSON(
+    WorkerProtoTest,
+    printBuildLogsFlag,
+    "print-build-logs-flag",
+    defaultVersion,
+    (std::tuple<PrintBuildLogsFlag, PrintBuildLogsFlag>{
+        PrintBuildLogsFlag::Print,
+        PrintBuildLogsFlag::DontPrint,
+    }))
+
+/* Nix 2.0 to 2.2 clients send 5 for false, and Nix 2.3 clients send 6. */
+VERSIONED_READ_CHARACTERIZATION_TEST_NO_JSON(
+    WorkerProtoTest,
+    printBuildLogsFlagOlderClients,
+    "print-build-logs-flag-older-clients",
+    defaultVersion,
+    (std::tuple<PrintBuildLogsFlag, PrintBuildLogsFlag>{
+        PrintBuildLogsFlag::DontPrint,
+        PrintBuildLogsFlag::DontPrint,
+    }))
+
 VERSIONED_CHARACTERIZATION_TEST(
     WorkerProtoTest,
     optionalTrustedFlag,

@@ -1336,7 +1336,7 @@ BuildError DerivationBuildingGoal::fixupBuilderFailureErrorMessage(BuilderFailur
     msg += showKnownOutputs(worker.store, *drv);
 
     auto & logTail = buildLog.getTail();
-    if (!logger->isVerbose() && !logTail.empty()) {
+    if (!logger->printsBuildLogs() && !logTail.empty()) {
         msg += fmt("\nLast %d log lines:\n", logTail.size());
         for (auto & line : logTail) {
             msg += "> ";
