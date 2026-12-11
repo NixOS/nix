@@ -44,6 +44,15 @@ Instead, it looks in a few locations, and acts on all profiles it finds there:
    With the exception of `$NIX_STATE_DIR/profiles/per-user/root` and `$NIX_STATE_DIR/profiles/default`, these directories are no longer used by other commands.
    `nix-collect-garbage` looks there anyways in order to clean up profiles from older versions of Nix.
 
+# Example
+
+To delete from the Nix store everything that is not used by the current
+generations of each profile, do
+
+```console
+$ nix-collect-garbage -d
+```
+
 # Options
 
 These options are for deleting old [profiles] prior to deleting unreachable [store objects].
@@ -74,15 +83,6 @@ These options are for deleting old [profiles] prior to deleting unreachable [sto
 {{#include ./opt-common.md}}
 
 {{#include ./env-common.md}}
-
-# Example
-
-To delete from the Nix store everything that is not used by the current
-generations of each profile, do
-
-```console
-$ nix-collect-garbage -d
-```
 
 [profiles]: @docroot@/command-ref/files/profiles.md
 [store objects]: @docroot@/store/store-object.md
