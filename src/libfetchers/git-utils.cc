@@ -350,10 +350,12 @@ static void initRepoAtomically(std::filesystem::path & path, GitRepo::Options op
         /* ENOTEMPTY or EEXIST: path is a nonempty directory. */
         if (ec != std::errc::file_exists && ec != std::errc::directory_not_empty)
             throw SystemError(ec, "moving temporary git repository from %s to %s", PathFmt(tmpDir), PathFmt(path));
+        /* Lost the race. */
+        delTmpDir.deletePath();
+    } else {
+        /* We won the race. */
+        delTmpDir.cancel();
     }
-
-    // we successfully moved the repository, so the temporary directory no longer exists.
-    delTmpDir.cancel();
 }
 
 /* TODO: Split up this gigantic file. */
