@@ -638,6 +638,23 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
         return git_repository_is_shallow(*this);
     }
 
+    GitObjectFormat getObjectFormat() const override
+    {
+#if LIBGIT2_VERSION_CHECK(2, 0, 0)
+        git_oid_t type = git_repository_oid_type(repo.get());
+        switch (type) {
+        case GIT_OID_SHA1:
+            return GitObjectFormat::SHA1;
+        case GIT_OID_SHA256:
+            return GitObjectFormat::SHA256;
+        default:
+            unreachable();
+        }
+#else
+        return GitObjectFormat::SHA1;
+#endif
+    }
+
     void setRemote(const std::string & name, const std::string & url) override
     {
         if (git_remote_set_url(*this, requireCString(name), requireCString(url)))

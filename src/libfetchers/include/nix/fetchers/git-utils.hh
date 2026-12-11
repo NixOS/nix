@@ -62,6 +62,8 @@ struct GitRepo
 
     virtual bool isShallow() = 0;
 
+    virtual GitObjectFormat getObjectFormat() const = 0;
+
     /* Return the commit hash to which a ref points. */
     virtual Hash resolveRef(std::string ref) = 0;
 
