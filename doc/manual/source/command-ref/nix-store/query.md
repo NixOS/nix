@@ -5,7 +5,7 @@
 # Synopsis
 
 `nix-store` {`--query` | `-q`}
-  {`--outputs` | `--requisites` | `-R` | `--references` | `--referrers` |
+  {`--outputs` | `--requisites` | `-R` | `--rebuild-closure` | `--references` | `--referrers` |
   `--referrers-closure` | `--deriver` | `-d` | `--valid-derivers` |
   `--graph` | `--tree` | `--binding` *name* | `-b` *name* | `--hash` |
   `--size` | `--roots`}
@@ -73,6 +73,17 @@ symlink.
   source/binary deployment, including binaries of build-time-only
   dependencies) is obtained by distributing the closure of a store
   derivation and specifying the option `--include-outputs`.
+
+- `--rebuild-closure`
+
+  Prints the given [store derivations][store derivation] and recursively follows derivations whose outputs they use.
+  A [fixed-output derivation] is included, but its inputs are not followed: changing those inputs alone does not change the fixed output's store path.
+
+  The query does not build outputs.
+  For a dynamic derivation input, it follows the derivation that produces it without loading the generated derivation.
+  It cannot be combined with `--use-output`, `--force-realise`, or `--include-outputs`.
+
+  [fixed-output derivation]: @docroot@/glossary.md#gloss-fixed-output-derivation
 
 - `--referrers`
 

@@ -159,6 +159,7 @@ suites = [
       'pure-eval.sh',
       'read-only-store.sh',
       'readfile-context.sh',
+      'rebuild-closure.sh',
       'recursive.sh',
       'referrers.sh',
       'register-validity.sh',
