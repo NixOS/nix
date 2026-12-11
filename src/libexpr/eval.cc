@@ -1439,7 +1439,6 @@ void ExprAttrs::eval(EvalState & state, Env & env, Value & v)
                 .withFrame(env, *this)
                 .debugThrow();
 
-        i.valueExpr->setName(nameSym);
         /* Keep sorted order so find can catch duplicates */
         bindings.insert(nameSym, i.valueExpr->maybeThunk(state, *dynamicEnv), i.pos);
         sort = true;
