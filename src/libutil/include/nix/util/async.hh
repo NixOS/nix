@@ -133,6 +133,8 @@ asio::awaitable<std::invoke_result_t<F>> runBlocking(Executor && executor, F f)
             if (auto slot = cs.slot(); slot.is_connected())
                 slot.assign(
                     [cancelled](asio::cancellation_type) { cancelled->store(true, std::memory_order_relaxed); });
+            /* Interrupt blocking syscalls. */
+            ReceiveInterrupts receiveInterrupts;
             ScopedInterruptCheck check([cancelled] { return cancelled->load(std::memory_order_relaxed); });
             co_return f();
         },
