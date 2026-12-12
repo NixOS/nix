@@ -434,7 +434,7 @@ rec {
       inherit lib nixpkgs;
       nixComponents = nixComponentsFor.x86_64-linux.native;
       pkgs = nixComponents._pkgs;
-      inherit (self.inputs) nixpkgs-23-11;
+      inherit (self.inputs) nixpkgs-23-11 nix-ninja;
     }
     // {
 

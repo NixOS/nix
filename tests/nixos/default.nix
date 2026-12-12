@@ -4,6 +4,7 @@
   nixComponents,
   nixpkgs,
   nixpkgs-23-11,
+  nix-ninja,
 }:
 
 let
@@ -41,6 +42,7 @@ let
       };
       _module.args.nixComponents = nixComponents;
       _module.args.nixpkgs = nixpkgs;
+      _module.args.nix-ninja = nix-ninja;
       _module.args.system = pkgs.system;
     })
     // {
@@ -179,6 +181,8 @@ in
   fetch-git = runNixOSTest ./fetch-git;
 
   ca-fd-leak = runNixOSTest ./ca-fd-leak;
+
+  nix-ninja = runNixOSTest ./nix-ninja.nix;
 
   content-encoding = runNixOSTest ./content-encoding.nix;
 
