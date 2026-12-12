@@ -123,7 +123,9 @@ private:
      * "Finish" the goal by invoking the completion handler that also notifies
      * all the waiters.
      *
-     * @param ex Exception thrown by the top-level coroutine, if any.
+     * @param ex Exception thrown by the top-level coroutine, if any,
+     * other than a `BuildError`: that is taken as @p result instead (see
+     * @ref maybeSpawnLazily), since the goal just failed.
      * @param result Result returned by the top-level coroutine (ignored
      * when `ex` is set).
      */
@@ -148,9 +150,10 @@ public:
 
     /**
      * How the goal finished, once it has: what its top-level coroutine
-     * returned. Set exactly once, by @ref finish. Not set while the goal
-     * is still running, or if it never ran, was cancelled, or ended with
-     * an error.
+     * returned, or the `BuildError` it threw. Set exactly once, by
+     * @ref finish. Not set while the goal is still running, or if it
+     * never ran, was cancelled, or ended with an error other than a
+     * `BuildError`.
      *
      * The goal failed exactly when this is a failure.
      */

@@ -39,7 +39,18 @@ void Goal::maybeSpawnLazily()
 
     asio::co_spawn(
         worker.ex,
-        std::move(topCoroutine),
+        /* Taking the top-level coroutine as an argument, so that it lives
+           in this coroutine's frame. */
+        [](Co<BuildResult> top) -> Co<BuildResult> {
+            /* A goal may fail by throwing a `BuildError` rather than
+               returning it: that is a failure of the goal, like any
+               other, not an error for its waiters to propagate. */
+            try {
+                co_return co_await std::move(top);
+            } catch (BuildError & e) {
+                co_return BuildResult{.inner = std::move(e)};
+            }
+        }(std::move(topCoroutine)),
         asio::bind_cancellation_slot(
             cancelSignal.slot(), [self = shared_from_this()](std::exception_ptr ex, BuildResult result) {
                 self->finish(ex, std::move(result));
