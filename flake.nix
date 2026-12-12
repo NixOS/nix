@@ -19,13 +19,6 @@
   # work around 7730 and https://github.com/NixOS/nix/issues/7807
   inputs.git-hooks-nix.inputs.flake-compat.follows = "";
 
-  # Integration test of dynamic derivations (`tests/nixos/nix-ninja.nix`).
-  # TODO: Back to the default branch once pdtpartners/nix-ninja#58 is merged.
-  inputs.nix-ninja.url = "github:pdtpartners/nix-ninja/update-deps";
-  inputs.nix-ninja.inputs.nixpkgs.follows = "nixpkgs";
-  inputs.nix-ninja.inputs.flake-parts.follows = "flake-parts";
-  inputs.nix-ninja.inputs.flake-compat.follows = "flake-compat";
-
   outputs =
     inputs@{
       self,

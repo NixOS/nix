@@ -11,42 +11,38 @@
   lib,
   config,
   nixpkgs,
-  nix-ninja,
   nixComponents,
   ...
 }:
 
 let
   pkgs = config.nodes.machine.nixpkgs.pkgs;
-  inherit (pkgs.stdenv.hostPlatform) system;
-
-  ninjaPkgs = pkgs.extend nix-ninja.overlays.internal;
-
-  # The in-VM evaluation imports Nixpkgs without our overlays, so the
-  # closures cached in the VM are taken from the same package set, giving
-  # the same store paths.
-  plainPkgs = import nixpkgs { inherit system; };
-
   nix = nixComponents.nix-cli;
-  inherit (ninjaPkgs) nix-ninja-task;
-  nix-ninja-bin = ninjaPkgs.nix-ninja;
 
-  # Everything the outer (`.drv`-producing) derivation and the derivations it
-  # generates need, so that the VM builds only those, offline.
-  inputsClosure = plainPkgs.stdenv.mkDerivation {
-    name = "nix-ninja-test-inputs";
-    nativeBuildInputs = with plainPkgs; [
-      coreutils
-      meson
-      ninja
-      patchelf
+  nixNinja = pkgs.rustPlatform.buildRustPackage {
+    pname = "nix-ninja";
+    version = "0.1.0-unstable-2026-12-10";
+
+    src = pkgs.fetchFromGitHub {
+      owner = "pdtpartners";
+      repo = "nix-ninja";
+      # I don't know if taking this from the PR https://github.com/pdtpartners/nix-ninja/pull/58
+      # actually matters.
+      rev = "6fe3f17784a9b9c6b656940c311e09bb40229a78";
+      hash = "sha256-T6UwWxAjQfT26YH20TbV94kRG3Nwuz0t+50k/T4ZrB8=";
+    };
+
+    cargoHash = "sha256-fAThD8zZBiOFsoIGE1PbjFAPnK3gcysaiECGtsrErCo=";
+
+    nativeBuildInputs = [
+      pkgs.pkg-config
     ];
-    # Only dumps the environment; no other phases, so e.g. meson's configure
-    # hook doesn't run.
-    phases = [ "buildPhase" ];
-    buildPhase = ''
-      export >> "$out"
-    '';
+
+    buildInputs = [
+      pkgs.aws-lc
+    ];
+
+    doCheck = false;
   };
 
   # Evaluated inside the VM. The prebuilt store paths are passed with
@@ -54,16 +50,16 @@ let
   testExpr = pkgs.writeText "nix-ninja-test.nix" ''
     { example, target }:
     let
-      pkgs = import ${nixpkgs} { system = "${system}"; };
-      mkMesonPackage = pkgs.callPackage ${nix-ninja}/modules/flake/pkgs/mkMesonPackage {
+      pkgs = import ${nixpkgs} { system = "${pkgs.stdenv.hostPlatform.system}"; };
+      mkMesonPackage = pkgs.callPackage ${nixNinja.src}/modules/flake/pkgs/mkMesonPackage {
         nix = builtins.storePath "${nix}";
-        nix-ninja = builtins.storePath "${nix-ninja-bin}";
-        nix-ninja-task = builtins.storePath "${nix-ninja-task}";
+        nix-ninja = builtins.storePath "${nixNinja}";
+        nix-ninja-task = builtins.storePath "${nixNinja}";
       };
     in
     (mkMesonPackage {
       name = "example-''${example}";
-      src = ${nix-ninja}/modules/flake/examples + "/''${example}";
+      src = ${nixNinja.src}/modules/flake/examples + "/''${example}";
       inherit target;
     }).drvPath
   '';
@@ -77,11 +73,11 @@ in
     virtualisation.diskSize = 8192;
     virtualisation.writableStore = true;
     virtualisation.additionalPaths = [
-      inputsClosure
+      pkgs.stdenv
+      pkgs.meson
+      pkgs.ninja
       nixpkgs
-      nix-ninja
-      nix-ninja-bin
-      nix-ninja-task
+      nixNinja
     ];
 
     nix.settings = {

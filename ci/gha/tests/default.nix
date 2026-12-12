@@ -80,7 +80,7 @@ rec {
     inherit lib pkgs;
     nixComponents = nixComponentsInstrumented;
     nixpkgs = nixFlake.inputs.nixpkgs;
-    inherit (nixFlake.inputs) nixpkgs-23-11 nix-ninja;
+    inherit (nixFlake.inputs) nixpkgs-23-11;
   };
 
   /**
