@@ -16,12 +16,12 @@
 }:
 
 let
-  installerVersion = "2.36.0";
+  installerVersion = "2.36.1";
   src = fetchFromGitHub {
     owner = "NixOS";
     repo = "nix-installer";
-    rev = "71db3b99eb4f0b8c40df2b35c3c6ba37f5a6c317";
-    hash = "sha256-/yxaQwcd0MggnuM5iSa136hWwdt8xjqOEk6MHUzDxog=";
+    rev = "0439280c0199ecc972c3f37af3595e3933d67e00";
+    hash = "sha256-EhpqthKAiWVc6qYhjbpZ3nwnMKAI5arJdSJALGCedqM=";
   };
 
   # Bare binary: no Nix closure yet.  Appended below via `pack`, so the
@@ -33,7 +33,7 @@ let
 
     inherit src;
 
-    cargoHash = "sha256-NZwRUReqDCrYiM7wWxyxOYTklA6fAgID+jO1r6M0lDM=";
+    cargoHash = "sha256-HRORjAdxjaa9dQxkgpALwOhXcQHhf6Tuq6fHNbiL1jM=";
 
     nativeBuildInputs = [
       pkg-config
