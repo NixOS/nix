@@ -610,8 +610,11 @@ struct curlFileTransfer : public FileTransfer
         {
             /* Unpausing an already unpaused transfer is a no-op. */
             if (paused) {
-                curl_easy_pause(req, CURLPAUSE_CONT);
+                /* Clear the flag before unpausing: curl_easy_pause() can call
+                   writeCallback() before it returns, and that can pause the
+                   transfer again. */
                 paused = false;
+                curl_easy_pause(req, CURLPAUSE_CONT);
             }
         }
 
