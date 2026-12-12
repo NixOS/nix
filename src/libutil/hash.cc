@@ -534,6 +534,13 @@ std::string_view printHashAlgo(HashAlgorithm ha)
     }
 }
 
+std::string Hash::gitRev() const
+{
+    if (algo != HashAlgorithm::SHA1 && algo != HashAlgorithm::SHA256)
+        throw Error("hash algorithm '%s' is not a valid git oid format", printHashAlgo(algo));
+    return to_string(HashFormat::Base16, false);
+}
+
 } // namespace nix
 
 namespace nlohmann {

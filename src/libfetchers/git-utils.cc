@@ -10,6 +10,7 @@
 #include "nix/util/os-string.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/signals.hh"
+#include "nix/util/terminal.hh"
 #include "nix/util/users.hh"
 #include "nix/util/sync.hh"
 #include "nix/util/strings.hh"
@@ -311,29 +312,85 @@ static void initRepoAtomically(std::filesystem::path & path, GitRepo::Options op
     if (pathExists(path))
         return;
 
-    if (!options.create)
+    if (!options.createWithAlgo)
         throw Error("Git repository %s does not exist.", PathFmt(path));
 
     std::filesystem::path tmpDir = createTempDir(path.parent_path());
     AutoDelete delTmpDir(tmpDir, true);
     Repository tmpRepo;
+    std::string tmpDirString = tmpDir.string();
 
-    if (git_repository_init(Setter(tmpRepo), tmpDir.string().c_str(), options.bare))
-        throw GitError("creating Git repository %s", PathFmt(path));
-    try {
-        std::filesystem::rename(tmpDir, path);
-    } catch (std::filesystem::filesystem_error & e) {
-        // Someone may race us to create the repository.
-        if (e.code() == std::errc::file_exists
-            // `path` may be attempted to be deleted by s::f::rename, in which case the code is:
-            || e.code() == std::errc::directory_not_empty) {
-            return;
-        } else
-            throw SystemError(
-                e.code(), "moving temporary git repository from %s to %s", PathFmt(tmpDir), PathFmt(path));
+#if LIBGIT2_VERSION_CHECK(2, 0, 0)
+    git_repository_init_options opts = GIT_REPOSITORY_INIT_OPTIONS_INIT;
+    switch (*options.createWithAlgo) {
+    case GitObjectFormat::SHA1:
+        opts.oid_type = GIT_OID_SHA1;
+        break;
+    case GitObjectFormat::SHA256:
+        opts.oid_type = GIT_OID_SHA256;
+        break;
+    default:
+        unreachable();
     }
-    // we successfully moved the repository, so the temporary directory no longer exists.
-    delTmpDir.cancel();
+    opts.flags |= GIT_REPOSITORY_INIT_MKPATH | GIT_REPOSITORY_INIT_NO_REINIT;
+    if (options.bare)
+        opts.flags |= GIT_REPOSITORY_INIT_BARE;
+    if (git_repository_init_ext(Setter(tmpRepo), requireCString(tmpDirString), &opts))
+        throw GitError("creating Git repository %s", PathFmt(path));
+#else
+    if (options.createWithAlgo != GitObjectFormat::SHA1)
+        throw Error("nix needs to be built against libgit2 >= 2.0 for sha256 oid support");
+    if (git_repository_init(Setter(tmpRepo), requireCString(tmpDirString), options.bare))
+        throw GitError("creating Git repository %s", PathFmt(path));
+#endif
+
+    std::error_code ec;
+    rename(tmpDir, path, ec);
+    if (ec) {
+        /* ENOTEMPTY or EEXIST: path is a nonempty directory. */
+        if (ec != std::errc::file_exists && ec != std::errc::directory_not_empty)
+            throw SystemError(ec, "moving temporary git repository from %s to %s", PathFmt(tmpDir), PathFmt(path));
+        /* Lost the race. */
+        delTmpDir.deletePath();
+    } else {
+        /* We won the race. */
+        delTmpDir.cancel();
+    }
+}
+
+/* TODO: Split up this gigantic file. */
+
+GitObjectFormat detectRemoteObjectFormat([[maybe_unused]] const std::string & url)
+try {
+#if LIBGIT2_VERSION_CHECK(2, 0, 0)
+    initLibGit2();
+    Remote remote;
+    if (::git_remote_create_detached(Setter(remote), requireCString(url)))
+        throw GitError("creating git remote '%s'", url);
+
+    if (::git_remote_connect(remote.get(), GIT_DIRECTION_FETCH, nullptr, nullptr, nullptr))
+        throw GitError("connecting to remote '%s'", url);
+
+    git_oid_t oid_type;
+    Finally disconnect = [&remote] { ::git_remote_disconnect(remote.get()); };
+    if (::git_remote_oid_type(&oid_type, remote.get()))
+        throw GitError("figuring out remote repo object format");
+
+    switch (oid_type) {
+    case GIT_OID_SHA1:
+        return GitObjectFormat::SHA1;
+    case GIT_OID_SHA256:
+        return GitObjectFormat::SHA256;
+    default:
+        unreachable();
+    }
+#else
+    /* We can't support sha256 git repos without newer libgit2, so assume sha1. */
+    return GitObjectFormat::SHA1;
+#endif
+} catch (Error & e) {
+    e.addTrace({}, "while figuring out the object format of repository '%s'", url);
+    throw;
 }
 
 struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
@@ -775,13 +832,14 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
             OS_STR("--git-dir"),
             OS_STR("."),
             OS_STR("fetch"),
-            OS_STR("--progress"),
             OS_STR("--force"),
         };
         if (shallow) {
             gitArgs.push_back(OS_STR("--depth"));
             gitArgs.push_back(OS_STR("1"));
         }
+        if (isTTY(getStandardError()))
+            gitArgs.push_back(OS_STR("--progress"));
         gitArgs.push_back(OS_STR("--"));
         gitArgs.push_back(string_to_os_string(url));
         gitArgs.push_back(string_to_os_string(refspec));
@@ -1803,7 +1861,7 @@ static std::filesystem::path tarballCacheDir()
 }
 
 static constexpr GitRepo::Options tarballCacheOptions{
-    .create = true,
+    .createWithAlgo = GitObjectFormat::SHA1,
     .bare = true,
     .packfilesOnly = true,
     /* Tarball unpacking is not expected to benefit from deltas much,
@@ -1871,6 +1929,27 @@ bool isLegalRefName(const std::string & refName)
     }
 
     return false;
+}
+
+Hash parseGitOid(std::string_view hashStr)
+{
+    HashAlgorithm algo;
+    switch (hashStr.size()) {
+    case 40:
+        algo = HashAlgorithm::SHA1;
+        break;
+    case 64:
+        algo = HashAlgorithm::SHA256;
+        break;
+    default:
+        throw Error("invalid git hash '%s': expected 40 or 64 hex characters, but got %d", hashStr, hashStr.size());
+    }
+
+    Hash hash(algo);
+    auto bytes = base16::decode(hashStr);
+    assert(hash.hashSize == bytes.size()); /* Just to be safe. */
+    std::memcpy(hash.hash, bytes.data(), hash.hashSize);
+    return hash;
 }
 
 const std::filesystem::path & gitProgram()

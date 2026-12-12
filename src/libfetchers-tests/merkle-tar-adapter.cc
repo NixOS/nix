@@ -24,7 +24,8 @@ public:
     void SetUp() override
     {
         tmpDir = createTempDir() / "test-git-repo";
-        repo = GitRepo::openRepo(tmpDir, {.create = true});
+        /* TODO: Parametrise by hash algorithm? */
+        repo = GitRepo::openRepo(tmpDir, {.createWithAlgo = GitObjectFormat::SHA1});
         delTmpDir = AutoDelete(tmpDir, true);
     }
 
@@ -38,7 +39,7 @@ public:
     {
         /* TODO: Make this a parametrised test and have a mock in-memory content
            addressed store othen than git. */
-        return GitRepoPool::create(tmpDir, {.create = false});
+        return GitRepoPool::create(tmpDir, {.createWithAlgo = std::nullopt});
     }
 
     ref<SourceAccessor> getAccessor(const Hash & hash) const

@@ -81,15 +81,15 @@ INSTANTIATE_TEST_SUITE_P(
                 {
                     {"url", Attr("git://user@github.com/NixOS/nixpkgs")},
                     {"type", Attr("git")},
-                    {"rev", Attr("sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=")},
+                    {"rev", Attr("0000000000000000000000000000000000000000")},
                 },
             .expectedUrl = "git://user@github.com/NixOS/nixpkgs?rev=0000000000000000000000000000000000000000",
-            .description = "git_rev_in_base64_sri_sha1",
+            .description = "plain_git_scheme",
             .expectedAttrs =
                 {
                     {"url", Attr("git://user@github.com/NixOS/nixpkgs")},
                     {"type", Attr("git")},
-                    {"rev", Attr("sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=")},
+                    {"rev", Attr("0000000000000000000000000000000000000000")},
                 },
         },
         InputFromAttrsTestCase{
@@ -97,16 +97,15 @@ INSTANTIATE_TEST_SUITE_P(
                 {
                     {"url", Attr("git+https://user@github.com/NixOS/nix.git")},
                     {"type", Attr("git")},
-                    // Same as above, just unprefixed (defaults to sha1)
-                    {"rev", Attr("AAAAAAAAAAAAAAAAAAAAAAAAAAA=")},
+                    {"rev", Attr("0000000000000000000000000000000000000000")},
                 },
             .expectedUrl = "git+https://user@github.com/NixOS/nix.git?rev=0000000000000000000000000000000000000000",
-            .description = "git_rev_in_base64_implicitly_sha1",
+            .description = "git_https_with_user",
             .expectedAttrs =
                 {
                     {"url", Attr("https://user@github.com/NixOS/nix.git")},
                     {"type", Attr("git")},
-                    {"rev", Attr("AAAAAAAAAAAAAAAAAAAAAAAAAAA=")},
+                    {"rev", Attr("0000000000000000000000000000000000000000")},
                 },
         },
         InputFromAttrsTestCase{
@@ -114,17 +113,18 @@ INSTANTIATE_TEST_SUITE_P(
                 {
                     {"url", Attr("git+something://user@github.com/NixOS/nix.git")},
                     {"type", Attr("git")},
-                    // Plain base16, just prefixed.
-                    {"rev", Attr("sha1:0000000000000000000000000000000000000000")},
+                    // sha256, some upper case letter mixed in
+                    {"rev", Attr("E7343b7d008763547860aa32f87a580c95819123dd07c9cb3fe9a47f0d23c15f")},
                 },
-            .expectedUrl = "git+something://user@github.com/NixOS/nix.git?rev=0000000000000000000000000000000000000000",
-            .description = "git_rev_in_base16_explicit_sha1",
+            .expectedUrl =
+                "git+something://user@github.com/NixOS/nix.git?rev=e7343b7d008763547860aa32f87a580c95819123dd07c9cb3fe9a47f0d23c15f",
+            .description = "git_helper_scheme_sha256",
             .expectedAttrs =
                 {
                     // Remote helpers can be specified this way (a.k.a custom schemes).
                     {"url", Attr("something://user@github.com/NixOS/nix.git")},
                     {"type", Attr("git")},
-                    {"rev", Attr("sha1:0000000000000000000000000000000000000000")},
+                    {"rev", Attr("E7343b7d008763547860aa32f87a580c95819123dd07c9cb3fe9a47f0d23c15f")},
                 },
         },
         InputFromAttrsTestCase{
@@ -132,18 +132,16 @@ INSTANTIATE_TEST_SUITE_P(
                 {
                     {"url", Attr("git+http://somewhere/some/repo/path%2Fwith%2Fspaces")},
                     {"type", Attr("git")},
-                    // Yes, also can in nix32 (inexplicably).
-                    {"rev", Attr("89144hj289144hj289144hj289144hj2")},
+                    {"rev", Attr("4242424242424242424242424242424242424242")},
                 },
             .expectedUrl =
                 "git+http://somewhere/some/repo/path%2Fwith%2Fspaces?rev=4242424242424242424242424242424242424242",
-            .description = "git_rev_in_nix32_implicitly_sha1",
+            .description = "git_http_pct_encoded_path",
             .expectedAttrs =
                 {
-                    // Remote helpers can be specified this way (a.k.a custom schemes).
                     {"url", Attr("http://somewhere/some/repo/path%2Fwith%2Fspaces")},
                     {"type", Attr("git")},
-                    {"rev", Attr("89144hj289144hj289144hj289144hj2")},
+                    {"rev", Attr("4242424242424242424242424242424242424242")},
                 },
         },
         InputFromAttrsTestCase{
@@ -151,17 +149,16 @@ INSTANTIATE_TEST_SUITE_P(
                 {
                     {"url", Attr("http://somewhere?something=abcd#a")},
                     {"type", Attr("git")},
-                    // Yes, also can in nix32 (inexplicably).
-                    {"rev", Attr("sha1:89144hj289144hj289144hj289144hj2")},
+                    {"rev", Attr("4242424242424242424242424242424242424242")},
                 },
             // Query parameters are merged and fragments are accepted too?
             .expectedUrl = "git+http://somewhere?rev=4242424242424242424242424242424242424242&something=abcd#a",
-            .description = "git_rev_in_nix32_explicit_sha1",
+            .description = "git_http_sketchy_query_parameters_and_fragment",
             .expectedAttrs =
                 {
                     {"url", Attr("http://somewhere?something=abcd#a")},
                     {"type", Attr("git")},
-                    {"rev", Attr("sha1:89144hj289144hj289144hj289144hj2")},
+                    {"rev", Attr("4242424242424242424242424242424242424242")},
                 },
         },
         InputFromAttrsTestCase{
@@ -169,18 +166,17 @@ INSTANTIATE_TEST_SUITE_P(
                 {
                     {"url", Attr("proprietaryhelper:///something///else///?hello=goodbye&test=%2F%3f")},
                     {"type", Attr("git")},
-                    // And again, but now in base64.
-                    {"rev", Attr("sha1:QkJCQkJCQkJCQkJCQkJCQkJCQkI=")},
+                    {"rev", Attr("4242424242424242424242424242424242424242")},
                 },
             /// XXX: Is it ok that the query parameter loses pct-encoding there? Seems very sketchy.
             .expectedUrl =
                 "git+proprietaryhelper:///something///else///?hello=goodbye&rev=4242424242424242424242424242424242424242&test=/?",
-            .description = "git_rev_in_base64_explicit_sha1",
+            .description = "git_non_prefixed_scheme_pct_encoded_query",
             .expectedAttrs =
                 {
                     {"url", Attr("proprietaryhelper:///something///else///?hello=goodbye&test=/?")},
                     {"type", Attr("git")},
-                    {"rev", Attr("sha1:QkJCQkJCQkJCQkJCQkJCQkJCQkI=")},
+                    {"rev", Attr("4242424242424242424242424242424242424242")},
                 },
         },
         InputFromAttrsTestCase{
@@ -190,18 +186,17 @@ INSTANTIATE_TEST_SUITE_P(
                     {"id", Attr("some_Id_-1234567890")},
                     // And again, but now in base64.
                     {"ref", Attr("sOmE/BRANCH%2f/definitely/Not1/HEAD")},
-                    {"rev", Attr("sha1-QkJCQkJCQkJCQkJCQkJCQkJCQkI====aaaaaaaaa even more trailing%2Fgarbage")},
+                    {"rev", Attr("fb6ee81f9f3cf4f391cb2e955020294004e5c338d660eb43c4e43363a7a922de")},
                 },
-            // As we can see, garbage in the hash is ignored.
             .expectedUrl =
-                "flake:some_Id_-1234567890/sOmE%2FBRANCH%252f%2Fdefinitely%2FNot1%2FHEAD/4242424242424242424242424242424242424242",
-            .description = "indirect_sri_sha1_trailing_garbage",
+                "flake:some_Id_-1234567890/sOmE%2FBRANCH%252f%2Fdefinitely%2FNot1%2FHEAD/fb6ee81f9f3cf4f391cb2e955020294004e5c338d660eb43c4e43363a7a922de",
+            .description = "indirect_sha256_rev",
             .expectedAttrs =
                 {
                     {"type", Attr("indirect")},
                     {"id", Attr("some_Id_-1234567890")},
                     {"ref", Attr("sOmE/BRANCH%2f/definitely/Not1/HEAD")},
-                    {"rev", Attr("sha1-QkJCQkJCQkJCQkJCQkJCQkJCQkI====aaaaaaaaa even more trailing%2Fgarbage")},
+                    {"rev", Attr("fb6ee81f9f3cf4f391cb2e955020294004e5c338d660eb43c4e43363a7a922de")},
                 },
             .needsFlakes = true,
         }),

@@ -5,3 +5,4 @@ if nix_expr.found() and get_option('default_library') != 'static'
 endif
 
 subdir('repl')
+subdir('git')
