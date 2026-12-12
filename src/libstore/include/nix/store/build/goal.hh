@@ -71,7 +71,7 @@ private:
 
     /**
      * Top-level coroutine of this goal. Saved in a constructor and moved-from in
-     * run(). Produces the goal's result, from which @ref finish derives
+     * maybeSpawnLazily(). Produces the goal's result, from which @ref finish derives
      * its exit code.
      */
     asio::awaitable<BuildResult> topCoroutine;
@@ -107,19 +107,6 @@ private:
     bool spawned = false;
 
     /**
-     * Obtain the top-level coroutine that, when driven to completion, will
-     * produce the result of this goal.
-     *
-     * Must be called only once.
-     *
-     * @todo Ideally it wasn't smuggled through a member.
-     */
-    Co<BuildResult> run()
-    {
-        return std::move(topCoroutine);
-    }
-
-    /**
      * Await for the goal to complete.
      */
     static Co<void> join(GoalPtr goal);
@@ -130,7 +117,7 @@ private:
     static Co<void> join(Goals goals, bool keepGoing);
 
     /**
-     * Lazily spawn a coroutine produced by Goal::run().
+     * Lazily spawn the top-level coroutine.
      */
     void maybeSpawnLazily();
 

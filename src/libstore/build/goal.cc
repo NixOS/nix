@@ -39,7 +39,7 @@ void Goal::maybeSpawnLazily()
 
     asio::co_spawn(
         worker.ex,
-        run(),
+        std::move(topCoroutine),
         asio::bind_cancellation_slot(
             cancelSignal.slot(), [self = shared_from_this()](std::exception_ptr ex, BuildResult result) {
                 self->finish(ex, std::move(result));
