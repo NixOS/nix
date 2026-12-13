@@ -156,15 +156,24 @@ void Worker::repairPath(const StorePath & path)
            deriver, then rebuild the deriver. */
         auto info = store.queryPathInfo(path);
         if (info->deriver && store.isValidPath(*info->deriver)) {
-            goals.clear();
-            goals.insert(makeGoal(
+            auto rebuildGoal = makeGoal(
                 DerivedPath::Built{
                     .drvPath = makeConstantStorePathRef(*info->deriver),
                     // FIXME: Should just build the specific output we need.
                     .outputs = OutputsSpec::All{},
                 },
-                bmRepair));
+                bmRepair);
+            goals.clear();
+            goals.insert(rebuildGoal);
             run(goals);
+            if (rebuildGoal->exitCode != Goal::ecSuccess) {
+                auto exitStatus = exitStatusFlags.failingExitStatus();
+                rebuildGoal->buildResult.tryThrowBuildError(exitStatus);
+                throw Error(exitStatus, "cannot repair path '%s'", store.printStorePath(path));
+            }
+            pathContentsGoodCache.erase(path);
+            if (!store.isValidPath(path) || !pathContentsGood(path))
+                throw Error(exitStatusFlags.failingExitStatus(), "cannot repair path '%s'", store.printStorePath(path));
         } else
             throw Error(exitStatusFlags.failingExitStatus(), "cannot repair path '%s'", store.printStorePath(path));
     }

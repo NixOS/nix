@@ -1503,6 +1503,11 @@ DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> &
         return {false, {}};
 
     bool checkHash = buildMode == bmRepair;
+    auto checkPath = [&](const StorePath & path) {
+        return !worker.store.isValidPath(path)               ? PathStatus::Absent
+               : !checkHash || worker.pathContentsGood(path) ? PathStatus::Valid
+                                                             : PathStatus::Corrupt;
+    };
     SingleDrvOutputs validOutputs;
 
     for (auto & i : queryPartialDerivationOutputMap()) {
@@ -1515,9 +1520,7 @@ DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> &
             auto outputPath = *i.second;
             info.known = {
                 .path = outputPath,
-                .status = !worker.store.isValidPath(outputPath)               ? PathStatus::Absent
-                          : !checkHash || worker.pathContentsGood(outputPath) ? PathStatus::Valid
-                                                                              : PathStatus::Corrupt,
+                .status = checkPath(outputPath),
             };
         }
         auto drvOutput = DrvOutput{drvPath, i.first};
@@ -1525,7 +1528,7 @@ DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> &
             if (auto real = worker.store.queryRealisation(drvOutput)) {
                 info.known = {
                     .path = real->outPath,
-                    .status = worker.store.isValidPath(real->outPath) ? PathStatus::Valid : PathStatus::Absent,
+                    .status = checkPath(real->outPath),
                 };
             } else if (info.known && info.known->isValid()) {
                 // We know the output because it's a static output of the
