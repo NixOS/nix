@@ -91,8 +91,14 @@ R""(
 ; Does nothing, but reduces build noise.
 (allow file* (literal "/dev/dtracehelper"))
 
-; Allow access to zoneinfo since libSystem needs it.
-(allow file-read* (subpath "/usr/share/zoneinfo"))
+; libSystem reads the time zone database.  /usr/share/zoneinfo is a symlink
+; into /private/var/db/timezone, and the sandbox checks the symlink target too.
+(allow file-read*
+       (subpath "/usr/share/zoneinfo")
+       (subpath "/private/var/db/timezone"))
+
+; CoreFoundation loads its ICU data from /usr/share/icu.
+(allow file-read* (subpath "/usr/share/icu"))
 
 (allow file-read* (subpath "/usr/share/locale"))
 
