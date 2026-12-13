@@ -362,3 +362,43 @@ This release was made possible by the following 68 contributors:
 - Michael Vorburger [**(@vorburger)**](https://github.com/vorburger)
 - awsmadi [**(@awsmadi)**](https://github.com/awsmadi)
 - Philipp Otterbein
+
+# Release 2.36.1 (2026-12-13)
+
+- `nix-daemon --stdio`, `nix-store --serve` take greater care to avoid leaking connection FDs into children processes [#16946](https://github.com/NixOS/nix/pull/16946) [#16936](https://github.com/NixOS/nix/pull/16936)
+
+  Previously, `stdin` descriptor could be leaked into children processes (`pre-build-hook`, `diff-hook`), though spawned derivation builders
+  already had their `stdin` replaced with `/dev/null`.
+
+- Improved error handling when unpacking tarballs [#17012](https://github.com/NixOS/nix/pull/17012)
+
+  Interrupting a tarball download could previously fail with `cannot get archive member name: ...` error, instead of
+  a clean interruption.
+
+- Compatibility with libcurl 8.24 [#17015](https://github.com/NixOS/nix/pull/17015)
+
+  libcurl 8.24 has changed its behavior for paused transfers (used in Nix for backpressure control) that required
+  small changes in Nix's download client to avoid stalling transfers indefinitely.
+
+- `nix-installer` Has been updated to 2.36.1 with several macOS bug fixes and improvements [#271](https://github.com/NixOS/nix-installer/pull/271) [#265](https://github.com/NixOS/nix-installer/pull/265)
+
+  - FileVault detection and automatic enablement of Nix store volume encryption has been fixed.
+  - The installer gained new cli flag `--no-time-machine-exclusions` (`NIX_INSTALLER_NO_TIME_MACHINE_EXCLUSIONS` env variable) to skip
+    setting up TimeMachine exclusions. This is useful on ephemeral runners to speed up the installation process.
+
+- Statically linked `nix` binaries are published on releases.nixos.org [#9176](https://github.com/NixOS/nix/issues/9176)
+
+  The statically linked `nix` executables that Hydra already builds for `x86_64-linux` and `aarch64-linux` are now uploaded alongside the other release artifacts, as `nix-static-x86_64-linux` and `nix-static-aarch64-linux`:
+
+  ```
+  base=https://releases.nixos.org/nix/nix-$VERSION/nix-static-x86_64-linux
+  curl -sSfL "$base" -o nix
+  echo "$(curl -sSfL "$base.sha256")  nix" | sha256sum -c
+  chmod +x nix
+  ```
+
+  The `.sha256` file holds the bare hash, as for the binary tarballs.
+
+  Note that the binaries are not linked as `static-pie`, pending Nixpkgs support so usual installations
+  should be preferred in context where ASLR hardening is preferrable.
+
