@@ -171,11 +171,16 @@ static void extract_archive(TarArchive & archive, const std::filesystem::path & 
         if (r == ARCHIVE_EOF)
             break;
 
+        assert(entry); /* Just to be safe. */
         const auto relPath = [&]() -> std::filesystem::path {
             /* Some archives might lack a pathname https://github.com/libarchive/libarchive/issues/2089. */
-            auto * name = NIX_LIBARCHIVE_NATIVE_PATH_FUNC(archive_entry_pathname)(entry);
-            if (!name)
+            const auto * name = NIX_LIBARCHIVE_NATIVE_PATH_FUNC(archive_entry_pathname)(entry);
+            if (!name) {
+                auto exception = std::exchange(archive.readException, nullptr);
+                if (exception)
+                    std::rethrow_exception(exception);
                 throw Error("cannot get archive member name: %s", archive_error_string(archive.archive));
+            }
             if (r == ARCHIVE_WARN)
                 warn(
                     "getting archive member '%1%': %2%",
@@ -230,9 +235,16 @@ time_t unpackTarfileToSink(TarArchive & archive, TarSink & parseSink)
         int r = archive_read_next_header(archive.archive, &entry);
         if (r == ARCHIVE_EOF)
             break;
-        auto path = archive_entry_pathname(entry);
-        if (!path)
+
+        assert(entry); /* Just to be safe. */
+        const auto * path = archive_entry_pathname(entry);
+        if (!path) {
+            auto exception = std::exchange(archive.readException, nullptr);
+            if (exception)
+                std::rethrow_exception(exception);
             throw Error("cannot get archive member name: %s", archive_error_string(archive.archive));
+        }
+
         /* TODO: Reject `..` components like the above ARCHIVE_EXTRACT_SECURE_NODOTDOT. */
         auto cpath = CanonPath{path};
         if (r == ARCHIVE_WARN)
