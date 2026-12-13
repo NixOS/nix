@@ -40,7 +40,6 @@ static void builtinFetchurl(const BuiltinBuilderContext & ctx)
     auto fetch = [&](const std::string & url) {
         auto source = sinkToSource([&](Sink & sink) {
             FileTransferRequest request(VerbatimURL{url});
-            request.decompress = false;
 
 #if NIX_WITH_AWS_AUTH
             // Use pre-resolved credentials if available
