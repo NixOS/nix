@@ -362,3 +362,19 @@ This release was made possible by the following 68 contributors:
 - Michael Vorburger [**(@vorburger)**](https://github.com/vorburger)
 - awsmadi [**(@awsmadi)**](https://github.com/awsmadi)
 - Philipp Otterbein
+# Release 2.36.1 (2026-12-13)
+
+- Statically linked `nix` binaries are published on releases.nixos.org [#9176](https://github.com/NixOS/nix/issues/9176)
+
+  The statically linked `nix` executables that Hydra already builds for `x86_64-linux` and `aarch64-linux` are now uploaded alongside the other release artifacts, as `nix-static-x86_64-linux` and `nix-static-aarch64-linux`:
+
+  ```
+  base=https://releases.nixos.org/nix/nix-$VERSION/nix-static-x86_64-linux
+  curl -sSfL "$base" -o nix
+  echo "$(curl -sSfL "$base.sha256")  nix" | sha256sum -c
+  chmod +x nix
+  ```
+
+  The `.sha256` file holds the bare hash, as for the binary tarballs.
+  Until now these binaries could only be fetched from a Hydra build page, whose URL contains a build id and whose artifacts are subject to garbage collection.
+
