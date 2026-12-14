@@ -61,11 +61,6 @@ private:
     virtual void anchor();
 
     /**
-     * Memoised result of key().
-     */
-    std::optional<std::string> cachedKey;
-
-    /**
      * Top-level coroutine of this goal. Saved in a constructor and moved-from in
      * maybeSpawnLazily(). Produces the goal's result, which @ref finish
      * stores as @ref buildResult.
@@ -209,31 +204,6 @@ public:
     std::string getName() const
     {
         return name;
-    }
-
-    /**
-     * Used for comparisons. The order matters a bit for scheduling. We
-     * want:
-     *
-     * 1. Substitution
-     * 2. Derivation administrativia
-     * 3. Actual building
-     *
-     * Also, ensure that derivations get processed in order of their
-     * name, i.e. a derivation named "aardvark" always comes before
-     * "baboon".
-     */
-    virtual std::string key() = 0;
-
-    /**
-     * Memoising variant of key(). We really don't want to pay the overhead of
-     * allocating strings just to compare Goals.
-     */
-    std::string_view keyCached() &
-    {
-        if (cachedKey)
-            return *cachedKey;
-        return *(cachedKey = key());
     }
 
 protected:

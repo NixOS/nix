@@ -36,6 +36,8 @@ class DerivedOutputGoal;
  */
 struct DerivationResolutionGoal : public Goal
 {
+    void anchor() override;
+
     friend class Worker;
 
     DerivationResolutionGoal(
@@ -72,8 +74,6 @@ private:
      * The path of the derivation.
      */
     StorePath drvPath;
-
-    std::string key() override;
 
     Co<BuildResult> init(ref<const Derivation> drvRef, BuildMode buildMode);
 };

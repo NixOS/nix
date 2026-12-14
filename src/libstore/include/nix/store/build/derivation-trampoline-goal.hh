@@ -109,8 +109,6 @@ struct DerivationTrampolineGoal : public Goal
 
     virtual ~DerivationTrampolineGoal();
 
-    std::string key() override;
-
 private:
 
     using LoadedDerivation = std::pair<StorePath, Derivation>;

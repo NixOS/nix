@@ -57,11 +57,6 @@ DerivationBuildingGoal::DerivationBuildingGoal(
 
 DerivationBuildingGoal::~DerivationBuildingGoal() = default;
 
-std::string DerivationBuildingGoal::key()
-{
-    return "dd$" + std::string(drvPath.name()) + "$" + worker.store.printStorePath(drvPath);
-}
-
 template<typename InputsType>
 std::string
 showKnownOutputs(const StoreDirConfig & store, const derivation::Derivation<InputsType, derivation::Output> & drv)

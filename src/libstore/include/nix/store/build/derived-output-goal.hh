@@ -41,6 +41,8 @@ class Worker;
  */
 class DerivedOutputGoal : public Goal
 {
+    void anchor() override;
+
 public:
     /**
      * The output deriving path we're trying to realise.
@@ -58,8 +60,6 @@ public:
      * The output path. Will be set once the goal succeeds.
      */
     std::optional<StorePath> outputPath;
-
-    std::string key() override;
 
 private:
     Co<BuildResult> init();

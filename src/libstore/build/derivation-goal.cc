@@ -19,6 +19,8 @@
 
 namespace nix {
 
+void DerivationGoal::anchor() {}
+
 DerivationGoal::DerivationGoal(
     const StorePath & drvPath,
     ref<const Derivation> drv,
@@ -39,14 +41,6 @@ DerivationGoal::DerivationGoal(
 
     mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds);
     worker.updateProgress();
-}
-
-std::string DerivationGoal::key()
-{
-    return "db$" + std::string(drvPath.name()) + "$" + SingleDerivedPath::Built{
-        .drvPath = makeConstantStorePathRef(drvPath),
-        .output = wantedOutput,
-    }.to_string(worker.store);
 }
 
 Goal::Co<BuildResult>
