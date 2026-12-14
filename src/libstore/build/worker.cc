@@ -11,9 +11,6 @@
 #include "nix/store/build/build-trace-trampoline-goal.hh"
 #include "nix/store/build/derived-output-goal.hh"
 #include "nix/util/system-error.hh"
-#ifndef _WIN32 // TODO Enable building on Windows
-#  include "nix/store/build/hook-instance.hh"
-#endif
 #include "nix/util/signals.hh"
 #include "nix/store/globals.hh"
 
