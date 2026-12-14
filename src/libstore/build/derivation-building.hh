@@ -24,12 +24,10 @@ struct LocalBuildCapability
     const ExternalBuilder * externalBuilder;
 };
 
-using Outcome = decltype(BuildResult::inner);
-
 struct NeedsSlot
 {};
 
-using LocalBuildOutcome = std::variant<Outcome, NeedsSlot>;
+using LocalBuildOutcome = std::variant<BuildResult::Success, NeedsSlot>;
 
 /**
  * The log of a build that has started, locally or remotely. For as long
@@ -150,15 +148,14 @@ Goal::Co<void> readBuilderLog(
     LogFile & logFile,
     fun<BuildError()> logLimitExceeded);
 
-Goal::Co<Outcome> buildWithHook(
+Goal::Co<BuildResult::Success> buildWithHook(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
-    std::map<std::string, InitialOutput> & initialOutputs,
-    PathLocks & outputLocks);
+    std::map<std::string, InitialOutput> & initialOutputs);
 
 Goal::Co<LocalBuildOutcome> buildLocally(
     Goal & goal,

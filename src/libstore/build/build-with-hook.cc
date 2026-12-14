@@ -71,15 +71,14 @@ struct HookInstance
 
 #endif
 
-Goal::Co<Outcome> buildWithHook(
+Goal::Co<BuildResult::Success> buildWithHook(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
-    std::map<std::string, InitialOutput> & initialOutputs,
-    PathLocks & outputLocks)
+    std::map<std::string, InitialOutput> & initialOutputs)
 {
     auto & worker = goal.worker;
 
@@ -182,7 +181,7 @@ Goal::Co<Outcome> buildWithHook(
                                                  asio::co_spawn(ex, readFromHook(), asio::deferred))
                                                  .async_wait(asio::wait_for_one(), asio::use_awaitable);
 
-    try {
+    {
         auto & first = order[0] == 0 ? builderOutEx : fromHookEx;
         auto & second = order[0] == 0 ? fromHookEx : builderOutEx;
         if (first)
@@ -190,9 +189,6 @@ Goal::Co<Outcome> buildWithHook(
         /* The other one is expected to have been cancelled. */
         if (second && !isCancellationException(second))
             std::rethrow_exception(second);
-    } catch (BuildError & e) {
-        hook.reset();
-        co_return std::move(e);
     }
 
     buildLog->flush();
@@ -219,14 +215,9 @@ Goal::Co<Outcome> buildWithHook(
 
     /* Check the exit status. */
     if (!statusOk(status)) {
-        auto e = fixupBuilderFailureErrorMessage(
-            worker, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
-
-        outputLocks.unlock();
-
         /* TODO (once again) support fine-grained error codes, see issue #12641. */
-
-        co_return std::move(e);
+        throw fixupBuilderFailureErrorMessage(
+            worker, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
     }
 
     /* Compute the FS closure of the outputs and register them as
