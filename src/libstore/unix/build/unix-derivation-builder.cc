@@ -140,8 +140,8 @@ BuilderExit UnixDerivationBuilderImpl::unprepareBuild()
 
     debug("builder process for '%s' finished", store->printStorePath(drvPath));
 
-    buildResult.timesBuilt++;
-    buildResult.stopTime = time(nullptr);
+    timings.timesBuilt++;
+    timings.stopTime = time(nullptr);
 
     /* Close the log file. */
     miscMethods->closeLogFile();
@@ -156,13 +156,13 @@ BuilderExit UnixDerivationBuilderImpl::unprepareBuild()
     /* Terminate the recursive Nix daemons. */
     stopDaemon();
 
-    if (buildResult.cpuUser && buildResult.cpuSystem) {
+    if (timings.cpuUser && timings.cpuSystem) {
         debug(
             "builder for '%s' terminated with status %d, user CPU %.3fs, system CPU %.3fs",
             store->printStorePath(drvPath),
             status,
-            ((double) buildResult.cpuUser->count()) / 1000000,
-            ((double) buildResult.cpuSystem->count()) / 1000000);
+            ((double) timings.cpuUser->count()) / 1000000,
+            ((double) timings.cpuSystem->count()) / 1000000);
     }
 
     /* Check the exit status. */
@@ -383,7 +383,7 @@ AutoCloseFD UnixDerivationBuilderImpl::startBuild()
     if (unlockpt(builderOut.get()))
         throw SysError("unlocking pseudoterminal");
 
-    buildResult.startTime = time(nullptr);
+    timings.startTime = time(nullptr);
 
     /* Start a child process to build the derivation. */
     startChild(builderOut.get());

@@ -1024,8 +1024,8 @@ void ChrootLinuxDerivationBuilder::killSandbox(bool getStats)
     if (cgroup) {
         auto stats = destroyCgroup(*cgroup);
         if (getStats) {
-            buildResult.cpuUser = stats.cpuUser;
-            buildResult.cpuSystem = stats.cpuSystem;
+            timings.cpuUser = stats.cpuUser;
+            timings.cpuSystem = stats.cpuSystem;
         }
         return;
     }

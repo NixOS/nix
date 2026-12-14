@@ -92,14 +92,14 @@ builtPathsWithResultToJSON(const std::vector<BuiltPathWithResult> & buildables, 
     for (auto & b : buildables) {
         auto j = b.path.toJSON(store);
         if (b.result) {
-            if (b.result->startTime)
-                j["startTime"] = b.result->startTime;
-            if (b.result->stopTime)
-                j["stopTime"] = b.result->stopTime;
-            if (b.result->cpuUser)
-                j["cpuUser"] = ((double) b.result->cpuUser->count()) / 1000000;
-            if (b.result->cpuSystem)
-                j["cpuSystem"] = ((double) b.result->cpuSystem->count()) / 1000000;
+            if (b.result->timings.startTime)
+                j["startTime"] = b.result->timings.startTime;
+            if (b.result->timings.stopTime)
+                j["stopTime"] = b.result->timings.stopTime;
+            if (b.result->timings.cpuUser)
+                j["cpuUser"] = ((double) b.result->timings.cpuUser->count()) / 1000000;
+            if (b.result->timings.cpuSystem)
+                j["cpuSystem"] = ((double) b.result->timings.cpuSystem->count()) / 1000000;
         }
         res.push_back(j);
     }

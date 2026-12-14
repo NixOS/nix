@@ -869,7 +869,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     /* Create the log file and pipe. */
     std::unique_ptr<LogFile> logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
 
-    buildResult.startTime = time(nullptr); // inexact
+    buildResult.timings.startTime = time(nullptr); // inexact
 
     auto msg =
         fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
@@ -962,8 +962,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 
     debug("build hook for '%s' finished", worker.store.printStorePath(drvPath));
 
-    buildResult.timesBuilt++;
-    buildResult.stopTime = time(nullptr);
+    buildResult.timings.timesBuilt++;
+    buildResult.timings.stopTime = time(nullptr);
 
     /* Close the read side of the logger pipe. */
     builderOut.close();
@@ -1178,7 +1178,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
 
             DerivationBuilderParams params{
                 .drvPath = drvPath,
-                .buildResult = buildResult,
+                .timings = buildResult.timings,
                 .drv = *drv,
                 .drvOptions = drvOptions,
                 .inputPaths = inputPaths,

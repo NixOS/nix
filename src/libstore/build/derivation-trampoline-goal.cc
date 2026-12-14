@@ -247,7 +247,7 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
        the build (e.g. its start time and CPU time) from the one that built the most.
        (Others may not have built anything, e.g. if their output was already valid.) */
     auto mostBuilt = *std::ranges::max_element(
-        concreteDrvGoals, {}, [](const GoalPtr & goal) { return goal->buildResult.timesBuilt; });
+        concreteDrvGoals, {}, [](const GoalPtr & goal) { return goal->buildResult.timings.timesBuilt; });
     BuildResult result = mostBuilt->buildResult;
     result.inner = BuildResult::Success{
         .status = std::ranges::min(statuses, compareSuccesses),

@@ -311,11 +311,11 @@ BuildResult WorkerProto::Serialise<BuildResult>::read(const StoreDirConfig & sto
     conn.from >> errorMsg;
 
     if (conn.version >= WorkerProto::Version{.number = {1, 29}}) {
-        conn.from >> res.timesBuilt >> isNonDeterministic >> res.startTime >> res.stopTime;
+        conn.from >> res.timings.timesBuilt >> isNonDeterministic >> res.timings.startTime >> res.timings.stopTime;
     }
     if (conn.version >= WorkerProto::Version{.number = {1, 37}}) {
-        res.cpuUser = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
-        res.cpuSystem = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
+        res.timings.cpuUser = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
+        res.timings.cpuSystem = WorkerProto::Serialise<std::optional<std::chrono::microseconds>>::read(store, conn);
     }
 
     if (conn.version.features.contains(WorkerProto::featureRealisationWithPath)) {
@@ -362,11 +362,11 @@ void WorkerProto::Serialise<BuildResult>::write(
     auto common = [&](std::string_view errorMsg, bool isNonDeterministic, const auto & builtOutputs) {
         conn.to << errorMsg;
         if (conn.version >= WorkerProto::Version{.number = {1, 29}}) {
-            conn.to << res.timesBuilt << isNonDeterministic << res.startTime << res.stopTime;
+            conn.to << res.timings.timesBuilt << isNonDeterministic << res.timings.startTime << res.timings.stopTime;
         }
         if (conn.version >= WorkerProto::Version{.number = {1, 37}}) {
-            WorkerProto::write(store, conn, res.cpuUser);
-            WorkerProto::write(store, conn, res.cpuSystem);
+            WorkerProto::write(store, conn, res.timings.cpuUser);
+            WorkerProto::write(store, conn, res.timings.cpuSystem);
         }
 
         if (conn.version.features.contains(WorkerProto::featureRealisationWithPath)) {

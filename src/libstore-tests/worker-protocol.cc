@@ -385,9 +385,11 @@ VERSIONED_READ_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
@@ -408,9 +410,11 @@ VERSIONED_READ_CHARACTERIZATION_TEST(
                             },
                         },
                 }},
-                .timesBuilt = 1,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
         };
         t;
@@ -441,9 +445,11 @@ VERSIONED_READ_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
@@ -464,11 +470,13 @@ VERSIONED_READ_CHARACTERIZATION_TEST(
                             },
                         },
                 }},
-                .timesBuilt = 1,
-                .startTime = 30,
-                .stopTime = 50,
-                .cpuUser = std::chrono::microseconds(500s),
-                .cpuSystem = std::chrono::microseconds(604s),
+                .timings{
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                    .cpuUser = std::chrono::microseconds(500s),
+                    .cpuSystem = std::chrono::microseconds(604s),
+                },
             },
         };
         t;
@@ -499,9 +507,11 @@ VERSIONED_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
@@ -522,11 +532,13 @@ VERSIONED_CHARACTERIZATION_TEST(
                             },
                         },
                 }},
-                .timesBuilt = 1,
-                .startTime = 30,
-                .stopTime = 50,
-                .cpuUser = std::chrono::microseconds(500s),
-                .cpuSystem = std::chrono::microseconds(604s),
+                .timings{
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                    .cpuUser = std::chrono::microseconds(500s),
+                    .cpuSystem = std::chrono::microseconds(604s),
+                },
             },
         };
         t;
@@ -563,9 +575,11 @@ VERSIONED_CHARACTERIZATION_TEST(
                         .msg = HintFmt("no idea why"),
                         .isNonDeterministic = true,
                     }}},
-                    .timesBuilt = 3,
-                    .startTime = 30,
-                    .stopTime = 50,
+                    .timings{
+                        .timesBuilt = 3,
+                        .startTime = 30,
+                        .stopTime = 50,
+                    },
                 },
                 /* .path = */
                 DerivedPath::Built{
@@ -1063,9 +1077,11 @@ VERSIONED_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
@@ -1086,9 +1102,11 @@ VERSIONED_CHARACTERIZATION_TEST(
                             },
                         },
                 }},
-                .timesBuilt = 1,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
         };
         t;

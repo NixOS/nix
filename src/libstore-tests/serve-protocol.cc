@@ -177,16 +177,20 @@ VERSIONED_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
                     .status = BuildResult::Success::Built,
                 }},
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
         };
         t;
@@ -216,9 +220,11 @@ VERSIONED_READ_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
@@ -239,15 +245,19 @@ VERSIONED_READ_CHARACTERIZATION_TEST(
                             },
                         },
                 }},
-                .timesBuilt = 1,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
 #if 0
                 // These fields are not yet serialized.
                 // FIXME Include in next version of protocol or document
                 // why they are skipped.
-                .cpuUser = std::chrono::milliseconds(500s),
-                .cpuSystem = std::chrono::milliseconds(604s),
+                .timings{
+                    .cpuUser = std::chrono::milliseconds(500s),
+                    .cpuSystem = std::chrono::milliseconds(604s),
+                },
 #endif
             },
         };
@@ -275,9 +285,11 @@ VERSIONED_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
@@ -298,15 +310,19 @@ VERSIONED_CHARACTERIZATION_TEST(
                             },
                         },
                 }},
-                .timesBuilt = 1,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
 #if 0
                 // These fields are not yet serialized.
                 // FIXME Include in next version of protocol or document
                 // why they are skipped.
-                .cpuUser = std::chrono::milliseconds(500s),
-                .cpuSystem = std::chrono::milliseconds(604s),
+                .timings{
+                    .cpuUser = std::chrono::milliseconds(500s),
+                    .cpuSystem = std::chrono::milliseconds(604s),
+                },
 #endif
             },
         };
@@ -630,9 +646,11 @@ VERSIONED_CHARACTERIZATION_TEST(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = true,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
             BuildResult{
                 .inner{BuildResult::Success{
@@ -653,9 +671,11 @@ VERSIONED_CHARACTERIZATION_TEST(
                             },
                         },
                 }},
-                .timesBuilt = 1,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 1,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
         };
         t;
