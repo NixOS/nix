@@ -102,17 +102,17 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 DrvOutput id{drvPath, wantedOutput};
                 auto g = worker.makeDrvOutputSubstitutionGoal(id);
                 substGoals.push_back(g);
-                co_await await(Goals{g});
+                auto nrFailed = co_await await(Goals{g});
 
                 if (nrFailed == 0) {
                     assert(g->outputInfo);
                     auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath));
                     substGoals.push_back(pathGoal);
-                    co_await await(Goals{pathGoal});
+                    bool pathFailed = co_await await(Goals{pathGoal}) > 0;
 
                     trace("output path substituted");
 
-                    if (nrFailed > 0)
+                    if (pathFailed)
                         debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
                 }
             } else {
@@ -146,8 +146,6 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 worker.store.printStorePath(drvPath)));
         }
 
-        nrFailed = 0;
-
         checkResult = checkPathValidity();
 
         bool allValid = checkResult && checkResult->second == PathStatus::Valid;
@@ -170,7 +168,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         auto resolutionGoal = worker.makeDerivationResolutionGoal(drvPath, drv, buildMode);
         /* We'll handle the error below. */
         resolutionGoal->preserveFailure = true;
-        co_await await({resolutionGoal});
+        auto nrFailed = co_await await({resolutionGoal});
 
         if (nrFailed != 0) {
             auto * failure = resolutionGoal->buildResult->tryGetFailure();
@@ -290,7 +288,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 worker.makeGoal(DerivedPath::fromSingle(*origin), buildMode == bmRepair ? bmRepair : bmNormal));
         }
 
-        co_await await(std::move(waitees));
+        auto nrFailed = co_await await(std::move(waitees));
 
         /* Counted as elsewhere: inputs that were cancelled because
            another one failed first do not count. */
@@ -462,7 +460,7 @@ Goal::Co<BuildResult> DerivationGoal::repairClosure()
             bmRepair));
 
     bool haveWaitees = !waitees.empty();
-    co_await await(std::move(waitees));
+    auto nrFailed = co_await await(std::move(waitees));
 
     if (haveWaitees) {
         trace("closure repaired");

@@ -227,15 +227,17 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
         throw boost::system::system_error(asio::error::operation_aborted);
 }
 
-Goal::Co<void> Goal::await(Goals waitees)
+Goal::Co<size_t> Goal::await(Goals waitees)
 {
     co_await join(waitees, worker.settings.keepGoing);
 
+    size_t nrFailed = 0;
     for (auto & w : waitees) {
         /* A waitee that was cancelled never finished. */
         if (w->buildResult && w->buildResult->tryGetFailure())
             ++nrFailed;
     }
+    co_return nrFailed;
 }
 
 Goal::Co<void> Goal::waitForAWhile()

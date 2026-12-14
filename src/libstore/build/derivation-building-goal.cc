@@ -475,7 +475,7 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
     return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
 }
 
-Goal::Co<void> DerivationBuildingGoal::realiseInputs()
+Goal::Co<size_t> DerivationBuildingGoal::realiseInputs()
 {
     Goals waitees;
 
@@ -503,16 +503,18 @@ Goal::Co<void> DerivationBuildingGoal::realiseInputs()
         waitees.push_back(upcast_goal(worker.makePathSubstitutionGoal(i)));
     }
 
-    co_await await(std::move(waitees));
+    auto nrFailed = co_await await(std::move(waitees));
 
     trace("all inputs realised");
+
+    co_return nrFailed;
 }
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
 Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(BuildTimings & timings)
 {
-    co_await realiseInputs();
+    auto nrFailed = co_await realiseInputs();
 
     if (nrFailed != 0) {
         co_return dependenciesFailed(worker.store, drvPath, *drv, nrFailed);

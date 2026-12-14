@@ -132,11 +132,6 @@ public:
     Worker & worker;
 
     /**
-     * Number of goals we are/were waiting for that have failed.
-     */
-    size_t nrFailed = 0;
-
-    /**
      * Name of this goal for debugging purposes.
      */
     std::string name;
@@ -221,10 +216,13 @@ protected:
      *   In the latter case, other waitees will be cancelled.
      * - Otherwise until goals complete (successfully or with failures).
      *
+     * Returns how many of the waitees failed. (Waitees that were
+     * cancelled, not having finished, do not count.)
+     *
      * If any goal throws an exception, we'll receive it and are expected to propagate it up
      * the awaitable chain to the top level.
      */
-    Co<void> await(Goals waitees);
+    Co<size_t> await(Goals waitees);
 
     /**
      * Awaiting on the resulting coroutine yields the goal for several seconds.
