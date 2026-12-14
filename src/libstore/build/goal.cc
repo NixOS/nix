@@ -176,51 +176,41 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
 
     auto ex = co_await asio::this_coro::executor;
 
-    std::list<asio::cancellation_signal> cancelSignal;
-    size_t pending = goals.size();
-    std::exception_ptr error;
+    /* Join each goal, telling whether it failed in a way that should stop
+       the others: a mere lack of substituters is not that kind of
+       failure. */
+    auto ops = std::ranges::views::transform(
+                   goals,
+                   [&ex](const GoalPtr & goal) {
+                       return asio::co_spawn(
+                           ex,
+                           [](GoalPtr goal) -> Co<bool> {
+                               co_await join(goal);
+                               auto * failure = goal->buildResult ? goal->buildResult->tryGetFailure() : nullptr;
+                               co_return failure && failure->status != BuildResult::Failure::NoSubstituters;
+                           }(goal),
+                           asio::deferred);
+                   })
+               | std::ranges::to<std::vector>();
 
-    co_await asio::async_initiate<decltype(asio::use_awaitable), void()>(
-        [&](auto handler) {
-            auto done = std::make_shared<decltype(handler)>(std::move(handler));
+    /* Without --keep-going, cancel all the other goals on the first such
+       failure, or error. Being merely cancelled is not an error: a
+       user-level interruption is terminal, whereas this is not. (Our own
+       cancellation is passed on to all the goals by the group.) */
+    auto [order, errors, failed] = co_await asio::make_parallel_group(std::move(ops))
+                                       .async_wait(
+                                           [keepGoing](std::exception_ptr ex, bool failed) {
+                                               bool realError = ex && !isCancellationException(ex);
+                                               return !keepGoing && (realError || failed)
+                                                          ? asio::cancellation_type::terminal
+                                                          : asio::cancellation_type::none;
+                                           },
+                                           asio::use_awaitable);
 
-            /* Cancel all waitees if we are cancelled. */
-            if (auto slot = asio::get_associated_cancellation_slot(*done); slot.is_connected())
-                slot.assign([&cancelSignal](asio::cancellation_type ct) {
-                    for (auto & s : cancelSignal)
-                        s.emit(ct);
-                });
-
-            for (auto & goal : goals) {
-                auto & stop = cancelSignal.emplace_back();
-                asio::co_spawn(
-                    ex,
-                    join(goal),
-                    asio::bind_cancellation_slot(
-                        stop.slot(), [goal, &cancelSignal, &pending, &error, keepGoing, done](std::exception_ptr ex) {
-                            /* Do nothing if we are just cancelled. A user-level interruption
-                               is terminal, whereas this is not. This is only really needed
-                               for --no-keep-going when awaiting multiple goals. */
-                            bool realError = ex && !isCancellationException(ex);
-                            if (realError && !error)
-                                error = ex;
-                            /* Without --keep-going, we cancel all other goals on first error.
-                               A mere lack of substituters is not that kind of failure. */
-                            auto * failure = goal->buildResult ? goal->buildResult->tryGetFailure() : nullptr;
-                            bool failed = failure && failure->status != BuildResult::Failure::NoSubstituters;
-                            if (!keepGoing && (realError || failed))
-                                for (auto & s : cancelSignal)
-                                    s.emit(asio::cancellation_type::terminal);
-                            /* The last completion handler will complete the whole async op. */
-                            if (--pending == 0)
-                                (*done)();
-                        }));
-            }
-        },
-        asio::use_awaitable);
-
-    if (error)
-        rethrowExceptionCopy(error);
+    /* The first error, in the order the goals completed. */
+    for (auto i : order)
+        if (auto & error = errors[i]; error && !isCancellationException(error))
+            rethrowExceptionCopy(error);
 
     auto cs = co_await asio::this_coro::cancellation_state;
     if (cs.cancelled() != asio::cancellation_type::none)
