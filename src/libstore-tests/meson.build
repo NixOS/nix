@@ -33,6 +33,7 @@ subdir('nix-meson-build-support/common')
 fuzz_dependencies = deps_private + deps_private_no_pkgconfig
 
 sources = files(
+  'build-log.cc',
   'build-result.cc',
   'buildenv.cc',
   'common-protocol.cc',
