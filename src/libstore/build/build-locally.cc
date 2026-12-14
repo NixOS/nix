@@ -33,7 +33,7 @@ namespace nix {
  * builder, and with it the build process, is gone, so the caller may
  * release the output locks.
  */
-static Goal::Co<BuildResult::Success> runBuilder(
+Goal::Co<BuildResult::Success> buildLocally(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -41,7 +41,7 @@ static Goal::Co<BuildResult::Success> runBuilder(
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
-    std::map<std::string, InitialOutput> & initialOutputs,
+    const std::map<std::string, InitialOutput> & initialOutputs,
     const DerivationOptions<StorePath> & drvOptions)
 {
     auto & worker = goal.worker;
@@ -238,48 +238,6 @@ static Goal::Co<BuildResult::Success> runBuilder(
         .status = BuildResult::Success::Built,
         .builtOutputs = std::move(builtOutputs),
     };
-}
-
-Goal::Co<LocalBuildOutcome> buildLocally(
-    Goal & goal,
-    const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
-    BuildMode buildMode,
-    BuildTimings & timings,
-    LocalBuildCapability localBuildCap,
-    const StorePathSet & inputPaths,
-    std::map<std::string, InitialOutput> & initialOutputs,
-    const DerivationOptions<StorePath> & drvOptions,
-    PathLocks & outputLocks,
-    std::optional<AsyncSemaphore::Handle> & buildSlot)
-{
-    auto & worker = goal.worker;
-
-    if (!buildSlot)
-        buildSlot = worker.buildSemaphore.tryAcquire();
-    if (!buildSlot) {
-        if (worker.settings.maxBuildJobs == 0U) {
-            if (Machine::parseConfig({nix::settings.thisSystem}, worker.settings.builders).empty())
-                throw Error(
-                    "Unable to start any build; either increase '--max-jobs' or enable remote builds.\n"
-                    "\n"
-                    "For more information run 'man nix.conf' and search for '/machines'.");
-            else
-                throw Error(
-                    "Unable to start any build; remote machines may not have all required system features.\n"
-                    "\n"
-                    "For more information run 'man nix.conf' and search for '/machines'.");
-        }
-        outputLocks.unlock();
-        /* Wait for a slot to open up, then start over so that a build
-           hook gets another chance before we build locally. We keep
-           the slot while retrying. */
-        buildSlot = co_await worker.buildSemaphore.asyncAcquire();
-        co_return NeedsSlot{};
-    }
-
-    co_return co_await runBuilder(
-        goal, drvPath, drv, buildMode, timings, std::move(localBuildCap), inputPaths, initialOutputs, drvOptions);
 }
 
 } // namespace nix

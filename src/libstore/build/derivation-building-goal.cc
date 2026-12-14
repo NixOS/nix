@@ -535,10 +535,6 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         return outputs;
     }();
 
-    /* The current status of the outputs, as of when they were last
-       checked (see `acquireResources`). */
-    std::map<std::string, InitialOutput> initialOutputs;
-
     auto localBuildResult = [&]() -> std::variant<LocalBuildCapability, LocalBuildRejection> {
         bool maxJobsZero = worker.settings.maxBuildJobs.get() == 0;
 
@@ -588,7 +584,18 @@ static Goal::Co<BuildResult::Success> tryToBuild(
             goal.addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
     });
 
-    auto acquireResources = [&](PathLocks & outputLocks) -> Goal::Co<std::optional<BuildResult::Success>> {
+    /* The outputs, once we hold their locks. */
+    struct Locked
+    {
+        PathLocks outputLocks;
+        /* Their status, as checked once locked. */
+        std::map<std::string, InitialOutput> outputs;
+    };
+
+    /* Lock the outputs, and check them again: either they turn out to be
+       valid already, or we have them to build. */
+    auto lockOutputs = [&]() -> Goal::Co<std::variant<BuildResult::Success, Locked>> {
+        PathLocks outputLocks;
         goal.trace("trying to build");
 
         /**
@@ -643,22 +650,22 @@ static Goal::Co<BuildResult::Success> tryToBuild(
            omitted, but that would be less efficient.)  Note that since we
            now hold the locks on the output paths, no other process can
            build this derivation, so no further checks are necessary. */
-        initialOutputs = type(*drv).isImpure() ? impureOutputs : checkOutputs(worker, drvPath, *drv, buildMode);
+        auto outputs = type(*drv).isImpure() ? impureOutputs : checkOutputs(worker, drvPath, *drv, buildMode);
 
-        if (buildMode != bmCheck && allValid(initialOutputs)) {
+        if (buildMode != bmCheck && allValid(outputs)) {
             debug("skipping build of derivation '%s', someone beat us to it", worker.store.printStorePath(drvPath));
             outputLocks.setDeletion(true);
             outputLocks.unlock();
             co_return BuildResult::Success{
                 .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = validOutputs(drvPath, initialOutputs),
+                .builtOutputs = validOutputs(drvPath, outputs),
             };
         }
 
         /* If any of the outputs already exist but are not valid, delete
            them. */
         if (auto * localStore = dynamic_cast<LocalFSStore *>(&worker.store)) {
-            for (auto & [_, status] : initialOutputs) {
+            for (auto & [_, status] : outputs) {
                 if (!status.known || status.known->isValid())
                     continue;
                 auto storePath = status.known->path;
@@ -667,7 +674,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
             }
         }
 
-        co_return std::nullopt;
+        co_return Locked{std::move(outputLocks), std::move(outputs)};
     };
 
     /* What is left to do once either the hook or a local build has
@@ -707,104 +714,83 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         co_return success;
     };
 
-    auto tryHookLoop = [&]() -> Goal::Co<std::optional<BuildResult::Success>> {
-        /* Created when the hook first postpones, and lives until it
-           accepts or declines. */
-        std::unique_ptr<Activity> act;
+    auto * localBuildCap = std::get_if<LocalBuildCapability>(&localBuildResult);
 
-        while (true) {
-            PathLocks outputLocks;
-            if (auto alreadyValid = co_await acquireResources(outputLocks))
-                co_return std::move(*alreadyValid);
+    /* Created when the hook first postpones, and lives until it accepts
+       or declines. */
+    std::unique_ptr<Activity> waitingForMachine;
 
+    while (true) {
+        auto lockedOrValid = co_await lockOutputs();
+        if (auto * alreadyValid = std::get_if<BuildResult::Success>(&lockedOrValid))
+            co_return std::move(*alreadyValid);
+        auto & [outputLocks, outputs] = std::get<Locked>(lockedOrValid);
+
+        /* Check and repair modes operate on the state of this store
+           specifically, so they must always build locally. Otherwise
+           remote builds are preferred, unless the derivation prefers a
+           local one and we can do that: they tend to be faster and
+           preserve local resources for other tasks. */
+        if (buildMode == bmNormal && !(localBuildCap && drvOptions.preferLocalBuild)) {
             switch (
                 tryBuildHook(worker, drvPath, drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
             case rpAccept: {
                 /* Yes, it has started doing so.  Wait until we get
                    EOF from the hook. The local build slot, if any, is
                    not needed for a remote build. */
+                waitingForMachine.reset();
                 buildSlot.reset();
-                auto outcome =
-                    co_await buildWithHook(goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs);
-                co_return co_await finishBuilt(outputLocks, std::move(outcome));
+                auto built = co_await buildWithHook(goal, drvPath, drv, buildMode, timings, inputPaths, outputs);
+                co_return co_await finishBuilt(outputLocks, std::move(built));
             }
-            case rpDecline:
-                // We should do it ourselves.
-                co_return std::nullopt;
             case rpPostpone:
                 /* Not now; wait until at least one child finishes or
                    the wake-up timeout expires. */
-                if (!act)
-                    act = std::make_unique<Activity>(
+                if (!waitingForMachine)
+                    waitingForMachine = std::make_unique<Activity>(
                         *logger,
                         lvlWarn,
                         actBuildWaiting,
                         fmt("waiting for a machine to build '%s'", Magenta(worker.store.printStorePath(drvPath))));
+                outputLocks.unlock();
+                co_await goal.waitForAWhile();
+                continue;
+            case rpDecline:
+                // We should do it ourselves.
+                waitingForMachine.reset();
                 break;
             }
-
-            outputLocks.unlock();
-            co_await goal.waitForAWhile();
-        }
-    };
-
-    auto tryBuildLocally = [&]() -> Goal::Co<std::optional<LocalBuildOutcome>> {
-        if (auto * cap = std::get_if<LocalBuildCapability>(&localBuildResult)) {
-            PathLocks outputLocks;
-            if (auto alreadyValid = co_await acquireResources(outputLocks))
-                co_return std::move(*alreadyValid);
-
-            auto local = co_await buildLocally(
-                goal,
-                drvPath,
-                drv,
-                buildMode,
-                timings,
-                *cap,
-                inputPaths,
-                initialOutputs,
-                drvOptions,
-                outputLocks,
-                buildSlot);
-            if (auto * outcome = std::get_if<BuildResult::Success>(&local))
-                co_return co_await finishBuilt(outputLocks, std::move(*outcome));
-            co_return local;
         }
 
-        co_return std::nullopt;
-    };
+        if (!localBuildCap)
+            throw reject(std::get<LocalBuildRejection>(localBuildResult), worker.store.printStorePath(drvPath));
 
-    while (true) {
-        std::optional<LocalBuildOutcome> local;
-
-        if (buildMode != bmNormal) {
-            // Check and repair modes operate on the state of this store specifically,
-            // so they must always build locally.
-            local = co_await tryBuildLocally();
-        } else if (drvOptions.preferLocalBuild) {
-            // Local is preferred, so try it first. If it's not available, fall back to the hook.
-            local = co_await tryBuildLocally();
-            if (!local)
-                if (auto result = co_await tryHookLoop())
-                    co_return std::move(*result);
-        } else {
-            // Default preference is a remote build: they tend to be faster and preserve local
-            // resources for other tasks. Fall back to local if no remote is available.
-            if (auto result = co_await tryHookLoop())
-                co_return std::move(*result);
-            local = co_await tryBuildLocally();
+        if (!buildSlot)
+            buildSlot = worker.buildSemaphore.tryAcquire();
+        if (buildSlot) {
+            auto built = co_await buildLocally(
+                goal, drvPath, drv, buildMode, timings, *localBuildCap, inputPaths, outputs, drvOptions);
+            co_return co_await finishBuilt(outputLocks, std::move(built));
         }
 
-        if (!local)
-            break;
-        if (auto * result = std::get_if<BuildResult::Success>(&*local))
-            co_return std::move(*result);
+        if (worker.settings.maxBuildJobs == 0U) {
+            if (Machine::parseConfig({nix::settings.thisSystem}, worker.settings.builders).empty())
+                throw Error(
+                    "Unable to start any build; either increase '--max-jobs' or enable remote builds.\n"
+                    "\n"
+                    "For more information run 'man nix.conf' and search for '/machines'.");
+            else
+                throw Error(
+                    "Unable to start any build; remote machines may not have all required system features.\n"
+                    "\n"
+                    "For more information run 'man nix.conf' and search for '/machines'.");
+        }
+        /* Wait for a slot to open up, then start over so that a build
+           hook gets another chance before we build locally. We keep
+           the slot while retrying. */
+        outputLocks.unlock();
+        buildSlot = co_await worker.buildSemaphore.asyncAcquire();
     }
-
-    std::string storePath = worker.store.printStorePath(drvPath);
-    auto * rejection = std::get_if<LocalBuildRejection>(&localBuildResult);
-    assert(rejection);
-    throw reject(*rejection, storePath);
 }
 
 BuildError fixupBuilderFailureErrorMessage(
