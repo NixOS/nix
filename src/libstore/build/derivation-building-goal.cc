@@ -52,14 +52,6 @@ static Goal::Co<BuildResult::Success> tryToBuild(
     BuildMode buildMode,
     BuildTimings & timings);
 
-/**
- * Wrappers around the corresponding Store methods that first consult the
- * derivation.  This is currently needed because when there is no drv file
- * there also is no DB entry.
- */
-static std::map<std::string, std::optional<StorePath>>
-queryPartialDerivationOutputMap(Worker & worker, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
-
 DerivationBuildingGoal::DerivationBuildingGoal(
     const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode)
     : Goal(worker, init())
@@ -522,31 +514,30 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         }
     }();
 
+    /* The outputs of an impure derivation get fresh random paths, chosen
+       once, which are never valid beforehand. */
+    const auto impureOutputs = [&] {
+        std::map<std::string, InitialOutput> outputs;
+        if (type(*drv).isImpure())
+            /* TODO we might want to also allow randomizing the paths
+               for regular CA derivations, e.g. for sake of checking
+               determinism. */
+            for (auto & [outputName, _] : drv->outputs)
+                outputs.insert_or_assign(
+                    outputName,
+                    InitialOutput{
+                        .known =
+                            InitialOutputStatus{
+                                .path = StorePath::random(outputPathName(drv->name, outputName)),
+                                .status = PathStatus::Absent,
+                            },
+                    });
+        return outputs;
+    }();
+
+    /* The current status of the outputs, as of when they were last
+       checked (see `acquireResources`). */
     std::map<std::string, InitialOutput> initialOutputs;
-
-    /* Recheck at this point. In particular, whereas before we were
-       given this information by the downstream goal, that cannot happen
-       anymore if the downstream goal only cares about one output, but
-       we care about all outputs. */
-    for (auto & [outputName, _] : drv->outputs) {
-        InitialOutput v;
-
-        /* TODO we might want to also allow randomizing the paths
-           for regular CA derivations, e.g. for sake of checking
-           determinism. */
-        if (type(*drv).isImpure()) {
-            v.known = InitialOutputStatus{
-                .path = StorePath::random(outputPathName(drv->name, outputName)),
-                .status = PathStatus::Absent,
-            };
-        }
-
-        initialOutputs.insert({
-            outputName,
-            std::move(v),
-        });
-    }
-    checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs);
 
     auto localBuildResult = [&]() -> std::variant<LocalBuildCapability, LocalBuildRejection> {
         bool maxJobsZero = worker.settings.maxBuildJobs.get() == 0;
@@ -652,15 +643,15 @@ static Goal::Co<BuildResult::Success> tryToBuild(
            omitted, but that would be less efficient.)  Note that since we
            now hold the locks on the output paths, no other process can
            build this derivation, so no further checks are necessary. */
-        auto [allValid, validOutputs] = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs);
+        initialOutputs = type(*drv).isImpure() ? impureOutputs : checkOutputs(worker, drvPath, *drv, buildMode);
 
-        if (buildMode != bmCheck && allValid) {
+        if (buildMode != bmCheck && allValid(initialOutputs)) {
             debug("skipping build of derivation '%s', someone beat us to it", worker.store.printStorePath(drvPath));
             outputLocks.setDeletion(true);
             outputLocks.unlock();
             co_return BuildResult::Success{
                 .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = std::move(validOutputs),
+                .builtOutputs = validOutputs(drvPath, initialOutputs),
             };
         }
 
@@ -692,7 +683,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
         for (auto & [_, output] : buildMode == bmCheck
-                                      ? checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second
+                                      ? validOutputs(drvPath, checkOutputs(worker, drvPath, *drv, buildMode))
                                       : success.builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
@@ -907,91 +898,42 @@ BuildError logLimitExceeded(Goal & goal)
         worker.settings.maxLogSize);
 }
 
-static std::map<std::string, std::optional<StorePath>>
-queryPartialDerivationOutputMap(Worker & worker, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
+std::map<std::string, InitialOutput>
+checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
-    assert(!type(*drv).isImpure());
-
-    for (auto * drvStore : {&worker.evalStore, &worker.store})
-        if (drvStore->isValidPath(drvPath))
-            return worker.store.queryPartialDerivationOutputMap(drvPath, drvStore);
-
-    /* In-memory derivation will naturally fall back on this case, where
-       we do best-effort with static information. */
-    std::map<std::string, std::optional<StorePath>> res;
-    for (auto & [name, output] : drv->outputs)
-        res.insert_or_assign(name, output.path(worker.store, drv->name, name));
-    return res;
+    std::map<std::string, InitialOutput> outputs;
+    for (auto & [outputName, _] : drv.outputs) {
+        auto checked = checkOutput(worker, drvPath, drv, outputName, buildMode);
+        outputs.insert_or_assign(
+            outputName,
+            InitialOutput{
+                .known = checked ? std::optional{InitialOutputStatus{
+                                       .path = checked->first.outPath,
+                                       .status = checked->second,
+                                   }}
+                                 : std::nullopt,
+            });
+    }
+    return outputs;
 }
 
-std::pair<bool, SingleDrvOutputs> checkPathValidity(
-    Worker & worker,
-    const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
-    BuildMode buildMode,
-    std::map<std::string, InitialOutput> & initialOutputs)
+bool allValid(const std::map<std::string, InitialOutput> & outputs)
 {
-    if (type(*drv).isImpure())
-        return {false, {}};
+    return std::ranges::all_of(
+        outputs, [](auto & output) { return output.second.known && output.second.known->isValid(); });
+}
 
-    bool checkHash = buildMode == bmRepair;
-    SingleDrvOutputs validOutputs;
-
-    for (auto & i : queryPartialDerivationOutputMap(worker, drvPath, drv)) {
-        auto initialOutput = get(initialOutputs, i.first);
-        if (!initialOutput)
-            // this is an invalid output, gets caught with (!wantedOutputsLeft.empty())
-            continue;
-        auto & info = *initialOutput;
-        if (i.second) {
-            auto outputPath = *i.second;
-            info.known = {
-                .path = outputPath,
-                .status = !worker.store.isValidPath(outputPath)               ? PathStatus::Absent
-                          : !checkHash || worker.pathContentsGood(outputPath) ? PathStatus::Valid
-                                                                              : PathStatus::Corrupt,
-            };
-        }
-        auto drvOutput = DrvOutput{drvPath, i.first};
-        if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations)) {
-            if (auto real = worker.store.queryRealisation(drvOutput)) {
-                info.known = {
-                    .path = real->outPath,
-                    .status = worker.store.isValidPath(real->outPath) ? PathStatus::Valid : PathStatus::Absent,
-                };
-            } else if (info.known && info.known->isValid()) {
-                // We know the output because it's a static output of the
-                // derivation, and the output path is valid, but we don't have
-                // its realisation stored (probably because it has been built
-                // without the `ca-derivations` experimental flag).
-                worker.store.registerDrvOutput(
-                    Realisation{
-                        .id = drvOutput,
-                        .value =
-                            {
-                                .outPath = info.known->path,
-                            },
-                    },
-                    NoCheckSigs);
-            }
-        }
-        if (info.known && info.known->isValid())
-            validOutputs.emplace(
-                i.first,
+SingleDrvOutputs validOutputs(const StorePath & drvPath, const std::map<std::string, InitialOutput> & outputs)
+{
+    SingleDrvOutputs res;
+    for (auto & [outputName, output] : outputs)
+        if (output.known && output.known->isValid())
+            res.emplace(
+                outputName,
                 UnkeyedRealisation{
-                    .outPath = info.known->path,
+                    .outPath = output.known->path,
                 });
-    }
-
-    bool allValid = true;
-    for (auto & [_, status] : initialOutputs) {
-        if (!status.known || !status.known->isValid()) {
-            allValid = false;
-            break;
-        }
-    }
-
-    return {allValid, validOutputs};
+    return res;
 }
 
 } // namespace nix
