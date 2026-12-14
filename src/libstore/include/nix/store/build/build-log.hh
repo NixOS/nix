@@ -3,6 +3,7 @@
 
 #include "nix/util/logging.hh"
 #include "nix/util/serialise.hh"
+#include "nix/util/fun.hh"
 
 #include <list>
 #include <map>
@@ -11,29 +12,59 @@
 namespace nix {
 
 /**
+ * Splits what it is given into lines, handing each to `onLine`. As on a
+ * terminal, a '\r' that is not followed by '\n' returns to the start of
+ * the line.
+ */
+struct LineSink : Sink
+{
+    LineSink(fun<void(std::string_view line)> onLine);
+
+    ~LineSink() override;
+
+    void operator()(std::string_view data) override;
+
+    /**
+     * Hand over what there is of an unterminated last line, if anything.
+     * Call this when the output has ended.
+     */
+    void flush();
+
+    /**
+     * Check if there's an incomplete line buffered.
+     */
+    bool hasPartialLine() const
+    {
+        return !line.empty();
+    }
+
+private:
+    fun<void(std::string_view line)> onLine;
+    std::string line;
+    size_t pos = 0;         // to handle carriage return
+    bool pendingCR = false; // defer '\r' so "\r\n" is treated as a line terminator
+};
+
+/**
  * @brief Line buffering and log tracking for build output.
  *
  * This class handles:
  * - Owning the build Activity for logging
- * - Buffering partial lines (handling \\r and \\n)
+ * - Splitting the output into lines, as a `LineSink`
  * - Maintaining a tail of recent log lines (for error messages)
  * - Processing JSON log messages via handleJSONLogMessage
  *
  * Implements Sink so it can be used as a data destination.
  * I/O is handled separately by the caller.
  */
-struct BuildLog : Sink
+struct BuildLog : LineSink
 {
 private:
     size_t maxTailLines;
 
     std::list<std::string> logTail;
-    std::string currentLogLine;
-    size_t currentLogLinePos = 0; // to handle carriage return
 
-    bool pendingCR = false; // defer '\r' so "\r\n" is treated as a line terminator
-
-    void flushLine();
+    void onLine(std::string_view line);
 
 public:
     /**
@@ -52,18 +83,7 @@ public:
      */
     BuildLog(size_t maxTailLines, std::unique_ptr<Activity> act);
 
-    /**
-     * Process output data from child process.
-     * Handles JSON log messages and emits regular lines to activity.
-     * @param data Raw output data from child
-     */
-    void operator()(std::string_view data) override;
-
-    /**
-     * Flush any remaining partial line.
-     * Call this when the child process exits.
-     */
-    void flush();
+    ~BuildLog() override;
 
     /**
      * Get the most recent log lines.
@@ -72,14 +92,6 @@ public:
     const std::list<std::string> & getTail() const
     {
         return logTail;
-    }
-
-    /**
-     * Check if there's an incomplete line buffered.
-     */
-    bool hasPartialLine() const
-    {
-        return !currentLogLine.empty();
     }
 };
 
