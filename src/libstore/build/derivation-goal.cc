@@ -61,6 +61,19 @@ static UnkeyedRealisation assertPathValidity(
 static Goal::Co<UnkeyedRealisation>
 repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
 
+/**
+ * Make the wanted output valid without building it, if it can be: it
+ * may be valid already, or be substituted. Returns how it came to be
+ * valid, with its realisation, or nothing if it is to be built.
+ */
+static Goal::Co<std::optional<std::pair<BuildResult::Success::Status, UnkeyedRealisation>>> substitute(
+    Goal & goal,
+    const StorePath & drvPath,
+    const Derivation & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode,
+    const DerivationOptions<SingleDerivedPath> & drvOptions);
+
 Goal::Co<BuildResult>
 DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
@@ -137,90 +150,13 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
     if (type(*drv).isImpure()) {
         experimentalFeatureSettings.require(Xp::ImpureDerivations);
     } else {
-        /* Check what outputs paths are not already valid. */
-        auto checkResult = checkOutput(worker, drvPath, *drv, wantedOutput, buildMode);
-
-        /* If they are all valid, then we're done. */
-        if (checkResult && checkResult->second == PathStatus::Valid && buildMode == bmNormal) {
-            co_return success(BuildResult::Success::AlreadyValid, checkResult->first);
+        try {
+            if (auto valid = co_await substitute(*this, drvPath, *drv, wantedOutput, buildMode, drvOptions))
+                co_return success(valid->first, valid->second);
+        } catch (BuildError & e) {
+            noteFailure(e);
+            throw;
         }
-
-        Goals waitees;
-
-        /* The substitution goals we waited for, kept to tell afterwards
-           whether any failure of theirs was more than a lack of
-           substituters. */
-        Goals substGoals;
-
-        /* We are first going to try to create the invalid output paths
-           through substitutes.  If that doesn't work, we'll build
-           them. */
-        if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings)) {
-            if (!checkResult) {
-                DrvOutput id{drvPath, wantedOutput};
-                auto g = worker.makeBuildTraceEntrySubstitutionGoal(id);
-                substGoals.push_back(g);
-                auto nrFailed = co_await await(Goals{g});
-
-                if (nrFailed == 0) {
-                    assert(g->outputInfo);
-                    auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(g->outputInfo->outPath));
-                    substGoals.push_back(pathGoal);
-                    bool pathFailed = co_await await(Goals{pathGoal}) > 0;
-
-                    trace("output path substituted");
-
-                    if (pathFailed)
-                        debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
-                }
-            } else {
-                auto * cap = getDerivationCA(*drv);
-                auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
-                    checkResult->first.outPath,
-                    buildMode == bmRepair ? Repair : NoRepair,
-                    cap ? std::optional{*cap} : std::nullopt));
-                substGoals.push_back(pathGoal);
-                waitees.push_back(pathGoal);
-            }
-        }
-
-        // optimization depending on moved containers being empty afterwards
-        // NOLINTNEXTLINE(bugprone-use-after-move)
-        co_await await(std::move(waitees));
-
-        trace("all outputs substituted (maybe)");
-
-        assert(!type(*drv).isImpure());
-
-        bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
-            auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
-            return failure && failure->status != BuildResult::Failure::NoSubstituters;
-        });
-
-        if (substituterFailed && !worker.settings.tryFallback) {
-            fail(BuildError(
-                BuildResult::Failure::TransientFailure,
-                "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
-                worker.store.printStorePath(drvPath)));
-        }
-
-        checkResult = checkOutput(worker, drvPath, *drv, wantedOutput, buildMode);
-
-        bool allValid = checkResult && checkResult->second == PathStatus::Valid;
-
-        if (buildMode == bmNormal && allValid) {
-            co_return success(BuildResult::Success::Substituted, checkResult->first);
-        }
-        if (buildMode == bmRepair && allValid) {
-            co_return success(
-                BuildResult::Success::AlreadyValid, co_await repairClosure(*this, drvPath, *drv, wantedOutput));
-        }
-        if (buildMode == bmCheck && !allValid)
-            throw Error(
-                "some outputs of '%s' are not valid, so checking is not possible\n"
-                "Hint: --rebuild and --check error if the derivation was not previously built and cannot be substituted.\n"
-                "      Remove it to perform a fresh build, or use --repair to rewrite missing or corrupted builds in the store.",
-                worker.store.printStorePath(drvPath));
     }
 
     if (shouldResolve(*drv)) {
@@ -439,6 +375,104 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
     }
 
     co_return result;
+}
+
+static Goal::Co<std::optional<std::pair<BuildResult::Success::Status, UnkeyedRealisation>>> substitute(
+    Goal & goal,
+    const StorePath & drvPath,
+    const Derivation & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode,
+    const DerivationOptions<SingleDerivedPath> & drvOptions)
+{
+    auto & worker = goal.worker;
+
+    /* Check what outputs paths are not already valid. */
+    auto checkResult = checkOutput(worker, drvPath, drv, wantedOutput, buildMode);
+
+    /* If they are all valid, then we're done. */
+    if (checkResult && checkResult->second == PathStatus::Valid && buildMode == bmNormal) {
+        co_return std::pair{BuildResult::Success::AlreadyValid, checkResult->first};
+    }
+
+    Goals waitees;
+
+    /* The substitution goals we waited for, kept to tell afterwards
+       whether any failure of theirs was more than a lack of
+       substituters. */
+    Goals substGoals;
+
+    /* We are first going to try to create the invalid output paths
+       through substitutes.  If that doesn't work, we'll build
+       them. */
+    if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings)) {
+        if (!checkResult) {
+            DrvOutput id{drvPath, wantedOutput};
+            auto g = worker.makeBuildTraceEntrySubstitutionGoal(id);
+            substGoals.push_back(g);
+            auto nrFailed = co_await goal.await(Goals{g});
+
+            if (nrFailed == 0) {
+                assert(g->outputInfo);
+                auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(g->outputInfo->outPath));
+                substGoals.push_back(pathGoal);
+                bool pathFailed = co_await goal.await(Goals{pathGoal}) > 0;
+
+                goal.trace("output path substituted");
+
+                if (pathFailed)
+                    debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
+            }
+        } else {
+            auto * cap = getDerivationCA(drv);
+            auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
+                checkResult->first.outPath,
+                buildMode == bmRepair ? Repair : NoRepair,
+                cap ? std::optional{*cap} : std::nullopt));
+            substGoals.push_back(pathGoal);
+            waitees.push_back(pathGoal);
+        }
+    }
+
+    // optimization depending on moved containers being empty afterwards
+    // NOLINTNEXTLINE(bugprone-use-after-move)
+    co_await goal.await(std::move(waitees));
+
+    goal.trace("all outputs substituted (maybe)");
+
+    assert(!type(drv).isImpure());
+
+    bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
+        auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+        return failure && failure->status != BuildResult::Failure::NoSubstituters;
+    });
+
+    if (substituterFailed && !worker.settings.tryFallback) {
+        throw BuildError(
+            BuildResult::Failure::TransientFailure,
+            "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
+            worker.store.printStorePath(drvPath));
+    }
+
+    auto recheck = checkOutput(worker, drvPath, drv, wantedOutput, buildMode);
+
+    bool allValid = recheck && recheck->second == PathStatus::Valid;
+
+    if (buildMode == bmNormal && allValid) {
+        co_return std::pair{BuildResult::Success::Substituted, recheck->first};
+    }
+    if (buildMode == bmRepair && allValid) {
+        co_return std::pair{
+            BuildResult::Success::AlreadyValid, co_await repairClosure(goal, drvPath, drv, wantedOutput)};
+    }
+    if (buildMode == bmCheck && !allValid)
+        throw Error(
+            "some outputs of '%s' are not valid, so checking is not possible\n"
+            "Hint: --rebuild and --check error if the derivation was not previously built and cannot be substituted.\n"
+            "      Remove it to perform a fresh build, or use --repair to rewrite missing or corrupted builds in the store.",
+            worker.store.printStorePath(drvPath));
+
+    co_return std::nullopt;
 }
 
 static Goal::Co<UnkeyedRealisation>
