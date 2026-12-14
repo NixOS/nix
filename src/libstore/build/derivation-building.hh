@@ -144,7 +144,7 @@ struct LogFile
 
 /**
  * Read a builder's log (its merged standard output and error) until it
- * ends. Throws @ref TimedOut, or what `logLimitExceeded` makes if the
+ * ends. Throws @ref TimedOut, or a log-limit error naming `name` if the
  * log gets larger than `maxLogSize`.
  */
 asio::awaitable<void> readBuilderLog(
@@ -153,12 +153,12 @@ asio::awaitable<void> readBuilderLog(
     uint64_t maxLogSize,
     BuildLog & buildLog,
     LogFile & logFile,
-    fun<BuildError()> logLimitExceeded);
+    std::string_view name);
 
 asio::awaitable<BuildResult::Success> buildWithHook(
     GoalContext & goal,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     BuildMode buildMode,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
@@ -167,7 +167,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
 asio::awaitable<BuildResult::Success> buildLocally(
     GoalContext & goal,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     BuildMode buildMode,
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
@@ -184,11 +184,9 @@ asio::awaitable<BuildResult::Success> buildLocally(
 HookReply tryBuildHook(
     Worker & worker,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     const DerivationOptions<StorePath> & drvOptions,
     bool canBuildLocally);
-
-BuildError logLimitExceeded(GoalContext & goal);
 
 /**
  * The current status of output `outputName` of `drv`, if its path is
@@ -223,9 +221,9 @@ bool allValid(const std::map<std::string, InitialOutput> & outputs);
 SingleDrvOutputs validOutputs(const StorePath & drvPath, const std::map<std::string, InitialOutput> & outputs);
 
 BuildError fixupBuilderFailureErrorMessage(
-    Worker & worker,
+    const StoreDirConfig & store,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     BuilderFailureError msg,
     BuildLog & buildLog);
 

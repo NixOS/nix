@@ -74,7 +74,7 @@ struct HookInstance
 asio::awaitable<BuildResult::Success> buildWithHook(
     GoalContext & goal,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     BuildMode buildMode,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
@@ -173,8 +173,8 @@ asio::awaitable<BuildResult::Success> buildWithHook(
                     currentHookLine += c;
     };
 
-    auto readBuilderOut = readBuilderLog(
-        builderOut, nullptr, worker.settings.maxLogSize, *buildLog, *logFile, [&] { return logLimitExceeded(goal); });
+    auto readBuilderOut =
+        readBuilderLog(builderOut, nullptr, worker.settings.maxLogSize, *buildLog, *logFile, goal.getName());
 
     auto [order, builderOutEx, fromHookEx] = co_await asio::make_parallel_group(
                                                  asio::co_spawn(ex, std::move(readBuilderOut), asio::deferred),
@@ -217,7 +217,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
     if (!statusOk(status)) {
         /* TODO (once again) support fine-grained error codes, see issue #12641. */
         throw fixupBuilderFailureErrorMessage(
-            worker, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
+            worker.store, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
     }
 
     /* Compute the FS closure of the outputs and register them as
@@ -234,7 +234,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
            returns a 'SingleDrvOutputs' structure containing all outputs.
          */
         [&] {
-            auto outputs = checkOutputs(worker, drvPath, *drv, buildMode);
+            auto outputs = checkOutputs(worker, drvPath, drv, buildMode);
             if (!allValid(outputs))
                 throw Error("some outputs are unexpectedly invalid");
             return validOutputs(drvPath, outputs);
@@ -250,7 +250,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
 HookReply tryBuildHook(
     Worker & worker,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     const DerivationOptions<StorePath> & drvOptions,
     bool canBuildLocally)
 {
@@ -269,8 +269,8 @@ HookReply tryBuildHook(
     try {
 
         /* Send the request to the hook. */
-        worker.hook->sink << "try" << (canBuildLocally ? 1 : 0) << drv->platform << worker.store.printStorePath(drvPath)
-                          << drvOptions.getRequiredSystemFeatures(*drv);
+        worker.hook->sink << "try" << (canBuildLocally ? 1 : 0) << drv.platform << worker.store.printStorePath(drvPath)
+                          << drvOptions.getRequiredSystemFeatures(drv);
         worker.hook->sink.flush();
 
         /* Read the first line of input, which should be a word indicating
