@@ -46,17 +46,6 @@ asio::awaitable<BuildResult::Success> buildLocally(
 {
     auto & worker = goal.worker;
 
-    std::unique_ptr<RunningBuildLog> buildLog;
-    std::unique_ptr<LogFile> logFile;
-
-    auto openLogFile = [&]() {
-        logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
-    };
-
-    auto closeLogFile = [&]() { logFile.reset(); };
-
-    std::unique_ptr<Activity> actLock;
-
     /* The builder's standard output/error, which `startBuild` hands
        over to us. Declared before `builder` so that it outlives it:
        destroying the builder kills the child, and that should happen
@@ -64,32 +53,31 @@ asio::awaitable<BuildResult::Success> buildLocally(
     AutoCloseStreamFD builderOut(co_await asio::this_coro::executor);
 
     /**
-     * Local implementation of these virtual methods, consider
-     * this just a record of lambdas.
+     * What the builder calls back for: it opens the log file when it
+     * starts the build, and closes it when the build is done.
      */
-    struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks
+    struct Callbacks : DerivationBuilderCallbacks
     {
-        GoalContext & goal;
-        fun<void()> openLogFileFn;
-        fun<void()> closeLogFileFn;
+        Worker & worker;
+        const StorePath & drvPath;
+        std::unique_ptr<LogFile> logFile;
 
-        DerivationBuildingGoalCallbacks(GoalContext & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
-            : goal{goal}
-            , openLogFileFn{std::move(openLogFileFn)}
-            , closeLogFileFn{std::move(closeLogFileFn)}
+        Callbacks(Worker & worker, const StorePath & drvPath)
+            : worker{worker}
+            , drvPath{drvPath}
         {
         }
 
-        ~DerivationBuildingGoalCallbacks() override = default;
+        ~Callbacks() override = default;
 
         void openLogFile() override
         {
-            openLogFileFn();
+            logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
         }
 
         void closeLogFile() override
         {
-            closeLogFileFn();
+            logFile.reset();
         }
 
         void processDaemonConnection(
@@ -106,7 +94,7 @@ asio::awaitable<BuildResult::Success> buildLocally(
              * daemon thread. Ideally we should reuse the same
              * Worker to share scheduling state.
              */
-            Worker freshWorker{goal.worker.store, goal.worker.evalStore};
+            Worker freshWorker{worker.store, worker.evalStore};
             auto builder = makeRestrictedBuilder(freshWorker, context);
             daemon::processConnection(
                 store, std::move(from), std::move(to), NotTrusted, recursiveFlag, builder.get_ptr());
@@ -147,56 +135,50 @@ asio::awaitable<BuildResult::Success> buildLocally(
         .desugaredEnv = std::move(desugaredEnv),
     };
 
-    DerivationBuilderUnique builder =
-        localBuildCap.externalBuilder
-            ?
+    std::shared_ptr<BuildingStore> buildingStore = makeBuildingStoreFromLocalStore(localBuildCap.localStore);
+    auto callbacks = std::make_shared<Callbacks>(worker, drvPath);
+    DerivationBuilderUnique builder = localBuildCap.externalBuilder
+                                          ?
 #ifdef _WIN32
-            /* No external-builder support on Windows yet. */
-            throw UnimplementedError("external builders are not yet supported on Windows")
+                                          /* No external-builder support on Windows yet. */
+                                          throw UnimplementedError("external builders are not yet supported on Windows")
 #else
-            makeExternalDerivationBuilder(
-                makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
-                std::move(params),
-                *localBuildCap.externalBuilder)
+                                          makeExternalDerivationBuilder(
+                                              buildingStore,
+                                              callbacks,
+                                              std::move(params),
+                                              *localBuildCap.externalBuilder)
 #endif
-            : makeDerivationBuilder(
-                  makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                  std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
-                  std::move(params));
+                                          : makeDerivationBuilder(buildingStore, callbacks, std::move(params));
 
-    // Will continue here while waiting for a build user
-    while (true) {
-        auto builderOutFd = builder->startBuild();
-        if (!builderOutFd) {
-            if (!actLock)
-                actLock = std::make_unique<Activity>(
+    {
+        /* Created when we first have to wait for a build user, and
+           lives until we have one. */
+        std::unique_ptr<Activity> waitingForBuildUser;
+        AutoCloseFD builderOutFd;
+        while (!(builderOutFd = builder->startBuild())) {
+            if (!waitingForBuildUser)
+                waitingForBuildUser = std::make_unique<Activity>(
                     *logger,
                     lvlWarn,
                     actBuildWaiting,
                     fmt("waiting for a free build user ID for '%s'", Magenta(worker.store.printStorePath(drvPath))));
             co_await goal.waitForAWhile();
-            continue;
         }
-
         builderOut = builderOutFd;
-
-        break;
     }
-
-    actLock.reset();
 
     ChildTimeouts timeouts(
         co_await asio::this_coro::executor,
         std::chrono::seconds(worker.settings.maxSilentTime.get()),
         std::chrono::seconds(worker.settings.buildTimeout.get()));
 
-    buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode);
+    RunningBuildLog buildLog(worker, drvPath, buildMode);
 
     co_await readBuilderLog(
-        builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, logFile->sink.get(), goal.getName());
+        builderOut, &timeouts, worker.settings.maxLogSize, buildLog, callbacks->logFile->sink.get(), goal.getName());
 
-    buildLog->flush();
+    buildLog.flush();
 
     goal.trace("build done");
 
@@ -218,7 +200,7 @@ asio::awaitable<BuildResult::Success> buildLocally(
                 status,
                 diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
             },
-            *buildLog);
+            buildLog);
     }
 
     SingleDrvOutputs builtOutputs;
@@ -231,7 +213,7 @@ asio::awaitable<BuildResult::Success> buildLocally(
                            : builder->registerOutputs(localBuildCap.localStore);
         builder->cleanupBuild(true);
     } catch (BuilderFailureError & e) {
-        throw fixupBuilderFailureErrorMessage(worker.store, drvPath, drv, std::move(e), *buildLog);
+        throw fixupBuilderFailureErrorMessage(worker.store, drvPath, drv, std::move(e), buildLog);
     }
 
     co_return BuildResult::Success{
