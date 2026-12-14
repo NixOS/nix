@@ -78,7 +78,7 @@ Goal::Co<BuildResult::Success> buildWithHook(
     BuildMode buildMode,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
-    std::map<std::string, InitialOutput> & initialOutputs)
+    const std::map<std::string, InitialOutput> & initialOutputs)
 {
     auto & worker = goal.worker;
 
