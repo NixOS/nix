@@ -206,7 +206,9 @@ public:
         return name;
     }
 
-protected:
+    /* Public, for now, for the helper functions of the goals to call on
+       their goal. */
+
     /**
      * @brief Wait for a set of Goals.
      *

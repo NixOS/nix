@@ -40,6 +40,105 @@
 
 namespace nix {
 
+namespace {
+
+struct LocalBuildCapability
+{
+    LocalStore & localStore;
+    const ExternalBuilder * externalBuilder;
+};
+
+using Outcome = decltype(BuildResult::inner);
+
+struct NeedsSlot
+{};
+
+using LocalBuildOutcome = std::variant<Outcome, NeedsSlot>;
+
+} // namespace
+
+/**
+ * Obtain the inputs of the derivation, returning how many could not be
+ * obtained.
+ */
+static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
+
+static Goal::Co<Outcome> tryToBuild(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
+    BuildTimings & timings);
+
+static Goal::Co<Outcome> buildWithHook(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
+    BuildTimings & timings,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    PathLocks outputLocks);
+
+static Goal::Co<LocalBuildOutcome> buildLocally(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
+    BuildTimings & timings,
+    LocalBuildCapability localBuildCap,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    const DerivationOptions<StorePath> & drvOptions,
+    PathLocks outputLocks,
+    std::optional<AsyncSemaphore::Handle> & buildSlot);
+
+/**
+ * Is the build hook willing to perform the build?
+ *
+ * @param canBuildLocally Whether we could start a local build right
+ * now, which the hook uses to decide whether to postpone.
+ */
+static HookReply tryBuildHook(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    const DerivationOptions<StorePath> & drvOptions,
+    bool canBuildLocally);
+
+static BuildError logLimitExceeded(Goal & goal);
+
+/**
+ * Wrappers around the corresponding Store methods that first consult the
+ * derivation.  This is currently needed because when there is no drv file
+ * there also is no DB entry.
+ */
+static std::map<std::string, std::optional<StorePath>>
+queryPartialDerivationOutputMap(Worker & worker, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
+
+/**
+ * Update 'initialOutputs' to determine the current status of the
+ * outputs of the derivation. Also returns a Boolean denoting
+ * whether all outputs are valid and non-corrupt, and a
+ * 'SingleDrvOutputs' structure containing the valid outputs.
+ */
+static std::pair<bool, SingleDrvOutputs> checkPathValidity(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::map<std::string, InitialOutput> & initialOutputs);
+
+static BuildError fixupBuilderFailureErrorMessage(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuilderFailureError msg,
+    BuildLog & buildLog);
+
 DerivationBuildingGoal::DerivationBuildingGoal(
     const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode)
     : Goal(worker, init())
@@ -329,11 +428,16 @@ static Goal::Co<void> runPostBuildHook(
 
 Goal::Co<BuildResult> DerivationBuildingGoal::init()
 {
+    auto & goal = *this;
+
     /* The statistics of the build (e.g. its start time and CPU time),
        recorded as the build goes. */
     BuildTimings timings;
 
-    auto result = co_await tryToBuild(timings);
+    /* Counts this goal among the running builds while it builds. */
+    std::unique_ptr<MaintainCount<uint64_t>> mcRunningBuilds;
+
+    auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, mcRunningBuilds, timings);
 
     mcRunningBuilds.reset();
 
@@ -475,8 +579,10 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
     return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
 }
 
-Goal::Co<size_t> DerivationBuildingGoal::realiseInputs()
+static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
 {
+    auto & worker = goal.worker;
+
     Goals waitees;
 
     /* Copy the input sources from the eval store to the build
@@ -503,18 +609,26 @@ Goal::Co<size_t> DerivationBuildingGoal::realiseInputs()
         waitees.push_back(upcast_goal(worker.makeStoreObjectSubstitutionGoal(i)));
     }
 
-    auto nrFailed = co_await await(std::move(waitees));
+    auto nrFailed = co_await goal.await(std::move(waitees));
 
-    trace("all inputs realised");
+    goal.trace("all inputs realised");
 
     co_return nrFailed;
 }
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
-Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(BuildTimings & timings)
+static Goal::Co<Outcome> tryToBuild(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
+    BuildTimings & timings)
 {
-    auto nrFailed = co_await realiseInputs();
+    auto & worker = goal.worker;
+
+    auto nrFailed = co_await realiseInputs(goal, drvPath, drv);
 
     if (nrFailed != 0) {
         co_return dependenciesFailed(worker.store, drvPath, *drv, nrFailed);
@@ -569,7 +683,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
             std::move(v),
         });
     }
-    checkPathValidity(initialOutputs);
+    checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs);
 
     auto localBuildResult = [&]() -> std::variant<LocalBuildCapability, LocalBuildRejection> {
         bool maxJobsZero = worker.settings.maxBuildJobs.get() == 0;
@@ -617,11 +731,11 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
     /* Not to be released with this frame, though; see `addFinalizer`. */
     Finally keepSlot([&]() {
         if (buildSlot)
-            addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
+            goal.addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
     });
 
     auto acquireResources = [&](PathLocks & outputLocks) -> Goal::Co<bool> {
-        trace("trying to build");
+        goal.trace("trying to build");
 
         /**
          * Output paths to acquire locks on, if known a priori.
@@ -664,7 +778,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
             /* Wait then try locking again, repeat until success (returned
                boolean is true). */
             do {
-                co_await waitForAWhile();
+                co_await goal.waitForAWhile();
             } while (!outputLocks.lockPaths(lockFiles, "", false));
         }
 
@@ -675,7 +789,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
            omitted, but that would be less efficient.)  Note that since we
            now hold the locks on the output paths, no other process can
            build this derivation, so no further checks are necessary. */
-        auto [allValid, validOutputs] = checkPathValidity(initialOutputs);
+        auto [allValid, validOutputs] = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs);
 
         if (buildMode != bmCheck && allValid) {
             debug("skipping build of derivation '%s', someone beat us to it", worker.store.printStorePath(drvPath));
@@ -699,22 +813,32 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
         co_return false;
     };
 
-    auto tryHookLoop = [&]() -> Goal::Co<std::optional<Result>> {
+    auto tryHookLoop = [&]() -> Goal::Co<std::optional<Outcome>> {
         {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
-                co_return Result{BuildResult::Success{
+                co_return Outcome{BuildResult::Success{
                     .status = BuildResult::Success::AlreadyValid,
-                    .builtOutputs = checkPathValidity(initialOutputs).second,
+                    .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
                 }};
 
-            switch (tryBuildHook(drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
+            switch (
+                tryBuildHook(worker, drvPath, drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
             case rpAccept:
                 /* Yes, it has started doing so.  Wait until we get
                    EOF from the hook. The local build slot, if any, is
                    not needed for a remote build. */
                 buildSlot.reset();
-                co_return co_await buildWithHook(timings, inputPaths, initialOutputs, std::move(outputLocks));
+                co_return co_await buildWithHook(
+                    goal,
+                    drvPath,
+                    drv,
+                    buildMode,
+                    mcRunningBuilds,
+                    timings,
+                    inputPaths,
+                    initialOutputs,
+                    std::move(outputLocks));
             case rpDecline:
                 // We should do it ourselves.
                 co_return std::nullopt;
@@ -737,12 +861,13 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
                 fmt("waiting for a machine to build '%s'", Magenta(worker.store.printStorePath(drvPath))));
 
             while (true) {
-                co_await waitForAWhile();
+                co_await goal.waitForAWhile();
                 valid = co_await acquireResources(outputLocks);
                 if (valid)
                     break;
 
-                switch (tryBuildHook(drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
+                switch (tryBuildHook(
+                    worker, drvPath, drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
                 case rpAccept:
                     /* Yes, it has started doing so.  Wait until we get
                        EOF from the hook. The local build slot, if any, is
@@ -764,12 +889,21 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
         }
 
         if (valid) {
-            co_return Result{BuildResult::Success{
+            co_return Outcome{BuildResult::Success{
                 .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = checkPathValidity(initialOutputs).second,
+                .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
             }};
         } else {
-            co_return co_await buildWithHook(timings, inputPaths, initialOutputs, std::move(outputLocks));
+            co_return co_await buildWithHook(
+                goal,
+                drvPath,
+                drv,
+                buildMode,
+                mcRunningBuilds,
+                timings,
+                inputPaths,
+                initialOutputs,
+                std::move(outputLocks));
         }
     };
 
@@ -777,13 +911,24 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
         if (auto * cap = std::get_if<LocalBuildCapability>(&localBuildResult)) {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
-                co_return Result{BuildResult::Success{
+                co_return Outcome{BuildResult::Success{
                     .status = BuildResult::Success::AlreadyValid,
-                    .builtOutputs = checkPathValidity(initialOutputs).second,
+                    .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
                 }};
 
             co_return co_await buildLocally(
-                timings, *cap, inputPaths, initialOutputs, drvOptions, std::move(outputLocks), buildSlot);
+                goal,
+                drvPath,
+                drv,
+                buildMode,
+                mcRunningBuilds,
+                timings,
+                *cap,
+                inputPaths,
+                initialOutputs,
+                drvOptions,
+                std::move(outputLocks),
+                buildSlot);
         }
 
         co_return std::nullopt;
@@ -812,7 +957,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
 
         if (!local)
             break;
-        if (auto * result = std::get_if<Result>(&*local))
+        if (auto * result = std::get_if<Outcome>(&*local))
             co_return std::move(*result);
     }
 
@@ -822,12 +967,19 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(Buil
     co_return reject(*rejection, storePath);
 }
 
-Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
+static Goal::Co<Outcome> buildWithHook(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
     PathLocks outputLocks)
 {
+    auto & worker = goal.worker;
+
 #ifdef _WIN32 // TODO enable build hook on Windows
     unreachable();
 #else
@@ -936,7 +1088,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     };
 
     auto readBuilderOut = readBuilderLog(
-        builderOut, nullptr, worker.settings.maxLogSize, *buildLog, *logFile, [&] { return logLimitExceeded(); });
+        builderOut, nullptr, worker.settings.maxLogSize, *buildLog, *logFile, [&] { return logLimitExceeded(goal); });
 
     auto [order, builderOutEx, fromHookEx] = co_await asio::make_parallel_group(
                                                  asio::co_spawn(ex, std::move(readBuilderOut), asio::deferred),
@@ -958,7 +1110,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 
     buildLog->flush();
 
-    trace("hook build done");
+    goal.trace("hook build done");
 
     /* Since we got an EOF on the logger pipe, the builder is presumed
        to have terminated.  In fact, the builder could also have
@@ -980,7 +1132,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 
     /* Check the exit status. */
     if (!statusOk(status)) {
-        auto e = fixupBuilderFailureErrorMessage({BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
+        auto e = fixupBuilderFailureErrorMessage(
+            worker, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
 
         outputLocks.unlock();
 
@@ -1003,7 +1156,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
            returns a 'SingleDrvOutputs' structure containing all outputs.
          */
         [&] {
-            auto [allValid, validOutputs] = checkPathValidity(initialOutputs);
+            auto [allValid, validOutputs] = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs);
             if (!allValid)
                 throw Error("some outputs are unexpectedly invalid");
             return validOutputs;
@@ -1030,7 +1183,12 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 #endif
 }
 
-Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buildLocally(
+static Goal::Co<LocalBuildOutcome> buildLocally(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
@@ -1039,6 +1197,8 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
     PathLocks outputLocks,
     std::optional<AsyncSemaphore::Handle> & buildSlot)
 {
+    auto & worker = goal.worker;
+
     std::unique_ptr<BuildLog> buildLog;
     std::unique_ptr<LogFile> logFile;
 
@@ -1109,12 +1269,11 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
              */
             struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks
             {
-                DerivationBuildingGoal & goal;
+                Goal & goal;
                 fun<void()> openLogFileFn;
                 fun<void()> closeLogFileFn;
 
-                DerivationBuildingGoalCallbacks(
-                    DerivationBuildingGoal & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
+                DerivationBuildingGoalCallbacks(Goal & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
                     : goal{goal}
                     , openLogFileFn{std::move(openLogFileFn)}
                     , closeLogFileFn{std::move(closeLogFileFn)}
@@ -1206,13 +1365,13 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
 #else
                           makeExternalDerivationBuilder(
                               makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                              std::make_shared<DerivationBuildingGoalCallbacks>(*this, openLogFile, closeLogFile),
+                              std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
                               std::move(params),
                               *localBuildCap.externalBuilder)
 #endif
                           : makeDerivationBuilder(
                                 makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                                std::make_shared<DerivationBuildingGoalCallbacks>(*this, openLogFile, closeLogFile),
+                                std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
                                 std::move(params));
         }
 
@@ -1224,7 +1383,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
                     lvlWarn,
                     actBuildWaiting,
                     fmt("waiting for a free build user ID for '%s'", Magenta(worker.store.printStorePath(drvPath))));
-            co_await waitForAWhile();
+            co_await goal.waitForAWhile();
             continue;
         }
 
@@ -1243,8 +1402,9 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
     started();
 
     try {
-        co_await readBuilderLog(
-            builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, [&] { return logLimitExceeded(); });
+        co_await readBuilderLog(builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, [&] {
+            return logLimitExceeded(goal);
+        });
     } catch (BuildError & e) {
         builder->killChild();
         /* XXX: Slicing! */
@@ -1253,7 +1413,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
 
     buildLog->flush();
 
-    trace("build done");
+    goal.trace("build done");
 
     auto [status, diskFull] = builder->unprepareBuild();
 
@@ -1266,6 +1426,9 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
         builder.reset();
         outputLocks.unlock();
         co_return fixupBuilderFailureErrorMessage(
+            worker,
+            drvPath,
+            drv,
             {
                 !derivation::type(*drv).isSandboxed() || diskFull ? BuildResult::Failure::TransientFailure
                                                                   : BuildResult::Failure::PermanentFailure,
@@ -1287,7 +1450,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
     } catch (BuilderFailureError & e) {
         builder.reset();
         outputLocks.unlock();
-        co_return fixupBuilderFailureErrorMessage(std::move(e), *buildLog);
+        co_return fixupBuilderFailureErrorMessage(worker, drvPath, drv, std::move(e), *buildLog);
     } catch (BuildError & e) {
         builder.reset();
         outputLocks.unlock();
@@ -1305,7 +1468,9 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
            In order to make that work, in the check case just load the
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
-        for (auto & [_, output] : buildMode == bmCheck ? checkPathValidity(initialOutputs).second : builtOutputs) {
+        for (auto & [_, output] : buildMode == bmCheck
+                                      ? checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second
+                                      : builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
             outputPaths.insert(output.outPath);
@@ -1332,7 +1497,12 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
     }
 }
 
-BuildError DerivationBuildingGoal::fixupBuilderFailureErrorMessage(BuilderFailureError e, BuildLog & buildLog)
+static BuildError fixupBuilderFailureErrorMessage(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuilderFailureError e,
+    BuildLog & buildLog)
 {
     auto msg =
         fmt("Cannot build '%s'.\n"
@@ -1365,7 +1535,12 @@ BuildError DerivationBuildingGoal::fixupBuilderFailureErrorMessage(BuilderFailur
     return BuildError{e.status, msg};
 }
 
-HookReply DerivationBuildingGoal::tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool canBuildLocally)
+static HookReply tryBuildHook(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    const DerivationOptions<StorePath> & drvOptions,
+    bool canBuildLocally)
 {
 #ifdef _WIN32 // TODO enable build hook on Windows
     return rpDecline;
@@ -1478,16 +1653,18 @@ LogFile::~LogFile()
     }
 }
 
-BuildError DerivationBuildingGoal::logLimitExceeded()
+static BuildError logLimitExceeded(Goal & goal)
 {
+    auto & worker = goal.worker;
     return BuildError(
         BuildResult::Failure::LogLimitExceeded,
         "%s killed after writing more than %d bytes of log output",
-        getName(),
+        goal.getName(),
         worker.settings.maxLogSize);
 }
 
-std::map<std::string, std::optional<StorePath>> DerivationBuildingGoal::queryPartialDerivationOutputMap()
+static std::map<std::string, std::optional<StorePath>>
+queryPartialDerivationOutputMap(Worker & worker, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
 {
     assert(!type(*drv).isImpure());
 
@@ -1503,8 +1680,12 @@ std::map<std::string, std::optional<StorePath>> DerivationBuildingGoal::queryPar
     return res;
 }
 
-std::pair<bool, SingleDrvOutputs>
-DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> & initialOutputs)
+static std::pair<bool, SingleDrvOutputs> checkPathValidity(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::map<std::string, InitialOutput> & initialOutputs)
 {
     if (type(*drv).isImpure())
         return {false, {}};
@@ -1512,7 +1693,7 @@ DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> &
     bool checkHash = buildMode == bmRepair;
     SingleDrvOutputs validOutputs;
 
-    for (auto & i : queryPartialDerivationOutputMap()) {
+    for (auto & i : queryPartialDerivationOutputMap(worker, drvPath, drv)) {
         auto initialOutput = get(initialOutputs, i.first);
         if (!initialOutput)
             // this is an invalid output, gets caught with (!wantedOutputsLeft.empty())
