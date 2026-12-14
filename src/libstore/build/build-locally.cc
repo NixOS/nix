@@ -33,7 +33,7 @@ namespace nix {
  * builder, and with it the build process, is gone, so the caller may
  * release the output locks.
  */
-static asio::awaitable<Outcome> runBuilder(
+static asio::awaitable<BuildResult::Success> runBuilder(
     BuildingGoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -168,7 +168,6 @@ static asio::awaitable<Outcome> runBuilder(
 
     decltype(DerivationBuilderParams::defaultPathsInChroot) defaultPathsInChroot =
         localBuildCap.localStore.config->getLocalSettings().sandboxPaths.get();
-    DesugaredEnv desugaredEnv;
 
     /* Add the closure of store paths to the chroot. */
     StorePathSet closure;
@@ -186,12 +185,7 @@ static asio::awaitable<Outcome> runBuilder(
         defaultPathsInChroot.insert_or_assign(p, ChrootPath{.source = p});
     }
 
-    try {
-        desugaredEnv = DesugaredEnv::create(worker.store, *drv, drvOptions, inputPaths);
-    } catch (BuildError & e) {
-        /* XXX: Slicing! */
-        co_return std::move(e);
-    }
+    auto desugaredEnv = DesugaredEnv::create(worker.store, *drv, drvOptions, inputPaths);
 
     DerivationBuilderParams params{
         .drvPath = drvPath,
@@ -257,15 +251,8 @@ static asio::awaitable<Outcome> runBuilder(
 
     buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode);
 
-    try {
-        co_await readBuilderLog(builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, [&] {
-            return logLimitExceeded(goal);
-        });
-    } catch (BuildError & e) {
-        builder->killChild();
-        /* XXX: Slicing! */
-        co_return std::move(e);
-    }
+    co_await readBuilderLog(
+        builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, [&] { return logLimitExceeded(goal); });
 
     buildLog->flush();
 
@@ -279,7 +266,7 @@ static asio::awaitable<Outcome> runBuilder(
     /* Check the exit status. */
     if (!statusOk(status)) {
         builder->cleanupBuild(false);
-        co_return fixupBuilderFailureErrorMessage(
+        throw fixupBuilderFailureErrorMessage(
             worker,
             drvPath,
             drv,
@@ -315,11 +302,9 @@ static asio::awaitable<Outcome> runBuilder(
             builtOutputs = builder->registerOutputs(localBuildCap.localStore);
         builder->cleanupBuild(true);
     } catch (BuilderFailureError & e) {
-        co_return fixupBuilderFailureErrorMessage(worker, drvPath, drv, std::move(e), *buildLog);
-    } catch (BuildError & e) {
-        /* XXX: Slicing! */
-        co_return std::move(e);
+        throw fixupBuilderFailureErrorMessage(worker, drvPath, drv, std::move(e), *buildLog);
     }
+
     co_return BuildResult::Success{
         .status = BuildResult::Success::Built,
         .builtOutputs = std::move(builtOutputs),
