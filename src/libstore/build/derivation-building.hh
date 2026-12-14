@@ -1,0 +1,211 @@
+#pragma once
+///@file
+///
+/// What the files implementing `DerivationBuildingGoal` share: the goal
+/// itself in `derivation-building-goal.cc`, building with the build hook
+/// in `build-with-hook.cc`, and building locally in `build-locally.cc`.
+
+#include "nix/store/build/derivation-building-goal.hh"
+#include "nix/store/build/derivation-building-misc.hh"
+#include "nix/store/build/worker.hh"
+#include "nix/store/globals.hh"
+#include "nix/store/build/build-log.hh"
+#include "nix/store/pathlocks.hh"
+#include "nix/util/async/timeout.hh"
+#include "nix/util/async/stream-descriptor.hh"
+#include "nix/util/with-top.hh"
+#include "nix/util/fun.hh"
+
+namespace nix {
+
+struct LocalBuildCapability
+{
+    LocalStore & localStore;
+    const ExternalBuilder * externalBuilder;
+};
+
+using Outcome = decltype(BuildResult::inner);
+
+struct NeedsSlot
+{};
+
+using LocalBuildOutcome = std::variant<Outcome, NeedsSlot>;
+
+/**
+ * The log of a build that has started, locally or remotely. For as long
+ * as it lives, it also counts the build among the worker's running
+ * builds.
+ */
+struct RunningBuildLog : BuildLog
+{
+    MaintainCount<uint64_t> running;
+
+    /**
+     * @param machineName The remote machine doing the build, or empty
+     * for a local build.
+     */
+    RunningBuildLog(Worker & worker, const StorePath & drvPath, BuildMode buildMode, std::string_view machineName = "")
+        : BuildLog(
+              worker.settings.logLines,
+              [&] {
+                  auto msg =
+                      fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
+                          : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
+                                                 : "building '%s'"_fmt,
+                          worker.store.printStorePath(drvPath));
+                  if (!machineName.empty())
+                      msg += fmt(" on '%s'", machineName);
+                  return std::make_unique<Activity>(
+                      *logger,
+                      lvlInfo,
+                      actBuild,
+                      msg,
+                      std::to_array<Logger::Field>(
+                          {worker.store.printStorePath(drvPath), std::string{machineName}, 1, 1}));
+              }())
+        , running(worker.runningBuilds)
+    {
+        worker.updateProgress();
+    }
+
+    ~RunningBuildLog() override;
+};
+
+/**
+ * The timeouts to enforce while reading a child's output: every read
+ * done through @ref readChild is given the nearest deadline, and is
+ * cancelled when that passes. Zero means no limit.
+ */
+class ChildTimeouts
+{
+    using Clock = Timeout::Clock;
+
+    std::chrono::seconds maxSilentTime;
+    std::chrono::seconds buildTimeout;
+    Timeout timeout;
+    Clock::time_point timeStarted = Clock::now();
+    Clock::time_point lastOutput = timeStarted;
+
+    friend Goal::Co<size_t> readChild(AutoCloseStreamFD &, asio::mutable_buffer, ChildTimeouts *);
+
+    /**
+     * A deadline, paired with the limit that produced it. Empty when there
+     * is no limit, which sorts after every real deadline.
+     */
+    using Deadline = WithTop<std::pair<Clock::time_point, std::chrono::seconds>>;
+
+    /**
+     * The nearest timeout deadline.
+     */
+    Deadline deadline() const
+    {
+        auto at = [](std::chrono::seconds limit, Clock::time_point from) -> Deadline {
+            if (limit == std::chrono::seconds::zero())
+                return std::nullopt;
+            return std::pair{from + limit, limit};
+        };
+        return std::min(at(maxSilentTime, lastOutput), at(buildTimeout, timeStarted));
+    }
+
+public:
+    ChildTimeouts(asio::any_io_executor ex, std::chrono::seconds maxSilentTime, std::chrono::seconds buildTimeout)
+        : maxSilentTime(maxSilentTime)
+        , buildTimeout(buildTimeout)
+        , timeout(ex)
+    {
+    }
+};
+
+/**
+ * Read some output from one of a child process's pipes into `buf`,
+ * returning its size, or zero if the child has closed its end. Throws
+ * @ref TimedOut if one of `timeouts` passes first; the timeout is part
+ * of the read's completion token, see @ref Timeout.
+ */
+Goal::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr);
+
+/**
+ * RAII wrapper for build log file.
+ * Constructor opens the log file, destructor closes it.
+ */
+struct LogFile
+{
+    AutoCloseFD fd;
+    std::shared_ptr<BufferedSink> fileSink, sink;
+
+    LogFile(Store & store, const StorePath & drvPath, const LogFileSettings & logSettings);
+    ~LogFile();
+};
+
+/**
+ * Read a builder's log (its merged standard output and error) until it
+ * ends. Throws @ref TimedOut, or what `logLimitExceeded` makes if the
+ * log gets larger than `maxLogSize`.
+ */
+Goal::Co<void> readBuilderLog(
+    AutoCloseStreamFD & stream,
+    ChildTimeouts * timeouts,
+    uint64_t maxLogSize,
+    BuildLog & buildLog,
+    LogFile & logFile,
+    fun<BuildError()> logLimitExceeded);
+
+Goal::Co<Outcome> buildWithHook(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    BuildTimings & timings,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    PathLocks & outputLocks);
+
+Goal::Co<LocalBuildOutcome> buildLocally(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    BuildTimings & timings,
+    LocalBuildCapability localBuildCap,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    const DerivationOptions<StorePath> & drvOptions,
+    PathLocks & outputLocks,
+    std::optional<AsyncSemaphore::Handle> & buildSlot);
+
+/**
+ * Is the build hook willing to perform the build?
+ *
+ * @param canBuildLocally Whether we could start a local build right
+ * now, which the hook uses to decide whether to postpone.
+ */
+HookReply tryBuildHook(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    const DerivationOptions<StorePath> & drvOptions,
+    bool canBuildLocally);
+
+BuildError logLimitExceeded(Goal & goal);
+
+/**
+ * Update 'initialOutputs' to determine the current status of the
+ * outputs of the derivation. Also returns a Boolean denoting
+ * whether all outputs are valid and non-corrupt, and a
+ * 'SingleDrvOutputs' structure containing the valid outputs.
+ */
+std::pair<bool, SingleDrvOutputs> checkPathValidity(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::map<std::string, InitialOutput> & initialOutputs);
+
+BuildError fixupBuilderFailureErrorMessage(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuilderFailureError msg,
+    BuildLog & buildLog);
+
+} // namespace nix
