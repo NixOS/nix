@@ -122,6 +122,15 @@ struct OutputResolution;
 #ifndef _WIN32 // TODO Enable building on Windows
 /* Forward definition. */
 struct HookInstance;
+
+/**
+ * Destroys a `HookInstance`, which is only a complete type where the
+ * build hook is talked to.
+ */
+struct HookInstanceDeleter
+{
+    void operator()(HookInstance * hook) const;
+};
 #endif
 
 /**
@@ -254,7 +263,7 @@ public:
     fun<const std::list<ref<Store>> &()> getSubstituters;
 
 #ifndef _WIN32 // TODO Enable building on Windows
-    std::unique_ptr<HookInstance> hook;
+    std::unique_ptr<HookInstance, HookInstanceDeleter> hook;
 #endif
 
     uint64_t expectedBuilds = 0;
