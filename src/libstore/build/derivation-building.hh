@@ -198,17 +198,36 @@ HookReply tryBuildHook(
 BuildError logLimitExceeded(GoalContext & goal);
 
 /**
- * Update 'initialOutputs' to determine the current status of the
- * outputs of the derivation. Also returns a Boolean denoting
- * whether all outputs are valid and non-corrupt, and a
- * 'SingleDrvOutputs' structure containing the valid outputs.
+ * The current status of output `outputName` of `drv`, if its path is
+ * known (statically, or from a realisation), with its realisation.
+ * Never known beforehand for an impure derivation.
+ *
+ * A valid output that is missing its realisation (probably because it
+ * was built without the `ca-derivations` experimental feature) gets it
+ * registered.
  */
-std::pair<bool, SingleDrvOutputs> checkPathValidity(
+std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
     Worker & worker,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
-    BuildMode buildMode,
-    std::map<std::string, InitialOutput> & initialOutputs);
+    const BasicDerivation & drv,
+    const OutputName & outputName,
+    BuildMode buildMode);
+
+/**
+ * The current status of every output of `drv`; see `checkOutput`.
+ */
+std::map<std::string, InitialOutput>
+checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode);
+
+/**
+ * Whether all of `outputs` are valid, and non-corrupt if repairing.
+ */
+bool allValid(const std::map<std::string, InitialOutput> & outputs);
+
+/**
+ * Those of `outputs` that are valid, as outputs of `drvPath`.
+ */
+SingleDrvOutputs validOutputs(const StorePath & drvPath, const std::map<std::string, InitialOutput> & outputs);
 
 BuildError fixupBuilderFailureErrorMessage(
     Worker & worker,
