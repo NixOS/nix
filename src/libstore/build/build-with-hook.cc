@@ -127,23 +127,23 @@ Goal::Co<BuildResult::Success> buildWithHook(
     builderOut = hook->builderOut.readSide;
 
     /* Create the log file and pipe. */
-    std::unique_ptr<LogFile> logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
+    LogFile logFile(worker.store, drvPath, settings.getLogFileSettings());
 
     timings.startTime = time(nullptr); // inexact
 
-    auto buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode, machineName);
+    RunningBuildLog buildLog(worker, drvPath, buildMode, machineName);
 
     /* The hook's own messages. */
     auto readFromHook = [&]() -> Goal::Co<void> {
         LineSink lines{
-            [&](std::string_view line) { handleHookLogLine(line, worker.act, hook->activities, logFile->sink.get()); }};
+            [&](std::string_view line) { handleHookLogLine(line, worker.act, hook->activities, logFile.sink.get()); }};
         std::array<char, 4096> buf;
         while (auto n = co_await readChild(fromHook, asio::buffer(buf)))
             lines(std::string_view(buf.data(), n));
     };
 
     auto readBuilderOut =
-        readBuilderLog(builderOut, nullptr, worker.settings.maxLogSize, *buildLog, logFile->sink.get(), goal.getName());
+        readBuilderLog(builderOut, nullptr, worker.settings.maxLogSize, buildLog, logFile.sink.get(), goal.getName());
 
     auto [order, builderOutEx, fromHookEx] = co_await asio::make_parallel_group(
                                                  asio::co_spawn(ex, std::move(readBuilderOut), asio::deferred),
@@ -160,7 +160,7 @@ Goal::Co<BuildResult::Success> buildWithHook(
             std::rethrow_exception(second);
     }
 
-    buildLog->flush();
+    buildLog.flush();
 
     goal.trace("hook build done");
 
@@ -175,43 +175,32 @@ Goal::Co<BuildResult::Success> buildWithHook(
     timings.timesBuilt++;
     timings.stopTime = time(nullptr);
 
-    /* Close the read side of the logger pipe. */
-    builderOut.close();
-    fromHook.close();
-
-    /* Close the log file. */
-    logFile.reset();
-
     /* Check the exit status. */
     if (!statusOk(status)) {
         /* TODO (once again) support fine-grained error codes, see issue #12641. */
         throw fixupBuilderFailureErrorMessage(
-            worker.store, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
+            worker.store, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, buildLog);
     }
 
     /* Compute the FS closure of the outputs and register them as
        being valid. */
-    auto builtOutputs =
-        /* When using a build hook, the build hook can register the output
-           as valid (by doing `nix-store --import').  If so we don't have
-           to do anything here.
+    /* When using a build hook, the build hook can register the output
+       as valid (by doing `nix-store --import').  If so we don't have
+       to do anything here.
 
-           We can only early return when the outputs are known a priori. For
-           floating content-addressing derivations this isn't the case.
+       We can only early return when the outputs are known a priori. For
+       floating content-addressing derivations this isn't the case.
 
-           Aborts if any output is not valid or corrupt, and otherwise
-           returns a 'SingleDrvOutputs' structure containing all outputs.
-         */
-        [&] {
-            auto outputs = checkOutputs(worker, drvPath, drv, buildMode);
-            if (!allValid(outputs))
-                throw Error("some outputs are unexpectedly invalid");
-            return validOutputs(drvPath, outputs);
-        }();
+       Aborts if any output is not valid or corrupt, and otherwise
+       returns a 'SingleDrvOutputs' structure containing all outputs.
+     */
+    auto outputs = checkOutputs(worker, drvPath, drv, buildMode);
+    if (!allValid(outputs))
+        throw Error("some outputs are unexpectedly invalid");
 
     co_return BuildResult::Success{
         .status = BuildResult::Success::Built,
-        .builtOutputs = std::move(builtOutputs),
+        .builtOutputs = validOutputs(drvPath, outputs),
     };
 #endif
 }
