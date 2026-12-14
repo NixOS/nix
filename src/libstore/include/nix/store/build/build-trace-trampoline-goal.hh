@@ -3,12 +3,13 @@
 
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
+#include "nix/store/build/drv-output-substitution-goal.hh"
 #include "nix/store/realisation.hh"
 
 namespace nix {
 
 class Worker;
-class DrvOutputSubstitutionGoal;
 
 /**
  * This is the "outermost" goal type relating to build trace lookups.
@@ -20,28 +21,10 @@ class DrvOutputSubstitutionGoal;
  *
  * This is analogous to `DerivationTrampolineGoal` which handles nested paths
  * for derivation building.
+ *
+ * @param id The output deriving path we're trying to resolve.
+ * This can be nested (dynamic derivations).
  */
-class BuildTraceTrampolineGoal : public Goal
-{
-    void anchor() override;
-
-public:
-    /**
-     * The output deriving path we're trying to resolve.
-     * This can be nested (dynamic derivations).
-     */
-    const SingleDerivedPath::Built id;
-
-    BuildTraceTrampolineGoal(const SingleDerivedPath::Built & id, Worker & worker);
-
-    /**
-     * The realisation corresponding to the given output id.
-     * Will be filled once we can get it.
-     */
-    std::shared_ptr<const UnkeyedRealisation> outputInfo;
-
-private:
-    Co<BuildResult> init();
-};
+GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDerivedPath::Built id);
 
 } // namespace nix

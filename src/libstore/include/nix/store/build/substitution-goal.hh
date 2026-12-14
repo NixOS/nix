@@ -4,35 +4,19 @@
 #include "nix/store/build/worker.hh"
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 
 namespace nix {
 
-class PathSubstitutionGoal : public Goal
-{
-    /**
-     * The store path that should be realised through a substitute.
-     */
-    StorePath storePath;
-
-    /**
-     * @param repair Whether to try to repair a valid path.
-     * @param ca Content address for recomputing the store path.
-     */
-    Co<BuildResult> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
-
-public:
-    PathSubstitutionGoal(
-        const StorePath & storePath,
-        Worker & worker,
-        RepairFlag repair = NoRepair,
-        std::optional<ContentAddress> ca = std::nullopt);
-
-    ~PathSubstitutionGoal();
-
-    const StorePath & getStorePath() const &
-    {
-        return storePath;
-    }
-};
+/**
+ * Realise a store path through a substitute.
+ *
+ * @param storePath The store path that should be realised through a
+ * substitute.
+ * @param repair Whether to try to repair a valid path.
+ * @param ca Content address for recomputing the store path.
+ */
+GoalBase::Co<BuildResult>
+substitutePath(GoalContext & goal, StorePath storePath, RepairFlag repair, std::optional<ContentAddress> ca);
 
 } // namespace nix

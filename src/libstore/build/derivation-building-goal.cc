@@ -61,18 +61,19 @@ using LocalBuildOutcome = std::variant<Outcome, NeedsSlot>;
  * Obtain the inputs of the derivation, returning how many could not be
  * obtained.
  */
-static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
+static GoalBase::Co<size_t>
+realiseInputs(GoalContext & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
 
-static Goal::Co<Outcome> tryToBuild(
-    Goal & goal,
+static GoalBase::Co<Outcome> tryToBuild(
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
     std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings);
 
-static Goal::Co<Outcome> buildWithHook(
-    Goal & goal,
+static GoalBase::Co<Outcome> buildWithHook(
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -82,8 +83,8 @@ static Goal::Co<Outcome> buildWithHook(
     std::map<std::string, InitialOutput> & initialOutputs,
     PathLocks outputLocks);
 
-static Goal::Co<LocalBuildOutcome> buildLocally(
-    Goal & goal,
+static GoalBase::Co<LocalBuildOutcome> buildLocally(
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -109,7 +110,7 @@ static HookReply tryBuildHook(
     const DerivationOptions<StorePath> & drvOptions,
     bool canBuildLocally);
 
-static BuildError logLimitExceeded(Goal & goal);
+static BuildError logLimitExceeded(GoalContext & goal);
 
 /**
  * Wrappers around the corresponding Store methods that first consult the
@@ -138,23 +139,6 @@ static BuildError fixupBuilderFailureErrorMessage(
     const ref<const BasicDerivation> & drv,
     BuilderFailureError msg,
     BuildLog & buildLog);
-
-DerivationBuildingGoal::DerivationBuildingGoal(
-    const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode)
-    : Goal(worker, init())
-    , drvPath(drvPath)
-    , drv{std::move(drv)}
-    , buildMode(buildMode)
-{
-    name = fmt("building derivation '%s'", worker.store.printStorePath(drvPath));
-    trace("created");
-
-    /* Prevent the .chroot directory from being
-       garbage-collected. (See isActiveTempFile() in gc.cc.) */
-    worker.store.addTempRoot(this->drvPath);
-}
-
-DerivationBuildingGoal::~DerivationBuildingGoal() = default;
 
 template<typename InputsType>
 std::string
@@ -282,7 +266,7 @@ class ChildTimeouts
     Clock::time_point timeStarted = Clock::now();
     Clock::time_point lastOutput = timeStarted;
 
-    friend Goal::Co<size_t> readChild(AutoCloseStreamFD &, asio::mutable_buffer, ChildTimeouts *);
+    friend GoalBase::Co<size_t> readChild(AutoCloseStreamFD &, asio::mutable_buffer, ChildTimeouts *);
 
     /**
      * A deadline, paired with the limit that produced it. Empty when there
@@ -337,7 +321,7 @@ static bool isChildEOF(const boost::system::error_code & ec)
  * @ref TimedOut if one of `timeouts` passes first; the timeout is part
  * of the read's completion token, see @ref Timeout.
  */
-Goal::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
+GoalBase::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
 {
     const auto token = asio::as_tuple(asio::use_awaitable);
     auto deadline = timeouts ? timeouts->deadline() : std::nullopt;
@@ -377,7 +361,7 @@ Goal::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf,
  * Run the post-build hook for `drvPath`, streaming its output to the
  * logger, and wait for it to finish.
  */
-static Goal::Co<void> runPostBuildHook(
+static GoalBase::Co<void> runPostBuildHook(
     const WorkerSettings & workerSettings,
     const StoreDirConfig & store,
     Logger & logger,
@@ -426,9 +410,16 @@ static Goal::Co<void> runPostBuildHook(
     state->complete();
 }
 
-Goal::Co<BuildResult> DerivationBuildingGoal::init()
+GoalBase::Co<BuildResult>
+buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDerivation> drv, BuildMode buildMode)
 {
-    auto & goal = *this;
+    auto & worker = goal.worker;
+
+    /* Prevent the .chroot directory from being
+       garbage-collected. (See isActiveTempFile() in gc.cc.) */
+    worker.store.addTempRoot(drvPath);
+
+    std::unique_ptr<MaintainCount<uint64_t>> mcRunningBuilds;
 
     /* The statistics of the build (e.g. its start time and CPU time),
        recorded as the build goes. */
@@ -479,7 +470,7 @@ struct LogFile
  * ends. Throws @ref TimedOut, or what `logLimitExceeded` makes if the
  * log gets larger than `maxLogSize`.
  */
-static Goal::Co<void> readBuilderLog(
+static GoalBase::Co<void> readBuilderLog(
     AutoCloseStreamFD & stream,
     ChildTimeouts * timeouts,
     uint64_t maxLogSize,
@@ -576,7 +567,8 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
     return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
 }
 
-static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
+static GoalBase::Co<size_t>
+realiseInputs(GoalContext & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
 {
     auto & worker = goal.worker;
 
@@ -603,7 +595,7 @@ static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, co
                 "dependency '%s' of '%s' does not exist, and substitution is disabled",
                 worker.store.printStorePath(i),
                 worker.store.printStorePath(drvPath));
-        waitees.push_back(upcast_goal(worker.makePathSubstitutionGoal(i)));
+        waitees.push_back(worker.makePathSubstitutionGoal(i));
     }
 
     auto nrFailed = co_await goal.await(std::move(waitees));
@@ -615,8 +607,8 @@ static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, co
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
-static Goal::Co<Outcome> tryToBuild(
-    Goal & goal,
+static GoalBase::Co<Outcome> tryToBuild(
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -731,7 +723,7 @@ static Goal::Co<Outcome> tryToBuild(
             goal.addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
     });
 
-    auto acquireResources = [&](PathLocks & outputLocks) -> Goal::Co<bool> {
+    auto acquireResources = [&](PathLocks & outputLocks) -> GoalBase::Co<bool> {
         goal.trace("trying to build");
 
         /**
@@ -810,7 +802,7 @@ static Goal::Co<Outcome> tryToBuild(
         co_return false;
     };
 
-    auto tryHookLoop = [&]() -> Goal::Co<std::optional<Outcome>> {
+    auto tryHookLoop = [&]() -> GoalBase::Co<std::optional<Outcome>> {
         {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
@@ -904,7 +896,7 @@ static Goal::Co<Outcome> tryToBuild(
         }
     };
 
-    auto tryBuildLocally = [&]() -> Goal::Co<std::optional<LocalBuildOutcome>> {
+    auto tryBuildLocally = [&]() -> GoalBase::Co<std::optional<LocalBuildOutcome>> {
         if (auto * cap = std::get_if<LocalBuildCapability>(&localBuildResult)) {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
@@ -964,8 +956,8 @@ static Goal::Co<Outcome> tryToBuild(
     co_return reject(*rejection, storePath);
 }
 
-static Goal::Co<Outcome> buildWithHook(
-    Goal & goal,
+static GoalBase::Co<Outcome> buildWithHook(
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -1045,7 +1037,7 @@ static Goal::Co<Outcome> buildWithHook(
     worker.updateProgress();
 
     /* The hook's own messages. */
-    auto readFromHook = [&]() -> Goal::Co<void> {
+    auto readFromHook = [&]() -> GoalBase::Co<void> {
         std::array<char, 4096> buf;
         std::string currentHookLine;
         while (auto n = co_await readChild(fromHook, asio::buffer(buf)))
@@ -1180,8 +1172,8 @@ static Goal::Co<Outcome> buildWithHook(
 #endif
 }
 
-static Goal::Co<LocalBuildOutcome> buildLocally(
-    Goal & goal,
+static GoalBase::Co<LocalBuildOutcome> buildLocally(
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -1266,11 +1258,12 @@ static Goal::Co<LocalBuildOutcome> buildLocally(
              */
             struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks
             {
-                Goal & goal;
+                GoalContext & goal;
                 fun<void()> openLogFileFn;
                 fun<void()> closeLogFileFn;
 
-                DerivationBuildingGoalCallbacks(Goal & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
+                DerivationBuildingGoalCallbacks(
+                    GoalContext & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
                     : goal{goal}
                     , openLogFileFn{std::move(openLogFileFn)}
                     , closeLogFileFn{std::move(closeLogFileFn)}
@@ -1650,7 +1643,7 @@ LogFile::~LogFile()
     }
 }
 
-static BuildError logLimitExceeded(Goal & goal)
+static BuildError logLimitExceeded(GoalContext & goal)
 {
     auto & worker = goal.worker;
     return BuildError(

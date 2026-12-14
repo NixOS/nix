@@ -5,6 +5,7 @@
 #include "nix/store/store-api.hh"
 #include "nix/store/pathlocks.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 
 namespace nix {
 
@@ -81,47 +82,17 @@ namespace nix {
  * the derivation locally and then instructed the store to build it), we
  * can skip the derivation-getting goal entirely as a small
  * optimization.
+ *
+ * @param drvReq How to obtain a store path of the derivation to build.
+ * @param wantedOutputs The specific outputs that we need to build.
  */
-struct DerivationTrampolineGoal : public Goal
-{
-    /**
-     * How to obtain a store path of the derivation to build.
-     */
-    ref<const SingleDerivedPath> drvReq;
+GoalBase::Co<BuildResult> derivationTrampoline(
+    GoalContext & goal, ref<const SingleDerivedPath> drvReq, OutputsSpec wantedOutputs, BuildMode buildMode);
 
-    /**
-     * The specific outputs that we need to build.
-     */
-    OutputsSpec wantedOutputs;
-
-    DerivationTrampolineGoal(
-        ref<const SingleDerivedPath> drvReq,
-        const OutputsSpec & wantedOutputs,
-        Worker & worker,
-        BuildMode buildMode = bmNormal);
-
-    DerivationTrampolineGoal(
-        const StorePath & drvPath,
-        const OutputsSpec & wantedOutputs,
-        const Derivation & drv,
-        Worker & worker,
-        BuildMode buildMode = bmNormal);
-
-    virtual ~DerivationTrampolineGoal();
-
-private:
-
-    using LoadedDerivation = std::pair<StorePath, Derivation>;
-    Co<LoadedDerivation> loadDerivation();
-    Co<BuildResult> haveToLoadFromStore();
-    Co<BuildResult> haveDerivation(StorePath drvPath, Derivation drv);
-
-    BuildMode buildMode;
-
-    /**
-     * Shared between both constructors
-     */
-    void commonInit();
-};
+/**
+ * The same, for a derivation we already have: @p drv, at @p drvPath.
+ */
+GoalBase::Co<BuildResult> derivationTrampoline(
+    GoalContext & goal, StorePath drvPath, OutputsSpec wantedOutputs, Derivation drv, BuildMode buildMode);
 
 } // namespace nix

@@ -47,8 +47,8 @@ struct SubstituterSearch
  * `fallback` setting is off; with it on, it is logged.
  */
 template<typename T>
-Goal::Co<SubstituterSearch<T>> findFromSubstituters(Worker & worker, const Substituters & subs, auto && query)
-    requires std::same_as<std::invoke_result_t<decltype(query), ref<Store>>, Goal::Co<T>>
+GoalBase::Co<SubstituterSearch<T>> findFromSubstituters(Worker & worker, const Substituters & subs, auto && query)
+    requires std::same_as<std::invoke_result_t<decltype(query), ref<Store>>, GoalBase::Co<T>>
              && std::constructible_from<bool, const T &> && std::default_initializable<T>
 {
     SubstituterSearch<T> res;

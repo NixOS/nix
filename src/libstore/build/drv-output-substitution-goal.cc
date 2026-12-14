@@ -6,39 +6,36 @@
 
 namespace nix {
 
-void DrvOutputSubstitutionGoal::anchor() {}
-
-DrvOutputSubstitutionGoal::DrvOutputSubstitutionGoal(const DrvOutput & id, Worker & worker)
-    : Goal(worker, init())
-    , id(id)
+GoalBase::Co<BuildTraceResult> substituteDrvOutput(GoalContext & goal, DrvOutput id)
 {
-    name = fmt("substitution of '%s'", id.render(worker.store));
-    trace("created");
-}
+    auto & worker = goal.worker;
 
-Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
-{
-    trace("init");
+    goal.trace("init");
 
     /* If the derivation already exists, we’re done */
-    if ((outputInfo = worker.store.queryRealisation(id))) {
-        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
+    if (auto outputInfo = worker.store.queryRealisation(id)) {
+        co_return BuildTraceResult{
+            .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
+            .outputInfo = std::move(outputInfo),
+        };
     }
 
     auto search = co_await findFromSubstituters<std::shared_ptr<const UnkeyedRealisation>>(
-        worker, worker.getSubstituters(), [&](ref<Store> sub) -> Co<std::shared_ptr<const UnkeyedRealisation>> {
-            trace("trying next substituter");
+        worker,
+        worker.getSubstituters(),
+        [&](ref<Store> sub) -> GoalBase::Co<std::shared_ptr<const UnkeyedRealisation>> {
+            goal.trace("trying next substituter");
 
             auto info = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(
-                [sub, id = this->id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
+                [sub, id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
 
             if (!info)
                 co_return nullptr;
 
-            if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{*info, this->id})) {
+            if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{*info, id})) {
                 warn(
                     "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
-                    this->id.render(worker.store),
+                    id.render(worker.store),
                     worker.store.printStorePath(info->outPath),
                     sub->config.getHumanReadableURI());
                 co_return nullptr;
@@ -48,10 +45,13 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
         });
 
     if (search.found) {
-        outputInfo = std::move(search.found);
+        auto outputInfo = std::move(search.found);
         worker.store.registerDrvOutput({*outputInfo, id}, CheckSigs);
-        trace("finished");
-        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
+        goal.trace("finished");
+        co_return BuildTraceResult{
+            .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}},
+            .outputInfo = std::move(outputInfo),
+        };
     }
 
     /* None left.  Terminate this goal and let someone else deal

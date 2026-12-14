@@ -19,30 +19,6 @@
 
 namespace nix {
 
-void DerivationGoal::anchor() {}
-
-DerivationGoal::DerivationGoal(
-    const StorePath & drvPath,
-    ref<const Derivation> drv,
-    const OutputName & wantedOutput,
-    Worker & worker,
-    BuildMode buildMode,
-    bool storeDerivation,
-    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
-    : Goal(worker, init(storeDerivation, std::move(inputOrigins)))
-    , drvPath(drvPath)
-    , wantedOutput(wantedOutput)
-    , drv{std::move(drv)}
-    , buildMode(buildMode)
-{
-
-    name = fmt("getting output '%s' from derivation '%s'", wantedOutput, worker.store.printStorePath(drvPath));
-    trace("created");
-
-    mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds);
-    worker.updateProgress();
-}
-
 /**
  * Return `std::nullopt` if the output is unknown, e.g. un unbuilt
  * floating content-addressing derivation. Otherwise, returns a pair
@@ -72,12 +48,23 @@ static UnkeyedRealisation assertPathValidity(
  * Repair the closure of the wanted output of @p drv, whose own outputs
  * are known to be valid, returning its realisation once it is.
  */
-static Goal::Co<UnkeyedRealisation>
-repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
+static GoalBase::Co<UnkeyedRealisation>
+repairClosure(GoalContext & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
 
-Goal::Co<BuildResult>
-DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
+GoalBase::Co<BuildResult> realiseDerivationOutput(
+    GoalContext & goal,
+    StorePath drvPath,
+    ref<const Derivation> drv,
+    OutputName wantedOutput,
+    BuildMode buildMode,
+    bool storeDerivation,
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
+    auto & worker = goal.worker;
+
+    auto mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds);
+    worker.updateProgress();
+
     /* Finish with the given outcome. `statsFrom` is the result whose
        statistics of the build (e.g. its start time and CPU time) to
        keep, if any. */
@@ -118,7 +105,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         throw std::move(ex);
     };
 
-    trace("have derivation");
+    goal.trace("have derivation");
 
     /* The wanted output comes from the request for it, so the derivation
        might not have it. */
@@ -174,25 +161,25 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 DrvOutput id{drvPath, wantedOutput};
                 auto g = worker.makeDrvOutputSubstitutionGoal(id);
                 substGoals.push_back(g);
-                auto nrFailed = co_await await(Goals{g});
+                auto nrFailed = co_await goal.await(Goals{g});
 
                 if (nrFailed == 0) {
-                    assert(g->outputInfo);
-                    auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath));
+                    assert(g->result->outputInfo);
+                    auto pathGoal = worker.makePathSubstitutionGoal(g->result->outputInfo->outPath);
                     substGoals.push_back(pathGoal);
-                    bool pathFailed = co_await await(Goals{pathGoal}) > 0;
+                    bool pathFailed = co_await goal.await(Goals{pathGoal}) > 0;
 
-                    trace("output path substituted");
+                    goal.trace("output path substituted");
 
                     if (pathFailed)
                         debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
                 }
             } else {
                 auto * cap = getDerivationCA(*drv);
-                auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(
+                auto pathGoal = worker.makePathSubstitutionGoal(
                     checkResult->first.outPath,
                     buildMode == bmRepair ? Repair : NoRepair,
-                    cap ? std::optional{*cap} : std::nullopt));
+                    cap ? std::optional{*cap} : std::nullopt);
                 substGoals.push_back(pathGoal);
                 waitees.push_back(pathGoal);
             }
@@ -200,14 +187,14 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
 
         // optimization depending on moved containers being empty afterwards
         // NOLINTNEXTLINE(bugprone-use-after-move)
-        co_await await(std::move(waitees));
+        co_await goal.await(std::move(waitees));
 
-        trace("all outputs substituted (maybe)");
+        goal.trace("all outputs substituted (maybe)");
 
         assert(!type(*drv).isImpure());
 
         bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
-            auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+            auto * failure = g->getFailure();
             return failure && failure->status != BuildResult::Failure::NoSubstituters;
         });
 
@@ -227,7 +214,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         }
         if (buildMode == bmRepair && allValid) {
             co_return success(
-                BuildResult::Success::AlreadyValid, co_await repairClosure(*this, drvPath, *drv, wantedOutput));
+                BuildResult::Success::AlreadyValid, co_await repairClosure(goal, drvPath, *drv, wantedOutput));
         }
         if (buildMode == bmCheck && !allValid)
             throw Error(
@@ -241,16 +228,16 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         auto resolutionGoal = worker.makeDerivationResolutionGoal(drvPath, drv, buildMode);
         /* We'll handle the error below. */
         resolutionGoal->preserveFailure = true;
-        auto nrFailed = co_await await({resolutionGoal});
+        auto nrFailed = co_await goal.await({resolutionGoal});
 
         if (nrFailed != 0) {
-            auto * failure = resolutionGoal->buildResult->tryGetFailure();
+            auto * failure = resolutionGoal->getFailure();
             assert(failure);
             fail(*failure);
         }
 
-        assert(resolutionGoal->resolvedDrv);
-        auto & [pathResolved, drvResolved] = *resolutionGoal->resolvedDrv;
+        assert(resolutionGoal->result->resolvedDrv);
+        auto & [pathResolved, drvResolved] = *resolutionGoal->result->resolvedDrv;
 
         auto resolvedDrvGoal = worker.makeDerivationGoal(
             pathResolved,
@@ -258,16 +245,23 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
             wantedOutput,
             buildMode,
             /*storeDerivation=*/true,
-            resolutionGoal->inputOrigins);
+            resolutionGoal->result->inputOrigins);
 
         {
             Goals waitees{resolvedDrvGoal};
-            co_await await(std::move(waitees));
+            co_await goal.await(std::move(waitees));
         }
 
-        trace("resolved derivation finished");
+        goal.trace("resolved derivation finished");
 
-        auto resolvedResult = *resolvedDrvGoal->buildResult;
+        if (!resolvedDrvGoal->result)
+            fail({
+                BuildResult::Failure::DependencyFailed,
+                "build of resolved derivation '%s' failed",
+                worker.store.printStorePath(pathResolved),
+            });
+
+        auto resolvedResult = *resolvedDrvGoal->result;
 
         co_return std::visit(
             overloaded{
@@ -361,7 +355,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 worker.makeGoal(DerivedPath::fromSingle(*origin), buildMode == bmRepair ? bmRepair : bmNormal));
         }
 
-        auto nrFailed = co_await await(std::move(waitees));
+        auto nrFailed = co_await goal.await(std::move(waitees));
 
         /* Counted as elsewhere: inputs that were cancelled because
            another one failed first do not count. */
@@ -415,11 +409,15 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
     /* We will finish with it ourselves, as if we were the derivational goal. */
     g->preserveFailure = true;
 
-    co_await await({g});
+    co_await goal.await({g});
 
-    trace("outer build done");
+    goal.trace("outer build done");
 
-    auto result = *g->buildResult;
+    /* Its failure is ours, already accounted for by it. */
+    if (!g->result)
+        throw *g->getFailure();
+
+    auto result = *g->result;
 
     if (auto * successP = result.tryGetSuccess()) {
         auto & success = *successP;
@@ -455,8 +453,8 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
     co_return result;
 }
 
-static Goal::Co<UnkeyedRealisation>
-repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
+static GoalBase::Co<UnkeyedRealisation>
+repairClosure(GoalContext & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
 {
     auto & worker = goal.worker;
 
@@ -523,7 +521,7 @@ repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, co
             worker.store.printStorePath(drvPath));
         auto drvPath2 = outputsToDrv.find(i);
         if (drvPath2 == outputsToDrv.end())
-            waitees.push_back(upcast_goal(worker.makePathSubstitutionGoal(i, Repair)));
+            waitees.push_back(worker.makePathSubstitutionGoal(i, Repair));
         else
             derivationsToRebuild.insert(drvPath2->second);
     }

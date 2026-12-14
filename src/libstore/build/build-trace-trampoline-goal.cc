@@ -8,43 +8,35 @@
 
 namespace nix {
 
-void BuildTraceTrampolineGoal::anchor() {}
-
-BuildTraceTrampolineGoal::BuildTraceTrampolineGoal(const SingleDerivedPath::Built & id, Worker & worker)
-    : Goal{worker, init()}
-    , id{id}
+GoalBase::Co<BuildTraceResult> buildTraceTrampoline(GoalContext & goal, SingleDerivedPath::Built id)
 {
-    name = fmt("resolving build trace for '%s'", id.to_string(worker.store));
-    trace("created");
-}
+    auto & worker = goal.worker;
 
-Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
-{
-    trace("init");
+    goal.trace("init");
 
     auto drvPath = co_await std::visit(
         overloaded{
-            [&](const SingleDerivedPath::Opaque & opaque) -> Co<StorePath> {
+            [&](const SingleDerivedPath::Opaque & opaque) -> GoalBase::Co<StorePath> {
                 // At least we know the drv path statically, can proceed
                 co_return opaque.path;
             },
-            [&](const SingleDerivedPath::Built & outputDeriving) -> Co<StorePath> {
+            [&](const SingleDerivedPath::Built & outputDeriving) -> GoalBase::Co<StorePath> {
                 // Dynamic derivation case, need to resolve that first.
-                trace("need to resolve dynamic derivation first");
+                goal.trace("need to resolve dynamic derivation first");
 
                 auto g = worker.makeBuildTraceTrampolineGoal({
                     outputDeriving.drvPath,
                     outputDeriving.output,
                 });
 
-                auto nrFailed = co_await await(Goals{upcast_goal(g)});
+                auto nrFailed = co_await goal.await(Goals{g});
 
                 /* Its failure, if any, is ours: in particular a mere lack of
                    substituters for it is a mere lack of substituters for us. */
                 if (nrFailed > 0)
-                    throw *g->buildResult->tryGetFailure();
+                    throw *g->getFailure();
 
-                co_return g->outputInfo->outPath;
+                co_return g->result->outputInfo->outPath;
             },
         },
         id.drvPath->raw());
@@ -54,7 +46,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
         .outputName = id.output,
     };
 
-    trace("have concrete drv path");
+    goal.trace("have concrete drv path");
 
     /* No build trace entry, for some other reason than that no
        substituter has one. Like then, whoever needs the output goes on
@@ -87,8 +79,10 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
         /* If we have the derivation, and the output's path is statically
            known, that is the answer. */
         if (auto & outPath = output->second) {
-            outputInfo = std::make_shared<UnkeyedRealisation>(*outPath);
-            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
+            co_return BuildTraceResult{
+                .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
+                .outputInfo = std::make_shared<UnkeyedRealisation>(*outPath),
+            };
         }
 
         /* An impure derivation's outputs are never in the build trace,
@@ -114,11 +108,11 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
     DrvOutput key = id2;
 
     if (drvOpt && shouldResolve(*drvOpt)) {
-        trace("resolving derivation in build-trace goal");
+        goal.trace("resolving derivation in build-trace goal");
 
         auto g = worker.makeDerivationResolutionGoal(id2.drvPath, make_ref<const Derivation>(*drvOpt), bmNormal);
 
-        if (co_await await(Goals{g}) > 0)
+        if (co_await goal.await(Goals{g}) > 0)
             /* Then it cannot be built either, which is for whoever goes on
                to build it to report. As far as the build trace goes, there
                is just no entry. */
@@ -126,20 +120,21 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
                 "cannot resolve '%s' to look up its build trace entry", worker.store.printStorePath(id2.drvPath)));
 
         /* This should be set if the goal succeeded */
-        assert(g->resolvedDrv);
-        key.drvPath = g->resolvedDrv->first;
+        assert(g->result->resolvedDrv);
+        key.drvPath = g->result->resolvedDrv->first;
     }
 
     auto g = worker.makeDrvOutputSubstitutionGoal(key);
 
-    co_await await(Goals{upcast_goal(g)});
+    auto nrFailed = co_await goal.await(Goals{g});
 
     /* Its result is ours. When we resolved the derivation, the signature
        of the entry will not match our key, since we're the unresolved
        derivation, but that's fine. We're not writing it to the DB; that's
        `g`'s job. */
-    outputInfo = g->outputInfo;
-    co_return *g->buildResult;
+    if (nrFailed > 0)
+        throw *g->getFailure();
+    co_return *g->result;
 }
 
 } // namespace nix

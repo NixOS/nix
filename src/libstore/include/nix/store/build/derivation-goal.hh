@@ -9,6 +9,7 @@
 #include "nix/store/store-api.hh"
 #include "nix/store/pathlocks.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 
 namespace nix {
 
@@ -29,56 +30,23 @@ using std::map;
  * The derivation must already be gotten (in memory, in C++, parsed) and passed
  * to the caller. If the derivation itself needs to be gotten first, a
  * `DerivationTrampolineGoal` goal must be used instead.
+ *
+ * @param drvPath The path of the derivation.
+ * @param drv The derivation stored at drvPath.
+ * @param wantedOutput The specific output that we need to build.
+ * @param storeDerivation See `DerivationBuildingGoal`. This is just passed along.
+ * @param inputOrigins For a resolved derivation, the deriving paths
+ * its input store paths came from (see
+ * `DerivationResolutionResult::inputOrigins`), so that inputs which
+ * cannot be substituted can be built instead.
  */
-struct DerivationGoal : public Goal
-{
-    void anchor() override;
-
-    /** The path of the derivation. */
-    StorePath drvPath;
-
-    /**
-     * The specific outputs that we need to build.
-     */
-    OutputName wantedOutput;
-
-    /**
-     * @param storeDerivation See `DerivationBuildingGoal`. This is just passed along.
-     *
-     * @param inputOrigins For a resolved derivation, the deriving paths
-     * its input store paths came from (see
-     * `DerivationResolutionGoal::inputOrigins`), so that inputs which
-     * cannot be substituted can be built instead.
-     */
-    DerivationGoal(
-        const StorePath & drvPath,
-        ref<const Derivation> drv,
-        const OutputName & wantedOutput,
-        Worker & worker,
-        BuildMode buildMode,
-        bool storeDerivation,
-        std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
-    ~DerivationGoal() = default;
-
-private:
-
-    /**
-     * The derivation stored at drvPath.
-     */
-    ref<const Derivation> drv;
-
-    const BuildMode buildMode;
-
-    /**
-     * The remainder is state held during the build.
-     */
-
-    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds;
-
-    /**
-     * The states.
-     */
-    Co<BuildResult> init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
-};
+GoalBase::Co<BuildResult> realiseDerivationOutput(
+    GoalContext & goal,
+    StorePath drvPath,
+    ref<const Derivation> drv,
+    OutputName wantedOutput,
+    BuildMode buildMode,
+    bool storeDerivation,
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
 
 } // namespace nix

@@ -2,6 +2,7 @@
 #include "nix/store/machines.hh"
 #include "nix/store/store-open.hh"
 #include "nix/store/build/worker.hh"
+#include "goal-scheduling.hh"
 #include "nix/store/build/substitution-goal.hh"
 #include "nix/store/build/drv-output-substitution-goal.hh"
 #include "nix/store/build/derivation-goal.hh"
@@ -50,36 +51,99 @@ Worker::~Worker()
     assert(expectedNarSize == 0);
 }
 
-template<class G, typename... Args>
-std::shared_ptr<G> Worker::initGoalIfNeeded(std::weak_ptr<G> & goal_weak, Args &&... args)
+/* Only remove the map entry if it is still this goal: a cancelled
+   goal may have been replaced by a fresh one for the same key (see
+   `initGoalIfNeeded`), which must stay. */
+static void eraseIfSame(auto & map, const auto & key, const GoalPtr & goal)
+{
+    if (auto it = map.find(key); it != map.end() && it->second.lock() == goal)
+        map.erase(it);
+}
+
+/* The same, for the goal maps keyed by output deriving paths. */
+static void removeSlotIfSame(auto & map, const SingleDerivedPath & key, const GoalPtr & goal)
+{
+    map.removeSlot(key, [&](auto & node) {
+        if (node.value.lock() == goal)
+            node.value.reset();
+        return !node.value.expired();
+    });
+}
+
+template<typename T, typename F>
+std::shared_ptr<Goal<T>> Worker::initGoalIfNeeded(
+    std::weak_ptr<Goal<T>> & goal_weak,
+    boost::compat::move_only_function<void(const GoalPtr &)> unregister,
+    F && makeTopCoroutine)
 {
     if (auto goal = goal_weak.lock())
         return goal;
-    auto goal = std::make_shared<G>(std::forward<Args>(args)...);
+    auto goal = std::make_shared<GoalImpl<T>>(*this, std::forward<F>(makeTopCoroutine));
+    goal->unregister = std::move(unregister);
     goal_weak = goal;
     return goal;
 }
 
-std::shared_ptr<DerivationTrampolineGoal> Worker::makeDerivationTrampolineGoal(
+/* Unregistering a derivation trampoline goal, keyed by both the
+   derivation and its wanted outputs. */
+static void removeTrampolineIfSame(
+    auto & map, const SingleDerivedPath & drvReq, const OutputsSpec & wantedOutputs, const GoalPtr & goal)
+{
+    map.removeSlot(drvReq, [&](auto & node) {
+        eraseIfSame(node.value, wantedOutputs, goal);
+        /* Return true if ancestors don't need to be pruned. */
+        return !node.value.empty();
+    });
+}
+
+/* Shared between both kinds of derivation trampoline goal. */
+static std::string
+derivationTrampolineGoalName(const Store & store, const SingleDerivedPath & drvReq, const OutputsSpec & wantedOutputs)
+{
+    return fmt(
+        "obtaining derivation from '%s' and then building outputs %s",
+        drvReq.to_string(store),
+        std::visit(
+            overloaded{
+                [&](const OutputsSpec::All) -> std::string { return "* (all of them)"; },
+                [&](const OutputsSpec::Names os) { return concatStringsSep(", ", quoteStrings(os)); },
+            },
+            wantedOutputs.raw));
+}
+
+std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationTrampolineGoal(
     ref<const SingleDerivedPath> drvReq, const OutputsSpec & wantedOutputs, BuildMode buildMode)
 {
     return initGoalIfNeeded(
-        derivationTrampolineGoals.ensureSlot(*drvReq).value[wantedOutputs], drvReq, wantedOutputs, *this, buildMode);
+        derivationTrampolineGoals.ensureSlot(*drvReq).value[wantedOutputs],
+        [this, drvReq, wantedOutputs](const GoalPtr & goal) {
+            removeTrampolineIfSame(derivationTrampolineGoals, *drvReq, wantedOutputs, goal);
+        },
+        [&](GoalImpl<BuildResult> & goal) {
+            goal.name = derivationTrampolineGoalName(store, *drvReq, wantedOutputs);
+            goal.trace("created outer");
+            updateProgress();
+            return derivationTrampoline(goal, drvReq, wantedOutputs, buildMode);
+        });
 }
 
-std::shared_ptr<DerivationTrampolineGoal> Worker::makeDerivationTrampolineGoal(
+std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationTrampolineGoal(
     const StorePath & drvPath, const OutputsSpec & wantedOutputs, const Derivation & drv, BuildMode buildMode)
 {
     return initGoalIfNeeded(
         derivationTrampolineGoals.ensureSlot(DerivedPath::Opaque{drvPath}).value[wantedOutputs],
-        drvPath,
-        wantedOutputs,
-        drv,
-        *this,
-        buildMode);
+        [this, drvPath, wantedOutputs](const GoalPtr & goal) {
+            removeTrampolineIfSame(derivationTrampolineGoals, DerivedPath::Opaque{drvPath}, wantedOutputs, goal);
+        },
+        [&](GoalImpl<BuildResult> & goal) {
+            goal.name = derivationTrampolineGoalName(store, DerivedPath::Opaque{drvPath}, wantedOutputs);
+            goal.trace("created outer");
+            updateProgress();
+            return derivationTrampoline(goal, drvPath, wantedOutputs, drv, buildMode);
+        });
 }
 
-std::shared_ptr<DerivationGoal> Worker::makeDerivationGoal(
+std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationGoal(
     const StorePath & drvPath,
     ref<const Derivation> drv,
     const OutputName & wantedOutput,
@@ -89,57 +153,105 @@ std::shared_ptr<DerivationGoal> Worker::makeDerivationGoal(
 {
     return initGoalIfNeeded(
         derivationGoals[drvPath][wantedOutput],
-        drvPath,
-        std::move(drv),
-        wantedOutput,
-        *this,
-        buildMode,
-        storeDerivation,
-        std::move(inputOrigins));
+        [this, drvPath, wantedOutput](const GoalPtr & goal) {
+            if (auto it = derivationGoals.find(drvPath); it != derivationGoals.end()) {
+                eraseIfSame(it->second, wantedOutput, goal);
+                if (it->second.empty())
+                    derivationGoals.erase(it);
+            }
+        },
+        [&](GoalImpl<BuildResult> & goal) {
+            goal.name = fmt("getting output '%s' from derivation '%s'", wantedOutput, store.printStorePath(drvPath));
+            goal.trace("created");
+            return realiseDerivationOutput(
+                goal, drvPath, std::move(drv), wantedOutput, buildMode, storeDerivation, std::move(inputOrigins));
+        });
 }
 
-std::shared_ptr<DerivationResolutionGoal>
+std::shared_ptr<Goal<DerivationResolutionResult>>
 Worker::makeDerivationResolutionGoal(const StorePath & drvPath, ref<const Derivation> drv, BuildMode buildMode)
 {
-    return initGoalIfNeeded(derivationResolutionGoals[drvPath], drvPath, drv, *this, buildMode);
+    return initGoalIfNeeded(
+        derivationResolutionGoals[drvPath],
+        [this, drvPath](const GoalPtr & goal) { eraseIfSame(derivationResolutionGoals, drvPath, goal); },
+        [&](GoalImpl<DerivationResolutionResult> & goal) {
+            goal.name = fmt("resolving derivation '%s'", store.printStorePath(drvPath));
+            goal.trace("created");
+            return resolveDerivation(goal, drvPath, drv, buildMode);
+        });
 }
 
-std::shared_ptr<DerivationBuildingGoal>
+std::shared_ptr<Goal<BuildResult>>
 Worker::makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode)
 {
-    return initGoalIfNeeded(derivationBuildingGoals[drvPath], drvPath, std::move(drv), *this, buildMode);
+    return initGoalIfNeeded(
+        derivationBuildingGoals[drvPath],
+        [this, drvPath](const GoalPtr & goal) { eraseIfSame(derivationBuildingGoals, drvPath, goal); },
+        [&](GoalImpl<BuildResult> & goal) {
+            goal.name = fmt("building derivation '%s'", store.printStorePath(drvPath));
+            goal.trace("created");
+            return buildBasicDerivation(goal, drvPath, std::move(drv), buildMode);
+        });
 }
 
-std::shared_ptr<PathSubstitutionGoal>
+std::shared_ptr<Goal<BuildResult>>
 Worker::makePathSubstitutionGoal(const StorePath & path, RepairFlag repair, std::optional<ContentAddress> ca)
 {
-    return initGoalIfNeeded(substitutionGoals[path], path, *this, repair, ca);
+    return initGoalIfNeeded(
+        substitutionGoals[path],
+        [this, path](const GoalPtr & goal) { eraseIfSame(substitutionGoals, path, goal); },
+        [&](GoalImpl<BuildResult> & goal) {
+            goal.name = fmt("substitution of '%s'", store.printStorePath(path));
+            goal.trace("created");
+            return substitutePath(goal, path, repair, std::move(ca));
+        });
 }
 
-std::shared_ptr<DrvOutputSubstitutionGoal> Worker::makeDrvOutputSubstitutionGoal(const DrvOutput & id)
+std::shared_ptr<Goal<BuildTraceResult>> Worker::makeDrvOutputSubstitutionGoal(const DrvOutput & id)
 {
-    return initGoalIfNeeded(drvOutputSubstitutionGoals[id], id, *this);
+    return initGoalIfNeeded(
+        drvOutputSubstitutionGoals[id],
+        [this, id](const GoalPtr & goal) { eraseIfSame(drvOutputSubstitutionGoals, id, goal); },
+        [&](GoalImpl<BuildTraceResult> & goal) {
+            goal.name = fmt("substitution of '%s'", id.render(store));
+            goal.trace("created");
+            return substituteDrvOutput(goal, id);
+        });
 }
 
-std::shared_ptr<BuildTraceTrampolineGoal> Worker::makeBuildTraceTrampolineGoal(const SingleDerivedPath::Built & id)
+std::shared_ptr<Goal<BuildTraceResult>> Worker::makeBuildTraceTrampolineGoal(const SingleDerivedPath::Built & id)
 {
-    return initGoalIfNeeded(buildTraceTrampolineGoals.ensureSlot(id).value, id, *this);
+    return initGoalIfNeeded(
+        buildTraceTrampolineGoals.ensureSlot(id).value,
+        [this, id](const GoalPtr & goal) { removeSlotIfSame(buildTraceTrampolineGoals, id, goal); },
+        [&](GoalImpl<BuildTraceResult> & goal) {
+            goal.name = fmt("resolving build trace for '%s'", id.to_string(store));
+            goal.trace("created");
+            return buildTraceTrampoline(goal, id);
+        });
 }
 
-std::shared_ptr<DerivedOutputGoal>
+std::shared_ptr<Goal<DerivedOutputResult>>
 Worker::makeDerivedOutputGoal(const SingleDerivedPath::Built & id, BuildMode buildMode)
 {
-    return initGoalIfNeeded(derivedOutputGoals.ensureSlot(id).value, id, *this, buildMode);
+    return initGoalIfNeeded(
+        derivedOutputGoals.ensureSlot(id).value,
+        [this, id](const GoalPtr & goal) { removeSlotIfSame(derivedOutputGoals, id, goal); },
+        [&](GoalImpl<DerivedOutputResult> & goal) {
+            goal.name = fmt("getting derived output '%s'", id.to_string(store));
+            goal.trace("created");
+            return realiseDerivedOutput(goal, id, buildMode);
+        });
 }
 
-GoalPtr Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
+std::shared_ptr<Goal<BuildResult>> Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
 {
     return std::visit(
         overloaded{
-            [&](const DerivedPath::Built & bfd) -> GoalPtr {
+            [&](const DerivedPath::Built & bfd) -> std::shared_ptr<Goal<BuildResult>> {
                 return makeDerivationTrampolineGoal(bfd.drvPath, bfd.outputs, buildMode);
             },
-            [&](const DerivedPath::Opaque & bo) -> GoalPtr {
+            [&](const DerivedPath::Opaque & bo) -> std::shared_ptr<Goal<BuildResult>> {
                 return makePathSubstitutionGoal(bo.path, buildMode == bmRepair ? Repair : NoRepair);
             },
         },
@@ -148,50 +260,8 @@ GoalPtr Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
 
 void Worker::removeGoal(GoalPtr goal)
 {
-    /* Only remove the map entry if it is still this goal: a cancelled
-       goal may have been replaced by a fresh one for the same key (see
-       `initGoalIfNeeded`), which must stay. */
-    auto eraseIfSame = [&](auto & map, const auto & key) {
-        if (auto it = map.find(key); it != map.end() && it->second.lock() == goal)
-            map.erase(it);
-    };
-
-    /* The same, for the goal maps keyed by output deriving paths. */
-    auto removeSlotIfSame = [&](auto & map, const SingleDerivedPath & key) {
-        map.removeSlot(key, [&](auto & node) {
-            if (node.value.lock() == goal)
-                node.value.reset();
-            return !node.value.expired();
-        });
-    };
-
-    if (auto drvGoal = std::dynamic_pointer_cast<DerivationTrampolineGoal>(goal)) {
-        derivationTrampolineGoals.removeSlot(*drvGoal->drvReq, [&](auto & node) {
-            eraseIfSame(node.value, drvGoal->wantedOutputs);
-            /* Return true if ancestors don't need to be pruned. */
-            return !node.value.empty();
-        });
-    } else if (auto drvGoal = std::dynamic_pointer_cast<DerivationGoal>(goal)) {
-        if (auto it = derivationGoals.find(drvGoal->drvPath); it != derivationGoals.end()) {
-            eraseIfSame(it->second, drvGoal->wantedOutput);
-            if (it->second.empty())
-                derivationGoals.erase(it);
-        }
-    } else if (auto drvResolutionGoal = std::dynamic_pointer_cast<DerivationResolutionGoal>(goal)) {
-        eraseIfSame(derivationResolutionGoals, drvResolutionGoal->drvPath);
-    } else if (auto drvBuildingGoal = std::dynamic_pointer_cast<DerivationBuildingGoal>(goal)) {
-        eraseIfSame(derivationBuildingGoals, drvBuildingGoal->drvPath);
-    } else if (auto subGoal = std::dynamic_pointer_cast<PathSubstitutionGoal>(goal)) {
-        eraseIfSame(substitutionGoals, subGoal->getStorePath());
-    } else if (auto subGoal = std::dynamic_pointer_cast<DrvOutputSubstitutionGoal>(goal)) {
-        eraseIfSame(drvOutputSubstitutionGoals, subGoal->id);
-    } else if (auto btGoal = std::dynamic_pointer_cast<BuildTraceTrampolineGoal>(goal)) {
-        removeSlotIfSame(buildTraceTrampolineGoals, btGoal->id);
-    } else if (auto doGoal = std::dynamic_pointer_cast<DerivedOutputGoal>(goal)) {
-        removeSlotIfSame(derivedOutputGoals, doGoal->id);
-    } else {
-        unreachable();
-    }
+    if (auto unregister = std::exchange(goal->scheduling().unregister, nullptr))
+        unregister(goal);
 
     topGoals.erase(goal);
 }
@@ -209,7 +279,7 @@ asio::awaitable<void> Worker::awaitTopGoals(Goals goals)
     /* An interrupt that arrived before this coroutine started found no
        cancellation slot to emit into yet (see @ref run), so look. */
     checkInterrupt();
-    co_await Goal::join(goals, settings.keepGoing);
+    co_await GoalScheduling::join(goals, settings.keepGoing);
 }
 
 void Worker::run(const Goals & _topGoals)
@@ -288,31 +358,6 @@ bool Worker::pathContentsGood(const StorePath & path)
 void Worker::markContentsGood(const StorePath & path)
 {
     pathContentsGoodCache.insert_or_assign(path, true);
-}
-
-GoalPtr upcast_goal(std::shared_ptr<PathSubstitutionGoal> subGoal)
-{
-    return subGoal;
-}
-
-GoalPtr upcast_goal(std::shared_ptr<DrvOutputSubstitutionGoal> subGoal)
-{
-    return subGoal;
-}
-
-GoalPtr upcast_goal(std::shared_ptr<DerivationGoal> subGoal)
-{
-    return subGoal;
-}
-
-GoalPtr upcast_goal(std::shared_ptr<BuildTraceTrampolineGoal> subGoal)
-{
-    return subGoal;
-}
-
-GoalPtr upcast_goal(std::shared_ptr<DerivedOutputGoal> subGoal)
-{
-    return subGoal;
 }
 
 } // namespace nix

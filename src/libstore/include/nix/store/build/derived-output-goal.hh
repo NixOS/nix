@@ -3,10 +3,29 @@
 
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 
 namespace nix {
 
 class Worker;
+
+/**
+ * What a goal realising a derivation output produces.
+ */
+struct DerivedOutputResult
+{
+    BuildResult buildResult;
+
+    /**
+     * The output path. Set if the goal succeeds.
+     */
+    std::optional<StorePath> outputPath;
+};
+
+inline const BuildResult::Failure * goalFailure(const DerivedOutputResult & result)
+{
+    return result.buildResult.tryGetFailure();
+}
 
 /**
  * A goal for finding out which store object a single derived output is.
@@ -38,31 +57,11 @@ class Worker;
  * obtained: resolving needs just its path, and `DerivationGoal` obtains
  * the store objects of its inputs if and when it builds. The exception
  * is repairing, where a known output that is not valid is built too.
+ *
+ * @param id The output deriving path we're trying to realise.
+ * This can be nested (dynamic derivations).
  */
-class DerivedOutputGoal : public Goal
-{
-    void anchor() override;
-
-public:
-    /**
-     * The output deriving path we're trying to realise.
-     * This can be nested (dynamic derivations).
-     */
-    const SingleDerivedPath::Built id;
-
-private:
-    BuildMode buildMode;
-
-public:
-    DerivedOutputGoal(const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode);
-
-    /**
-     * The output path. Will be set once the goal succeeds.
-     */
-    std::optional<StorePath> outputPath;
-
-private:
-    Co<BuildResult> init();
-};
+GoalBase::Co<DerivedOutputResult>
+realiseDerivedOutput(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode);
 
 } // namespace nix

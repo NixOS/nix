@@ -42,32 +42,59 @@ void LocalBuilder::repairPath(const StorePath & path)
     getWorker()->repairPath(path);
 }
 
+/**
+ * The result of a goal producing a `BuildResult`, including the
+ * `BuildError` it threw, if it failed that way instead.
+ */
+static BuildResult resultOf(const Goal<BuildResult> & goal)
+{
+    if (goal.result)
+        return *goal.result;
+    auto * failure = goal.getFailure();
+    assert(failure);
+    return BuildResult{.inner = *failure};
+}
+
 void Worker::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMode)
 {
+    /* In the order requested, so that which failure is thrown and which
+       are merely logged does not depend on how goals are ordered. */
+    std::vector<std::shared_ptr<Goal<BuildResult>>> goalList;
+    for (auto & br : reqs)
+        goalList.push_back(makeGoal(br, buildMode));
+
     /* The same goal, once each, however many times it is requested. */
     Goals goals;
     std::set<GoalPtr> requested;
-    for (auto & br : reqs)
-        if (auto goal = makeGoal(br, buildMode); requested.insert(goal).second)
+    for (auto & goal : goalList)
+        if (requested.insert(goal).second)
             goals.push_back(goal);
 
     run(goals);
 
     StringSet failed;
     std::optional<BuildResult::Failure> failure;
-    for (auto & i : goals) {
-        if (auto * f = i->buildResult ? i->buildResult->tryGetFailure() : nullptr) {
+    std::set<GoalPtr> reported;
+    for (size_t n = 0; n < reqs.size(); ++n) {
+        auto & req = reqs[n];
+        auto & i = goalList[n];
+        /* A goal requested more than once is reported once. */
+        if (!reported.insert(i).second)
+            continue;
+        if (auto * f = i->getFailure()) {
             if (failure)
                 logError(f->info());
             else
                 failure = *f;
         }
-        if (!i->buildResult || i->buildResult->tryGetFailure()) {
-            if (auto i2 = dynamic_cast<DerivationTrampolineGoal *>(i.get()))
-                failed.insert(i2->drvReq->to_string(store));
-            else if (auto i2 = dynamic_cast<PathSubstitutionGoal *>(i.get()))
-                failed.insert(store.printStorePath(i2->getStorePath()));
-        }
+        if (!i->finished() || i->getFailure())
+            failed.insert(
+                std::visit(
+                    overloaded{
+                        [&](const DerivedPath::Built & bfd) { return bfd.drvPath->to_string(store); },
+                        [&](const DerivedPath::Opaque & bo) { return store.printStorePath(bo.path); },
+                    },
+                    req.raw()));
     }
 
     if (failed.size() == 1 && failure) {
@@ -84,7 +111,7 @@ void Worker::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMo
 std::vector<KeyedBuildResult> Worker::buildPathsWithResults(const std::vector<DerivedPath> & reqs, BuildMode buildMode)
 {
     Goals goals;
-    std::vector<std::pair<const DerivedPath &, GoalPtr>> state;
+    std::vector<std::pair<const DerivedPath &, std::shared_ptr<Goal<BuildResult>>>> state;
 
     /* The same goal, once each, however many times it is requested
        (and then reported for each request). */
@@ -105,11 +132,11 @@ std::vector<KeyedBuildResult> Worker::buildPathsWithResults(const std::vector<De
     for (auto & [req, goalPtr] : state) {
         /* Goals that were never started or were cancelled have not
            finished, so have no result to report. Skip them. */
-        if (!goalPtr->buildResult)
+        if (!goalPtr->finished())
             continue;
         results.emplace_back(
             KeyedBuildResult{
-                *goalPtr->buildResult,
+                resultOf(*goalPtr),
                 /* .path = */ req,
             });
     }
@@ -123,8 +150,7 @@ BuildResult Worker::buildDerivation(const StorePath & drvPath, const BasicDeriva
 
     try {
         run(Goals{goal});
-        assert(goal->buildResult);
-        return *goal->buildResult;
+        return resultOf(*goal);
     } catch (Error & e) {
         return BuildResult{
             .inner = BuildResult::Failure{{
@@ -140,27 +166,26 @@ void Worker::ensurePath(const StorePath & path)
     if (store.isValidPath(path))
         return;
 
-    GoalPtr goal = makePathSubstitutionGoal(path);
+    auto goal = makePathSubstitutionGoal(path);
     Goals goals = {goal};
 
     run(goals);
 
-    if (!goal->buildResult || goal->buildResult->tryGetFailure()) {
+    if (!goal->finished() || goal->getFailure()) {
         auto exitStatus = exitStatusFlags.failingExitStatus();
-        if (goal->buildResult)
-            goal->buildResult->tryThrowBuildError(exitStatus);
+        resultOf(*goal).tryThrowBuildError(exitStatus);
         throw Error(exitStatus, "path '%s' does not exist and cannot be created", store.printStorePath(path));
     }
 }
 
 void Worker::repairPath(const StorePath & path)
 {
-    GoalPtr goal = makePathSubstitutionGoal(path, Repair);
+    auto goal = makePathSubstitutionGoal(path, Repair);
     Goals goals = {goal};
 
     run(goals);
 
-    if (!goal->buildResult || goal->buildResult->tryGetFailure()) {
+    if (!goal->finished() || goal->getFailure()) {
         /* Since substituting the path didn't work, if we have a valid
            deriver, then rebuild the deriver. */
         auto info = store.queryPathInfo(path);

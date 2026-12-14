@@ -3,11 +3,32 @@
 
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 #include "nix/store/realisation.hh"
 
 namespace nix {
 
 class Worker;
+
+/**
+ * What a goal looking up the build trace of a derivation output
+ * produces.
+ */
+struct BuildTraceResult
+{
+    BuildResult buildResult;
+
+    /**
+     * The realisation corresponding to the given output id, if it
+     * was found.
+     */
+    std::shared_ptr<const UnkeyedRealisation> outputInfo;
+};
+
+inline const BuildResult::Failure * goalFailure(const BuildTraceResult & result)
+{
+    return result.buildResult.tryGetFailure();
+}
 
 /**
  * Try to obtain build trace key-value pairs for a concrete derivation output.
@@ -23,31 +44,12 @@ class Worker;
  * up its own outputs with this goal before building them, so building
  * here would cause a cycle.
  *
+ * @param id The concrete derivation output we're trying to find.
+ *
  * @todo rename this `BuildTraceGoal` (hence `BuildTraceTrampolineGoal`'s
  * name), which will make sense especially once `Realisation` is renamed
  * to `BuildTraceEntry`.
  */
-class DrvOutputSubstitutionGoal : public Goal
-{
-    void anchor() override;
-
-    friend class Worker;
-
-    /**
-     * The concrete derivation output we're trying to find.
-     */
-    DrvOutput id;
-
-public:
-    DrvOutputSubstitutionGoal(const DrvOutput & id, Worker & worker);
-
-    /**
-     * The realisation corresponding to the given output id.
-     * Will be filled once we can get it.
-     */
-    std::shared_ptr<const UnkeyedRealisation> outputInfo;
-
-    Co<BuildResult> init();
-};
+GoalBase::Co<BuildTraceResult> substituteDrvOutput(GoalContext & goal, DrvOutput id);
 
 } // namespace nix
