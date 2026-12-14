@@ -74,46 +74,48 @@ static Goal::Co<std::optional<std::pair<BuildResult::Success::Status, UnkeyedRea
     BuildMode buildMode,
     const DerivationOptions<SingleDerivedPath> & drvOptions);
 
+/**
+ * Build `drv` by way of the derivation it resolves to, which a
+ * `DerivationGoal` of its own builds (or substitutes). Returns the
+ * result of that as one for the wanted output of `drv`, keeping the
+ * statistics of the build.
+ */
+static Goal::Co<BuildResult> buildResolved(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const Derivation> & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode);
+
 Goal::Co<BuildResult>
 DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
-    /* Finish with the given outcome. `statsFrom` is the result whose
-       statistics of the build (e.g. its start time and CPU time) to
-       keep, if any. */
-    auto success = [&](BuildResult::Success::Status status,
-                       UnkeyedRealisation builtOutput,
-                       BuildResult statsFrom = {}) -> BuildResult {
+    /* Finish with `res`, accounting for it. */
+    auto finish = [&](BuildResult res) -> BuildResult {
         mcExpectedBuilds.reset();
 
-        if (status == BuildResult::Success::Built)
-            worker.doneBuilds++;
+        std::visit(
+            overloaded{
+                [&](const BuildResult::Success & success) {
+                    if (success.status == BuildResult::Success::Built)
+                        worker.doneBuilds++;
+                },
+                [&](const BuildResult::Failure & failure) {
+                    worker.exitStatusFlags.updateFromStatus(failure.status);
+                    if (failure.status != BuildResult::Failure::DependencyFailed)
+                        worker.failedBuilds++;
+                },
+            },
+            res.inner);
 
         worker.updateProgress();
 
-        auto res = std::move(statsFrom);
-        res.inner = BuildResult::Success{
-            .status = status,
-            .builtOutputs = {{wantedOutput, std::move(builtOutput)}},
-        };
         return res;
-    };
-
-    /* Account for having failed with `ex`, without finishing yet: for
-       when the failure is still to be returned, along with more of a
-       `BuildResult`. */
-    auto noteFailure = [&](const BuildError & ex) {
-        mcExpectedBuilds.reset();
-
-        worker.exitStatusFlags.updateFromStatus(ex.status);
-        if (ex.status != BuildResult::Failure::DependencyFailed)
-            worker.failedBuilds++;
-
-        worker.updateProgress();
     };
 
     /* Finish by failing with `ex`. */
     auto fail = [&](BuildError ex) {
-        noteFailure(ex);
+        finish({.inner = ex});
         throw std::move(ex);
     };
 
@@ -152,74 +154,22 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
     } else {
         try {
             if (auto valid = co_await substitute(*this, drvPath, *drv, wantedOutput, buildMode, drvOptions))
-                co_return success(valid->first, valid->second);
+                co_return finish(
+                    {.inner = BuildResult::Success{
+                         .status = valid->first,
+                         .builtOutputs = {{wantedOutput, valid->second}},
+                     }});
         } catch (BuildError & e) {
-            noteFailure(e);
-            throw;
+            fail(std::move(e));
         }
     }
 
     if (shouldResolve(*drv)) {
-        auto resolutionGoal = worker.makeDerivationResolutionGoal(drvPath, drv, buildMode);
-        /* We'll handle the error below. */
-        resolutionGoal->preserveFailure = true;
-        auto nrFailed = co_await await({resolutionGoal});
-
-        if (nrFailed != 0) {
-            auto * failure = resolutionGoal->buildResult->tryGetFailure();
-            assert(failure);
-            fail(*failure);
+        try {
+            co_return finish(co_await buildResolved(*this, drvPath, drv, wantedOutput, buildMode));
+        } catch (BuildError & e) {
+            fail(std::move(e));
         }
-
-        assert(resolutionGoal->resolvedDrv);
-        auto & [pathResolved, drvResolved] = *resolutionGoal->resolvedDrv;
-
-        auto resolvedDrvGoal = worker.makeDerivationGoal(
-            pathResolved,
-            make_ref<const Derivation>(unresolve(drvResolved)),
-            wantedOutput,
-            buildMode,
-            /*storeDerivation=*/true,
-            resolutionGoal->inputOrigins);
-
-        {
-            Goals waitees{resolvedDrvGoal};
-            co_await await(std::move(waitees));
-        }
-
-        trace("resolved derivation finished");
-
-        auto resolvedResult = *resolvedDrvGoal->buildResult;
-
-        co_return std::visit(
-            overloaded{
-                [&](const BuildResult::Success & resolvedSuccess) -> BuildResult {
-                    /* A successful `DerivationGoal` always has its wanted output among
-                       its built outputs (see `success`). */
-                    auto * realisation = get(resolvedSuccess.builtOutputs, wantedOutput);
-                    assert(realisation);
-
-                    auto status = resolvedSuccess.status;
-                    if (status == BuildResult::Success::AlreadyValid)
-                        status = BuildResult::Success::ResolvesToAlreadyValid;
-
-                    /* Keep the statistics of the build of the resolved derivation. */
-                    return success(status, *realisation, resolvedResult);
-                },
-                [&](const BuildResult::Failure &) -> BuildResult {
-                    BuildError ex{
-                        BuildResult::Failure::DependencyFailed,
-                        "build of resolved derivation '%s' failed",
-                        worker.store.printStorePath(pathResolved),
-                    };
-                    noteFailure(ex);
-                    /* Keep the statistics of the build of the resolved derivation. */
-                    auto res = resolvedResult;
-                    res.inner = std::move(ex);
-                    return res;
-                },
-            },
-            resolvedResult.inner);
     }
 
     /* Give up on substitution for the output we want, actually build this derivation */
@@ -467,6 +417,64 @@ static Goal::Co<std::optional<std::pair<BuildResult::Success::Status, UnkeyedRea
             worker.store.printStorePath(drvPath));
 
     co_return std::nullopt;
+}
+
+static Goal::Co<BuildResult> buildResolved(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const Derivation> & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode)
+{
+    auto & worker = goal.worker;
+
+    auto resolutionGoal = worker.makeDerivationResolutionGoal(drvPath, drv, buildMode);
+    /* We'll handle the error below. */
+    resolutionGoal->preserveFailure = true;
+    if (co_await goal.await({resolutionGoal}) != 0) {
+        auto * failure = resolutionGoal->buildResult->tryGetFailure();
+        assert(failure);
+        throw BuildError(*failure);
+    }
+
+    assert(resolutionGoal->resolvedDrv);
+    auto & [pathResolved, drvResolved] = *resolutionGoal->resolvedDrv;
+
+    auto resolvedDrvGoal = worker.makeDerivationGoal(
+        pathResolved,
+        make_ref<const Derivation>(unresolve(drvResolved)),
+        wantedOutput,
+        buildMode,
+        /*storeDerivation=*/true,
+        resolutionGoal->inputOrigins);
+
+    co_await goal.await({resolvedDrvGoal});
+
+    goal.trace("resolved derivation finished");
+
+    /* Keep the statistics of the build of the resolved derivation. */
+    auto res = *resolvedDrvGoal->buildResult;
+    std::visit(
+        overloaded{
+            [&](BuildResult::Success & resolvedSuccess) {
+                /* A successful `DerivationGoal` always has its wanted output among
+                   its built outputs. */
+                auto * realisation = get(resolvedSuccess.builtOutputs, wantedOutput);
+                assert(realisation);
+                if (resolvedSuccess.status == BuildResult::Success::AlreadyValid)
+                    resolvedSuccess.status = BuildResult::Success::ResolvesToAlreadyValid;
+                resolvedSuccess.builtOutputs = {{wantedOutput, *realisation}};
+            },
+            [&](BuildResult::Failure & failure) {
+                failure = BuildError{
+                    BuildResult::Failure::DependencyFailed,
+                    "build of resolved derivation '%s' failed",
+                    worker.store.printStorePath(pathResolved),
+                };
+            },
+        },
+        res.inner);
+    co_return res;
 }
 
 static Goal::Co<UnkeyedRealisation>
