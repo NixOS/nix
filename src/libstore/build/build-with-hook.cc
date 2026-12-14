@@ -135,42 +135,36 @@ asio::awaitable<BuildResult::Success> buildWithHook(
 
     /* The hook's own messages. */
     auto readFromHook = [&]() -> asio::awaitable<void> {
+        LineSink lines{[&](std::string_view line) {
+            auto json = parseJSONMessage(line, "the derivation builder");
+            if (!json)
+                return;
+            auto s = handleJSONLogMessage(*json, worker.act, hook->activities, "the derivation builder", true);
+            // ensure that logs from a builder using `ssh-ng://` as protocol
+            // are also available to `nix log`.
+            if (!s || !logFile->sink)
+                return;
+            const auto type = (*json)["type"];
+            const auto fields = (*json)["fields"];
+            if (type == resBuildLogLine) {
+                (*logFile->sink)((fields.size() > 0 ? fields[0].get<std::string>() : "") + "\n");
+            } else if (type == resSetPhase && !fields.is_null()) {
+                const auto phase = fields[0];
+                if (!phase.is_null()) {
+                    // nixpkgs' stdenv produces lines in the log to signal
+                    // phase changes.
+                    // We want to get the same lines in case of remote builds.
+                    // The format is:
+                    //   @nix { "action": "setPhase", "phase": "$curPhase" }
+                    const auto logLine = nlohmann::json::object({{"action", "setPhase"}, {"phase", phase}});
+                    (*logFile->sink)(
+                        "@nix " + logLine.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n");
+                }
+            }
+        }};
         std::array<char, 4096> buf;
-        std::string currentHookLine;
         while (auto n = co_await readChild(fromHook, asio::buffer(buf)))
-            for (auto c : std::string_view(buf.data(), n))
-                if (c == '\n') {
-                    auto json = parseJSONMessage(currentHookLine, "the derivation builder");
-                    if (json) {
-                        auto s =
-                            handleJSONLogMessage(*json, worker.act, hook->activities, "the derivation builder", true);
-                        // ensure that logs from a builder using `ssh-ng://` as protocol
-                        // are also available to `nix log`.
-                        if (s && logFile->sink) {
-                            const auto type = (*json)["type"];
-                            const auto fields = (*json)["fields"];
-                            if (type == resBuildLogLine) {
-                                (*logFile->sink)((fields.size() > 0 ? fields[0].get<std::string>() : "") + "\n");
-                            } else if (type == resSetPhase && !fields.is_null()) {
-                                const auto phase = fields[0];
-                                if (!phase.is_null()) {
-                                    // nixpkgs' stdenv produces lines in the log to signal
-                                    // phase changes.
-                                    // We want to get the same lines in case of remote builds.
-                                    // The format is:
-                                    //   @nix { "action": "setPhase", "phase": "$curPhase" }
-                                    const auto logLine =
-                                        nlohmann::json::object({{"action", "setPhase"}, {"phase", phase}});
-                                    (*logFile->sink)(
-                                        "@nix " + logLine.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
-                                        + "\n");
-                                }
-                            }
-                        }
-                    }
-                    currentHookLine.clear();
-                } else
-                    currentHookLine += c;
+            lines(std::string_view(buf.data(), n));
     };
 
     auto readBuilderOut =
