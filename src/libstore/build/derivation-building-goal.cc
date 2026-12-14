@@ -120,7 +120,7 @@ static asio::awaitable<Outcome> buildWithHook(
     BuildTimings & timings,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
-    PathLocks outputLocks);
+    PathLocks & outputLocks);
 
 static asio::awaitable<LocalBuildOutcome> buildLocally(
     GoalContext & goal,
@@ -132,7 +132,7 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
     const DerivationOptions<StorePath> & drvOptions,
-    PathLocks outputLocks,
+    PathLocks & outputLocks,
     std::optional<AsyncSemaphore::Handle> & buildSlot);
 
 /**
@@ -734,7 +734,7 @@ static asio::awaitable<Outcome> tryToBuild(
             goal.addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
     });
 
-    auto acquireResources = [&](PathLocks & outputLocks) -> asio::awaitable<bool> {
+    auto acquireResources = [&](PathLocks & outputLocks) -> asio::awaitable<std::optional<Outcome>> {
         goal.trace("trying to build");
 
         /**
@@ -795,7 +795,10 @@ static asio::awaitable<Outcome> tryToBuild(
             debug("skipping build of derivation '%s', someone beat us to it", worker.store.printStorePath(drvPath));
             outputLocks.setDeletion(true);
             outputLocks.unlock();
-            co_return true;
+            co_return Outcome{BuildResult::Success{
+                .status = BuildResult::Success::AlreadyValid,
+                .builtOutputs = std::move(validOutputs),
+            }};
         }
 
         /* If any of the outputs already exist but are not valid, delete
@@ -810,97 +813,98 @@ static asio::awaitable<Outcome> tryToBuild(
             }
         }
 
-        co_return false;
+        co_return std::nullopt;
+    };
+
+    /* What is left to do once either the hook or a local build has
+       built the outputs, while we still hold their locks. */
+    auto finishBuilt = [&](PathLocks & outputLocks, Outcome outcome) -> asio::awaitable<Outcome> {
+        auto * success = std::get_if<BuildResult::Success>(&outcome);
+        if (!success)
+            co_return outcome;
+
+        StorePathSet outputPaths;
+        /* In the check case we install no store objects, and so
+           `builtOutputs` is empty. However, per issue #14287, there is
+           an expectation that the post-build hook is still executed.
+           (This is useful for e.g. logging successful deterministic rebuilds.)
+
+           In order to make that work, in the check case just load the
+           (preexisting) infos from scratch, rather than relying on what
+           `DerivationBuilder` returned to us. */
+        for (auto & [_, output] : buildMode == bmCheck
+                                      ? checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second
+                                      : success->builtOutputs) {
+            // for sake of `bmRepair`
+            worker.markContentsGood(output.outPath);
+            outputPaths.insert(output.outPath);
+        }
+
+        if (worker.settings.postBuildHook.get() != "") {
+#ifdef _WIN32
+            throw UnimplementedError("the post-build hook is not yet supported on Windows");
+#else
+            co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
+#endif
+        }
+
+        /* It is now safe to delete the lock files, since all future
+           lockers will see that the output paths are valid; they will
+           not create new lock files with the same names as the old
+           (unlinked) lock files. */
+        outputLocks.setDeletion(true);
+        outputLocks.unlock();
+        co_return outcome;
     };
 
     auto tryHookLoop = [&]() -> asio::awaitable<std::optional<Outcome>> {
-        {
+        /* Created when the hook first postpones, and lives until it
+           accepts or declines. */
+        std::unique_ptr<Activity> act;
+
+        while (true) {
             PathLocks outputLocks;
-            if (co_await acquireResources(outputLocks))
-                co_return Outcome{BuildResult::Success{
-                    .status = BuildResult::Success::AlreadyValid,
-                    .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
-                }};
+            if (auto alreadyValid = co_await acquireResources(outputLocks))
+                co_return std::move(*alreadyValid);
 
             switch (
                 tryBuildHook(worker, drvPath, drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
-            case rpAccept:
+            case rpAccept: {
                 /* Yes, it has started doing so.  Wait until we get
                    EOF from the hook. The local build slot, if any, is
                    not needed for a remote build. */
                 buildSlot.reset();
-                co_return co_await buildWithHook(
-                    goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs, std::move(outputLocks));
+                auto outcome = co_await buildWithHook(
+                    goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs, outputLocks);
+                co_return co_await finishBuilt(outputLocks, std::move(outcome));
+            }
             case rpDecline:
                 // We should do it ourselves.
                 co_return std::nullopt;
             case rpPostpone:
                 /* Not now; wait until at least one child finishes or
                    the wake-up timeout expires. */
+                if (!act)
+                    act = std::make_unique<Activity>(
+                        *logger,
+                        lvlWarn,
+                        actBuildWaiting,
+                        fmt("waiting for a machine to build '%s'", Magenta(worker.store.printStorePath(drvPath))));
                 break;
             }
-        }
 
-        PathLocks outputLocks;
-        bool valid = false;
-        {
-            // First attempt was postponed. Retry in a loop with an activity
-            // that lives until accept or decline.
-            Activity act(
-                *logger,
-                lvlWarn,
-                actBuildWaiting,
-                fmt("waiting for a machine to build '%s'", Magenta(worker.store.printStorePath(drvPath))));
-
-            while (true) {
-                co_await goal.waitForAWhile();
-                valid = co_await acquireResources(outputLocks);
-                if (valid)
-                    break;
-
-                switch (tryBuildHook(
-                    worker, drvPath, drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
-                case rpAccept:
-                    /* Yes, it has started doing so.  Wait until we get
-                       EOF from the hook. The local build slot, if any, is
-                       not needed for a remote build. */
-                    buildSlot.reset();
-                    break;
-                case rpPostpone:
-                    /* Not now; wait until at least one child finishes or
-                       the wake-up timeout expires. */
-                    outputLocks.unlock();
-                    continue;
-                case rpDecline:
-                    // We should do it ourselves.
-                    co_return std::nullopt;
-                }
-
-                break;
-            }
-        }
-
-        if (valid) {
-            co_return Outcome{BuildResult::Success{
-                .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
-            }};
-        } else {
-            co_return co_await buildWithHook(
-                goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs, std::move(outputLocks));
+            outputLocks.unlock();
+            co_await goal.waitForAWhile();
         }
     };
 
     auto tryBuildLocally = [&]() -> asio::awaitable<std::optional<LocalBuildOutcome>> {
         if (auto * cap = std::get_if<LocalBuildCapability>(&localBuildResult)) {
             PathLocks outputLocks;
-            if (co_await acquireResources(outputLocks))
-                co_return Outcome{BuildResult::Success{
-                    .status = BuildResult::Success::AlreadyValid,
-                    .builtOutputs = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second,
-                }};
+            if (auto alreadyValid = co_await acquireResources(outputLocks))
+                co_return std::move(*alreadyValid);
 
-            co_return co_await buildLocally(
+            auto local = co_await buildLocally(
                 goal,
                 drvPath,
                 drv,
@@ -910,8 +914,11 @@ static asio::awaitable<Outcome> tryToBuild(
                 inputPaths,
                 initialOutputs,
                 drvOptions,
-                std::move(outputLocks),
+                outputLocks,
                 buildSlot);
+            if (auto * outcome = std::get_if<Outcome>(&local))
+                co_return co_await finishBuilt(outputLocks, std::move(*outcome));
+            co_return local;
         }
 
         co_return std::nullopt;
@@ -958,7 +965,7 @@ static asio::awaitable<Outcome> buildWithHook(
     BuildTimings & timings,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
-    PathLocks outputLocks)
+    PathLocks & outputLocks)
 {
     auto & worker = goal.worker;
 
@@ -1127,20 +1134,6 @@ static asio::awaitable<Outcome> buildWithHook(
                 throw Error("some outputs are unexpectedly invalid");
             return validOutputs;
         }();
-
-    StorePathSet outputPaths;
-    for (auto & [_, output] : builtOutputs)
-        outputPaths.insert(output.outPath);
-
-    if (worker.settings.postBuildHook.get() != "")
-        co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
-
-    /* It is now safe to delete the lock files, since all future
-       lockers will see that the output paths are valid; they will
-       not create new lock files with the same names as the old
-       (unlinked) lock files. */
-    outputLocks.setDeletion(true);
-    outputLocks.unlock();
 
     co_return BuildResult::Success{
         .status = BuildResult::Success::Built,
@@ -1387,7 +1380,7 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
     const DerivationOptions<StorePath> & drvOptions,
-    PathLocks outputLocks,
+    PathLocks & outputLocks,
     std::optional<AsyncSemaphore::Handle> & buildSlot)
 {
     auto & worker = goal.worker;
@@ -1415,46 +1408,8 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
         co_return NeedsSlot{};
     }
 
-    auto outcome = co_await runBuilder(
+    co_return co_await runBuilder(
         goal, drvPath, drv, buildMode, timings, std::move(localBuildCap), inputPaths, initialOutputs, drvOptions);
-    auto * success = std::get_if<BuildResult::Success>(&outcome);
-    if (!success) {
-        outputLocks.unlock();
-        co_return std::move(outcome);
-    }
-
-    StorePathSet outputPaths;
-    /* In the check case we install no store objects, and so
-       `builtOutputs` is empty. However, per issue #14287, there is
-       an expectation that the post-build hook is still executed.
-       (This is useful for e.g. logging successful deterministic rebuilds.)
-
-       In order to make that work, in the check case just load the
-       (preexisting) infos from scratch, rather than relying on what
-       `DerivationBuilder` returned to us. */
-    for (auto & [_, output] : buildMode == bmCheck
-                                  ? checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second
-                                  : success->builtOutputs) {
-        // for sake of `bmRepair`
-        worker.markContentsGood(output.outPath);
-        outputPaths.insert(output.outPath);
-    }
-
-    if (worker.settings.postBuildHook.get() != "") {
-#ifdef _WIN32
-        throw UnimplementedError("the post-build hook is not yet supported on Windows");
-#else
-        co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
-#endif
-    }
-
-    /* It is now safe to delete the lock files, since all future
-       lockers will see that the output paths are valid; they will
-       not create new lock files with the same names as the old
-       (unlinked) lock files. */
-    outputLocks.setDeletion(true);
-    outputLocks.unlock();
-    co_return std::move(outcome);
 }
 
 static BuildError fixupBuilderFailureErrorMessage(
