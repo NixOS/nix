@@ -137,9 +137,7 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
                 waitees.insert(worker.makePathSubstitutionGoal(i));
 
         auto refGoals = waitees;
-        co_await await(std::move(waitees));
-
-        if (nrFailed > 0) {
+        if (co_await await(std::move(waitees)) > 0) {
             /* If the references are merely not available anywhere, then
                neither is this path, and the waiter should build instead.
                Anything worse is a failure in its own right. */

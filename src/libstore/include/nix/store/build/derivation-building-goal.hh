@@ -79,7 +79,11 @@ private:
     using LocalBuildOutcome = std::variant<Result, NeedsSlot>;
 
     Co<BuildResult> init();
-    Co<void> realiseInputs();
+    /**
+     * Obtain the inputs of the derivation, returning how many could not
+     * be obtained.
+     */
+    Co<size_t> realiseInputs();
     Co<Result> tryToBuild(BuildTimings & timings);
     Co<Result> buildWithHook(
         BuildTimings & timings,

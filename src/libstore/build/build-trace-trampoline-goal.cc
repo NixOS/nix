@@ -40,7 +40,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
                     outputDeriving.output,
                 });
 
-                co_await await(Goals{upcast_goal(g)});
+                auto nrFailed = co_await await(Goals{upcast_goal(g)});
 
                 /* Its failure, if any, is ours: in particular a mere lack of
                    substituters for it is a mere lack of substituters for us. */
@@ -121,9 +121,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
 
         auto g = worker.makeDerivationResolutionGoal(id2.drvPath, make_ref<const Derivation>(*drvOpt), bmNormal);
 
-        co_await await(Goals{g});
-
-        if (nrFailed > 0)
+        if (co_await await(Goals{g}) > 0)
             /* Then it cannot be built either, which is for whoever goes on
                to build it to report. As far as the build trace goes, there
                is just no entry. */

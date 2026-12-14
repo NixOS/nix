@@ -76,6 +76,8 @@ Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::l
 {
     trace("need to load derivation from file");
 
+    size_t nrFailed = 0;
+
     /* The first thing to do is to make sure that the derivation
        exists.  If it doesn't, it may be built from another derivation,
        or merely substituted. We can make goal to get it and not worry
@@ -108,7 +110,7 @@ Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::l
     } else {
         trace("need to obtain drv we want to build");
         Goals waitees{worker.makeGoal(DerivedPath::fromSingle(*drvReq))};
-        co_await await(std::move(waitees));
+        nrFailed = co_await await(std::move(waitees));
     }
 
     trace("outer load and build derivation");
@@ -177,7 +179,7 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
         concreteDrvGoals.insert(std::move(g));
     }
 
-    co_await await(concreteDrvGoals);
+    auto nrFailed = co_await await(concreteDrvGoals);
 
     trace("outer build done");
 
