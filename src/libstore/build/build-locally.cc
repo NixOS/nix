@@ -36,7 +36,7 @@ namespace nix {
 asio::awaitable<BuildResult::Success> buildLocally(
     BuildingGoalContext & goal,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     BuildMode buildMode,
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
@@ -185,12 +185,12 @@ asio::awaitable<BuildResult::Success> buildLocally(
         defaultPathsInChroot.insert_or_assign(p, ChrootPath{.source = p});
     }
 
-    auto desugaredEnv = DesugaredEnv::create(worker.store, *drv, drvOptions, inputPaths);
+    auto desugaredEnv = DesugaredEnv::create(worker.store, drv, drvOptions, inputPaths);
 
     DerivationBuilderParams params{
         .drvPath = drvPath,
         .timings = timings,
-        .drv = *drv,
+        .drv = drv,
         .drvOptions = drvOptions,
         .inputPaths = inputPaths,
         .initialOutputs = initialOutputs,
@@ -251,8 +251,7 @@ asio::awaitable<BuildResult::Success> buildLocally(
 
     buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode);
 
-    co_await readBuilderLog(
-        builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, [&] { return logLimitExceeded(goal); });
+    co_await readBuilderLog(builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, goal.getName());
 
     buildLog->flush();
 
@@ -267,12 +266,12 @@ asio::awaitable<BuildResult::Success> buildLocally(
     if (!statusOk(status)) {
         builder->cleanupBuild(false);
         throw fixupBuilderFailureErrorMessage(
-            worker,
+            worker.store,
             drvPath,
             drv,
             {
-                !derivation::type(*drv).isSandboxed() || diskFull ? BuildResult::Failure::TransientFailure
-                                                                  : BuildResult::Failure::PermanentFailure,
+                !derivation::type(drv).isSandboxed() || diskFull ? BuildResult::Failure::TransientFailure
+                                                                 : BuildResult::Failure::PermanentFailure,
                 status,
                 diskFull ? "\nnote: build failure may have been caused by lack of free disk space" : "",
             },
@@ -281,12 +280,12 @@ asio::awaitable<BuildResult::Success> buildLocally(
 
     SingleDrvOutputs builtOutputs;
     try {
-        if (drvOptions.getRequiredSystemFeatures(*drv).count(std::string{drvFeatureBuilderRpcV0})) {
+        if (drvOptions.getRequiredSystemFeatures(drv).count(std::string{drvFeatureBuilderRpcV0})) {
             /* The builder checked and registered each submission as it
                arrived, so all that is left is making sure every output
                was submitted. */
             auto submittedOutputs = *submitted->readLock();
-            for (auto & [outputName, output] : drv->outputs) {
+            for (auto & [outputName, output] : drv.outputs) {
                 auto * outputPath = get(submittedOutputs, outputName);
                 if (!outputPath)
                     throw BuildError(
@@ -302,7 +301,7 @@ asio::awaitable<BuildResult::Success> buildLocally(
             builtOutputs = builder->registerOutputs(localBuildCap.localStore);
         builder->cleanupBuild(true);
     } catch (BuilderFailureError & e) {
-        throw fixupBuilderFailureErrorMessage(worker, drvPath, drv, std::move(e), *buildLog);
+        throw fixupBuilderFailureErrorMessage(worker.store, drvPath, drv, std::move(e), *buildLog);
     }
 
     co_return BuildResult::Success{
