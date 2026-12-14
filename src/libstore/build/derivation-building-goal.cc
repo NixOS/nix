@@ -505,7 +505,7 @@ Goal::Co<void> DerivationBuildingGoal::realiseInputs()
                 "dependency '%s' of '%s' does not exist, and substitution is disabled",
                 worker.store.printStorePath(i),
                 worker.store.printStorePath(drvPath));
-        waitees.insert(upcast_goal(worker.makePathSubstitutionGoal(i)));
+        waitees.push_back(upcast_goal(worker.makePathSubstitutionGoal(i)));
     }
 
     co_await await(std::move(waitees));

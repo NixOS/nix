@@ -204,12 +204,12 @@ asio::thread_pool & Worker::getSubstitutionThreadPool()
     return *substitutionThreadPool;
 }
 
-asio::awaitable<void> Worker::awaitTopGoals()
+asio::awaitable<void> Worker::awaitTopGoals(Goals goals)
 {
     /* An interrupt that arrived before this coroutine started found no
        cancellation slot to emit into yet (see @ref run), so look. */
     checkInterrupt();
-    co_await Goal::join(topGoals, settings.keepGoing);
+    co_await Goal::join(goals, settings.keepGoing);
 }
 
 void Worker::run(const Goals & _topGoals)
@@ -253,10 +253,11 @@ void Worker::run(const Goals & _topGoals)
         },
         asio::bind_cancellation_slot(stopBackground.slot(), asio::detached));
 
-    asio::co_spawn(ex, awaitTopGoals(), asio::bind_cancellation_slot(interrupted.slot(), [&](std::exception_ptr e) {
-                       runError = e;
-                       stopBackground.emit(asio::cancellation_type::terminal);
-                   }));
+    asio::co_spawn(
+        ex, awaitTopGoals(_topGoals), asio::bind_cancellation_slot(interrupted.slot(), [&](std::exception_ptr e) {
+            runError = e;
+            stopBackground.emit(asio::cancellation_type::terminal);
+        }));
 
     ioContext.run();
 

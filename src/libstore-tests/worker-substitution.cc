@@ -90,7 +90,7 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     // Run the worker with -j0 semantics (no local builds, only substitution)
     // The worker.run() takes a set of goals
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after (should match the substituter)
@@ -163,7 +163,7 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
 
     // Run the worker
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after (should match the substituter)
@@ -250,7 +250,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
 
     // Run the worker
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after
@@ -420,7 +420,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
 
     // Run the worker
     Goals goals;
-    goals.insert(upcast_goal(goal));
+    goals.push_back(upcast_goal(goal));
     worker.run(goals);
 
     // Snapshot the destination store after

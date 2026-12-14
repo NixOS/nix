@@ -174,7 +174,7 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
         auto g = upcast_goal(worker.makeDerivationGoal(drvPath, sharedDrv, output, buildMode, false));
         g->preserveFailure = true;
         /* We will finish with it ourselves, as if we were the derivational goal. */
-        concreteDrvGoals.insert(std::move(g));
+        concreteDrvGoals.push_back(std::move(g));
     }
 
     co_await await(concreteDrvGoals);
