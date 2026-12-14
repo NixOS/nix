@@ -144,8 +144,8 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
                neither is this path, and the waiter should build instead.
                Anything worse is a failure in its own right. */
             bool onlyLackOfSubstituters = std::ranges::all_of(refGoals, [](const GoalPtr & g) {
-                auto * failure = g->buildResult.tryGetFailure();
-                return g->exitCode != ecFailed || (failure && failure->status == BuildResult::Failure::NoSubstituters);
+                auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+                return !failure || failure->status == BuildResult::Failure::NoSubstituters;
             });
             co_return BuildResult{
                 .inner = BuildResult::Failure{{

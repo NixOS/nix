@@ -46,7 +46,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
                 /* Its failure, if any, is ours: in particular a mere lack of
                    substituters for it is a mere lack of substituters for us. */
                 if (nrFailed > 0)
-                    co_return g->buildResult;
+                    co_return *g->buildResult;
 
                 co_return g->outputInfo->outPath;
             },
@@ -151,7 +151,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
        derivation, but that's fine. We're not writing it to the DB; that's
        `g`'s job. */
     outputInfo = g->outputInfo;
-    co_return g->buildResult;
+    co_return *g->buildResult;
 }
 
 } // namespace nix

@@ -52,8 +52,6 @@ typedef std::map<StorePath, WeakGoalPtr> WeakGoalMap;
 struct Goal : public std::enable_shared_from_this<Goal>
 {
 public:
-    typedef enum { ecSuccess, ecFailed } ExitCode;
-
     template<typename T>
     using Co = asio::awaitable<T>;
 
@@ -71,8 +69,8 @@ private:
 
     /**
      * Top-level coroutine of this goal. Saved in a constructor and moved-from in
-     * maybeSpawnLazily(). Produces the goal's result, from which @ref finish derives
-     * its exit code.
+     * maybeSpawnLazily(). Produces the goal's result, which @ref finish
+     * stores as @ref buildResult.
      */
     asio::awaitable<BuildResult> topCoroutine;
 
@@ -149,18 +147,14 @@ public:
     std::string name;
 
     /**
-     * How the goal finished, once it has: set exactly once, by @ref
-     * finish, from whether @ref buildResult is a success or a failure. Not
-     * set while the goal is still running, or if it never ran or was
-     * cancelled.
+     * How the goal finished, once it has: what its top-level coroutine
+     * returned. Set exactly once, by @ref finish. Not set while the goal
+     * is still running, or if it never ran, was cancelled, or ended with
+     * an error.
+     *
+     * The goal failed exactly when this is a failure.
      */
-    std::optional<ExitCode> exitCode;
-
-    /**
-     * What the top-level coroutine returned, once it has. Until then,
-     * a default-constructed (failed) result.
-     */
-    BuildResult buildResult;
+    std::optional<BuildResult> buildResult;
 
     /**
      * Register something to run only after this goal has finished and
@@ -183,7 +177,7 @@ protected:
      */
     bool isDone() const noexcept
     {
-        return exitCode || error;
+        return buildResult || error;
     }
 
 public:

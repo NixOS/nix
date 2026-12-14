@@ -141,8 +141,8 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         assert(!type(*drv).isImpure());
 
         bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
-            auto * failure = g->buildResult.tryGetFailure();
-            return g->exitCode == ecFailed && !(failure && failure->status == BuildResult::Failure::NoSubstituters);
+            auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+            return failure && failure->status != BuildResult::Failure::NoSubstituters;
         });
 
         if (substituterFailed && !worker.settings.tryFallback) {
@@ -179,7 +179,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         co_await await({resolutionGoal});
 
         if (nrFailed != 0) {
-            auto * failure = resolutionGoal->buildResult.tryGetFailure();
+            auto * failure = resolutionGoal->buildResult->tryGetFailure();
             assert(failure);
             co_return this->failure(*failure);
         }
@@ -202,7 +202,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
 
         trace("resolved derivation finished");
 
-        auto resolvedResult = resolvedDrvGoal->buildResult;
+        auto resolvedResult = *resolvedDrvGoal->buildResult;
 
         co_return std::visit(
             overloaded{
@@ -351,7 +351,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
 
     trace("outer build done");
 
-    auto result = g->buildResult;
+    auto result = *g->buildResult;
 
     if (auto * successP = result.tryGetSuccess()) {
         auto & success = *successP;

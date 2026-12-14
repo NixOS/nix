@@ -50,14 +50,13 @@ void Goal::finish(std::exception_ptr ex, BuildResult result)
 {
     /* Should be finished only once. */
     assert(!error);
-    assert(!exitCode);
+    assert(!buildResult);
 
     /* Stash the exception internally so that waiters are aware of it. */
     error = ex;
 
     if (!ex) {
         buildResult = std::move(result);
-        exitCode = buildResult.tryGetSuccess() ? ecSuccess : ecFailed;
         trace("done");
     }
 
@@ -66,8 +65,8 @@ void Goal::finish(std::exception_ptr ex, BuildResult result)
        substitute, will try building" - that's expected behavior, not an
        error. Top-level goals are not logged either: their failure is
        reported by whoever ran the worker. */
-    if (const auto * failure = buildResult.tryGetFailure();
-        exitCode == ecFailed && failure && failure->status != BuildResult::Failure::NoSubstituters) {
+    if (const auto * failure = buildResult ? buildResult->tryGetFailure() : nullptr;
+        failure && failure->status != BuildResult::Failure::NoSubstituters) {
         if (!preserveFailure && !worker.topGoals.count(shared_from_this()))
             logError(failure->info());
         else
@@ -98,7 +97,7 @@ Goal::Co<void> Goal::join(GoalPtr goal)
 {
     goal->maybeSpawnLazily();
 
-    if (goal->exitCode)
+    if (goal->buildResult)
         co_return;
 
     if (goal->error)
@@ -118,7 +117,7 @@ Goal::Co<void> Goal::join(GoalPtr goal)
     auto leave = [goal, left]() {
         if (std::exchange(*left, true))
             return;
-        if (--goal->numWaiters == 0 && !goal->exitCode && !goal->error) {
+        if (--goal->numWaiters == 0 && !goal->buildResult && !goal->error) {
             /* Erase if from the scheduler entirely now, since it's no longer needed
                by anything. */
             goal->worker.removeGoal(goal);
@@ -161,7 +160,7 @@ Goal::Co<void> Goal::join(GoalPtr goal)
     if (goal->error)
         rethrowExceptionCopy(goal->error);
 
-    assert(goal->exitCode);
+    assert(goal->buildResult);
 }
 
 Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
@@ -201,9 +200,8 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
                                 error = ex;
                             /* Without --keep-going, we cancel all other goals on first error.
                                A mere lack of substituters is not that kind of failure. */
-                            auto * failure = goal->buildResult.tryGetFailure();
-                            bool failed = goal->exitCode == ecFailed
-                                          && !(failure && failure->status == BuildResult::Failure::NoSubstituters);
+                            auto * failure = goal->buildResult ? goal->buildResult->tryGetFailure() : nullptr;
+                            bool failed = failure && failure->status != BuildResult::Failure::NoSubstituters;
                             if (!keepGoing && (realError || failed))
                                 for (auto & s : cancelSignal)
                                     s.emit(asio::cancellation_type::terminal);
@@ -229,9 +227,7 @@ Goal::Co<void> Goal::await(Goals waitees)
 
     for (auto & w : waitees) {
         /* A waitee that was cancelled never finished. */
-        if (!w->exitCode)
-            continue;
-        if (*w->exitCode == ecFailed)
+        if (w->buildResult && w->buildResult->tryGetFailure())
             ++nrFailed;
     }
 }
