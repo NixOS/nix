@@ -506,12 +506,13 @@ static Goal::Co<BuildResult::Success> tryToBuild(
            an expectation that the post-build hook is still executed.
            (This is useful for e.g. logging successful deterministic rebuilds.)
 
-           In order to make that work, in the check case just load the
+           In order to make that work, and so that we report the outputs
+           that were checked, in the check case just load the
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
-        for (auto & [_, output] : buildMode == bmCheck
-                                      ? validOutputs(drvPath, checkOutputs(worker, drvPath, *drv, buildMode))
-                                      : success.builtOutputs) {
+        if (buildMode == bmCheck)
+            success.builtOutputs = validOutputs(drvPath, checkOutputs(worker, drvPath, *drv, buildMode));
+        for (auto & [_, output] : success.builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
             outputPaths.insert(output.outPath);
@@ -696,17 +697,54 @@ std::map<std::string, InitialOutput>
 checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
     std::map<std::string, InitialOutput> outputs;
-    for (auto & [outputName, _] : drv.outputs) {
-        auto checked = checkOutput(worker, drvPath, drv, outputName, buildMode);
-        outputs.insert_or_assign(
-            outputName,
-            InitialOutput{
-                .known = checked ? std::optional{InitialOutputStatus{
-                                       .path = checked->first.outPath,
-                                       .status = checked->second,
-                                   }}
-                                 : std::nullopt,
-            });
+    for (auto & [outputName, output] : drv.outputs) {
+        auto & initialOutput = outputs[outputName];
+
+        /* The outputs of an impure derivation are never known
+           beforehand. */
+        if (type(drv).isImpure())
+            continue;
+
+        /* Where the output is, if known: from a realisation, or else
+           statically. */
+        std::optional<UnkeyedRealisation> realisation;
+        if (auto path = output.path(worker.store, drv.name, outputName))
+            realisation = UnkeyedRealisation{.outPath = std::move(*path)};
+        if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations))
+            for (auto * drvStore : {&worker.evalStore, &worker.store})
+                if (auto real = drvStore->queryRealisation(DrvOutput{drvPath, outputName})) {
+                    realisation = *real;
+                    break;
+                }
+        if (!realisation)
+            continue;
+
+        auto & outputPath = realisation->outPath;
+        bool checkHash = buildMode == bmRepair;
+        PathStatus status = !worker.store.isValidPath(outputPath)               ? PathStatus::Absent
+                            : !checkHash || worker.pathContentsGood(outputPath) ? PathStatus::Valid
+                                                                                : PathStatus::Corrupt;
+
+        if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations) && status == PathStatus::Valid) {
+            // We know the output because it's a static output of the
+            // derivation, and the output path is valid, but we don't have
+            // its realisation stored (probably because it has been built
+            // without the `ca-derivations` experimental flag).
+            worker.store.registerDrvOutput(
+                Realisation{
+                    *realisation,
+                    {
+                        .drvPath = drvPath,
+                        .outputName = outputName,
+                    },
+                },
+                NoCheckSigs);
+        }
+
+        initialOutput.known = InitialOutputStatus{
+            .path = outputPath,
+            .status = status,
+        };
     }
     return outputs;
 }

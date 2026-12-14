@@ -44,11 +44,19 @@ DerivationGoal::DerivationGoal(
 }
 
 /**
- * Aborts if any output is not valid or corrupt, and otherwise
- * returns a 'Realisation' for the wanted output.
+ * Where the wanted output of @p drv is, if that is known without asking
+ * substituters: from the build trace of our stores, or else statically.
  */
-static UnkeyedRealisation assertPathValidity(
-    Worker & worker,
+static std::optional<UnkeyedRealisation>
+findOutput(Worker & worker, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
+
+/**
+ * The wanted output, if it is valid already, so that there is nothing to
+ * do: when repairing, if it is also not corrupt, once its closure is
+ * repaired. Never when checking, which builds anyway.
+ */
+static Goal::Co<std::optional<UnkeyedRealisation>> alreadyValid(
+    Goal & goal,
     const StorePath & drvPath,
     const Derivation & drv,
     const OutputName & wantedOutput,
@@ -56,23 +64,22 @@ static UnkeyedRealisation assertPathValidity(
 
 /**
  * Repair the closure of the wanted output of @p drv, whose own outputs
- * are known to be valid, returning its realisation once it is.
+ * are known to be valid.
  */
-static Goal::Co<UnkeyedRealisation>
+static Goal::Co<void>
 repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
 
 /**
- * Make the wanted output valid without building it, if it can be: it
- * may be valid already, or be substituted. Returns how it came to be
- * valid, with its realisation, or nothing if it is to be built.
+ * Obtain the wanted output from substituters, finding out where it is
+ * from their build traces if need be: when repairing, also repair its
+ * closure. Returns its realisation, or nothing if it is to be built.
  */
-static Goal::Co<std::optional<std::pair<BuildResult::Success::Status, UnkeyedRealisation>>> substitute(
+static Goal::Co<std::optional<UnkeyedRealisation>> substitute(
     Goal & goal,
     const StorePath & drvPath,
     const Derivation & drv,
     const OutputName & wantedOutput,
-    BuildMode buildMode,
-    const DerivationOptions<SingleDerivedPath> & drvOptions);
+    BuildMode buildMode);
 
 /**
  * Build `drv` by way of the derivation it resolves to, which a
@@ -153,14 +160,35 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         experimentalFeatureSettings.require(Xp::ImpureDerivations);
     } else {
         try {
-            if (auto valid = co_await substitute(*this, drvPath, *drv, wantedOutput, buildMode, drvOptions))
+            if (auto valid = co_await alreadyValid(*this, drvPath, *drv, wantedOutput, buildMode))
                 co_return finish(
                     {.inner = BuildResult::Success{
-                         .status = valid->first,
-                         .builtOutputs = {{wantedOutput, valid->second}},
+                         .status = BuildResult::Success::AlreadyValid,
+                         .builtOutputs = {{wantedOutput, *valid}},
                      }});
+            if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings))
+                if (auto substituted = co_await substitute(*this, drvPath, *drv, wantedOutput, buildMode))
+                    /* When checking, we build anyway, now with something
+                       to check against. */
+                    if (buildMode != bmCheck)
+                        co_return finish(
+                            {.inner = BuildResult::Success{
+                                 .status = buildMode == bmRepair ? BuildResult::Success::AlreadyValid
+                                                                 : BuildResult::Success::Substituted,
+                                 .builtOutputs = {{wantedOutput, *substituted}},
+                             }});
         } catch (BuildError & e) {
             fail(std::move(e));
+        }
+
+        if (buildMode == bmCheck) {
+            auto realisation = findOutput(worker, drvPath, *drv, wantedOutput);
+            if (!realisation || !worker.store.isValidPath(realisation->outPath))
+                throw Error(
+                    "some outputs of '%s' are not valid, so checking is not possible\n"
+                    "Hint: --rebuild and --check error if the derivation was not previously built and cannot be substituted.\n"
+                    "      Remove it to perform a fresh build, or use --repair to rewrite missing or corrupted builds in the store.",
+                    worker.store.printStorePath(drvPath));
         }
     }
 
@@ -293,130 +321,146 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
 
     auto result = *g->buildResult;
 
-    if (auto * successP = result.tryGetSuccess()) {
-        auto & success = *successP;
-        if (buildMode == bmCheck) {
-            /* In checking mode, the builder will not register any outputs.
-               So we want to make sure the ones that we wanted to check are
-               properly there. */
-            success.builtOutputs = {{wantedOutput, assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode)}};
-        } else {
-            /* Otherwise the builder will give us info for out output, but
-               also for other outputs. Filter down to just our output so as
-               not to leak info on unrelated things. */
-            std::erase_if(success.builtOutputs, [&](auto & output) { return output.first != wantedOutput; });
+    if (auto * success = result.tryGetSuccess()) {
+        /* The builder gives us info for our output, but also for other
+           outputs. Filter down to just our output so as not to leak info
+           on unrelated things. */
+        std::erase_if(success->builtOutputs, [&](auto & output) { return output.first != wantedOutput; });
 
-            /* If the wanted output is not in builtOutputs (e.g., because it
-               was already valid and therefore not re-registered), we need to
-               add it ourselves to ensure we return the correct information. */
-            if (success.builtOutputs.count(wantedOutput) == 0) {
-                debug(
-                    "BUG! wanted output '%s' not in builtOutputs, working around by adding it manually", wantedOutput);
-                success.builtOutputs = {
-                    {wantedOutput, assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode)}};
-            }
+        /* If the wanted output is not in builtOutputs (e.g., because it
+           was already valid and therefore not re-registered), we need to
+           add it ourselves to ensure we return the correct information. */
+        if (!success->builtOutputs.contains(wantedOutput)) {
+            debug("BUG! wanted output '%s' not in builtOutputs, working around by adding it manually", wantedOutput);
+            auto realisation = findOutput(worker, drvPath, *drv, wantedOutput);
+            if (!realisation || !worker.store.isValidPath(realisation->outPath))
+                throw Error("some outputs are unexpectedly invalid");
+            success->builtOutputs = {{wantedOutput, *realisation}};
         }
     }
 
     co_return result;
 }
 
-static Goal::Co<std::optional<std::pair<BuildResult::Success::Status, UnkeyedRealisation>>> substitute(
+static std::optional<UnkeyedRealisation>
+findOutput(Worker & worker, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
+{
+    if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations))
+        for (auto * drvStore : {&worker.evalStore, &worker.store})
+            if (auto real = drvStore->queryRealisation(DrvOutput{drvPath, wantedOutput}))
+                return *real;
+    if (auto path = drv.outputs.at(wantedOutput).path(worker.store, drv.name, wantedOutput))
+        return UnkeyedRealisation{.outPath = std::move(*path)};
+    return std::nullopt;
+}
+
+/**
+ * Record in the build trace that the wanted output is `realisation`,
+ * which is valid. Without `ca-derivations`, it is not recorded, but
+ * then nothing reads it either.
+ */
+static void recordOutput(
+    Worker & worker, const StorePath & drvPath, const OutputName & wantedOutput, const UnkeyedRealisation & realisation)
+{
+    if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations))
+        // We may know the output because it's a static output of the
+        // derivation, and the output path is valid, but we don't have
+        // its realisation stored (probably because it has been built
+        // without the `ca-derivations` experimental feature).
+        worker.store.registerDrvOutput(
+            Realisation{
+                realisation,
+                {
+                    .drvPath = drvPath,
+                    .outputName = wantedOutput,
+                },
+            },
+            NoCheckSigs);
+}
+
+static Goal::Co<std::optional<UnkeyedRealisation>> alreadyValid(
     Goal & goal,
     const StorePath & drvPath,
     const Derivation & drv,
     const OutputName & wantedOutput,
-    BuildMode buildMode,
-    const DerivationOptions<SingleDerivedPath> & drvOptions)
+    BuildMode buildMode)
 {
     auto & worker = goal.worker;
 
-    /* Check what outputs paths are not already valid. */
-    auto checkResult = checkOutput(worker, drvPath, drv, wantedOutput, buildMode);
+    if (buildMode == bmCheck)
+        co_return std::nullopt;
 
-    /* If they are all valid, then we're done. */
-    if (checkResult && checkResult->second == PathStatus::Valid && buildMode == bmNormal) {
-        co_return std::pair{BuildResult::Success::AlreadyValid, checkResult->first};
-    }
+    auto realisation = findOutput(worker, drvPath, drv, wantedOutput);
+    if (!realisation || !worker.store.isValidPath(realisation->outPath))
+        co_return std::nullopt;
 
-    Goals waitees;
+    if (buildMode == bmRepair && !worker.pathContentsGood(realisation->outPath))
+        co_return std::nullopt;
+
+    recordOutput(worker, drvPath, wantedOutput, *realisation);
+
+    if (buildMode == bmRepair)
+        co_await repairClosure(goal, drvPath, drv, wantedOutput);
+
+    co_return realisation;
+}
+
+static Goal::Co<std::optional<UnkeyedRealisation>> substitute(
+    Goal & goal,
+    const StorePath & drvPath,
+    const Derivation & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode)
+{
+    auto & worker = goal.worker;
 
     /* The substitution goals we waited for, kept to tell afterwards
        whether any failure of theirs was more than a lack of
        substituters. */
     Goals substGoals;
 
-    /* We are first going to try to create the invalid output paths
-       through substitutes.  If that doesn't work, we'll build
-       them. */
-    if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings)) {
-        if (!checkResult) {
-            DrvOutput id{drvPath, wantedOutput};
-            auto g = worker.makeBuildTraceEntrySubstitutionGoal(id);
-            substGoals.push_back(g);
-            auto nrFailed = co_await goal.await(Goals{g});
-
-            if (nrFailed == 0) {
-                assert(g->outputInfo);
-                auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(g->outputInfo->outPath));
-                substGoals.push_back(pathGoal);
-                bool pathFailed = co_await goal.await(Goals{pathGoal}) > 0;
-
-                goal.trace("output path substituted");
-
-                if (pathFailed)
-                    debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
-            }
-        } else {
-            auto * cap = getDerivationCA(drv);
-            auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
-                checkResult->first.outPath,
-                buildMode == bmRepair ? Repair : NoRepair,
-                cap ? std::optional{*cap} : std::nullopt));
-            substGoals.push_back(pathGoal);
-            waitees.push_back(pathGoal);
+    auto realisation = findOutput(worker, drvPath, drv, wantedOutput);
+    if (!realisation) {
+        auto g = worker.makeBuildTraceEntrySubstitutionGoal(DrvOutput{drvPath, wantedOutput});
+        substGoals.push_back(g);
+        if (co_await goal.await(Goals{g}) == 0) {
+            assert(g->outputInfo);
+            realisation = *g->outputInfo;
         }
     }
 
-    // optimization depending on moved containers being empty afterwards
-    // NOLINTNEXTLINE(bugprone-use-after-move)
-    co_await goal.await(std::move(waitees));
+    bool substituted = false;
+    if (realisation) {
+        auto * cap = getDerivationCA(drv);
+        auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
+            realisation->outPath, buildMode == bmRepair ? Repair : NoRepair, cap ? std::optional{*cap} : std::nullopt));
+        substGoals.push_back(pathGoal);
+        substituted = co_await goal.await(Goals{pathGoal}) == 0;
+    }
 
     goal.trace("all outputs substituted (maybe)");
 
-    assert(!type(drv).isImpure());
+    if (!substituted) {
+        bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
+            auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+            return failure && failure->status != BuildResult::Failure::NoSubstituters;
+        });
 
-    bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
-        auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
-        return failure && failure->status != BuildResult::Failure::NoSubstituters;
-    });
+        if (substituterFailed && !worker.settings.tryFallback)
+            throw BuildError(
+                BuildResult::Failure::TransientFailure,
+                "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
+                worker.store.printStorePath(drvPath));
 
-    if (substituterFailed && !worker.settings.tryFallback) {
-        throw BuildError(
-            BuildResult::Failure::TransientFailure,
-            "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
-            worker.store.printStorePath(drvPath));
+        co_return std::nullopt;
     }
 
-    auto recheck = checkOutput(worker, drvPath, drv, wantedOutput, buildMode);
+    recordOutput(worker, drvPath, wantedOutput, *realisation);
 
-    bool allValid = recheck && recheck->second == PathStatus::Valid;
+    if (buildMode == bmRepair)
+        co_await repairClosure(goal, drvPath, drv, wantedOutput);
 
-    if (buildMode == bmNormal && allValid) {
-        co_return std::pair{BuildResult::Success::Substituted, recheck->first};
-    }
-    if (buildMode == bmRepair && allValid) {
-        co_return std::pair{
-            BuildResult::Success::AlreadyValid, co_await repairClosure(goal, drvPath, drv, wantedOutput)};
-    }
-    if (buildMode == bmCheck && !allValid)
-        throw Error(
-            "some outputs of '%s' are not valid, so checking is not possible\n"
-            "Hint: --rebuild and --check error if the derivation was not previously built and cannot be substituted.\n"
-            "      Remove it to perform a fresh build, or use --repair to rewrite missing or corrupted builds in the store.",
-            worker.store.printStorePath(drvPath));
-
-    co_return std::nullopt;
+    co_return realisation;
 }
 
 static Goal::Co<BuildResult> buildResolved(
@@ -477,7 +521,7 @@ static Goal::Co<BuildResult> buildResolved(
     co_return res;
 }
 
-static Goal::Co<UnkeyedRealisation>
+static Goal::Co<void>
 repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
 {
     auto & worker = goal.worker;
@@ -568,88 +612,6 @@ repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, co
                 "some paths in the output closure of derivation '%s' could not be repaired",
                 worker.store.printStorePath(drvPath));
     }
-    co_return assertPathValidity(worker, drvPath, drv, wantedOutput, bmRepair);
-}
-
-template<typename InputsType>
-std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
-    Worker & worker,
-    const StorePath & drvPath,
-    const derivation::Derivation<InputsType, derivation::Output> & drv,
-    const OutputName & outputName,
-    BuildMode buildMode)
-{
-    if (type(drv).isImpure())
-        return std::nullopt;
-
-    auto drvOutput = DrvOutput{drvPath, outputName};
-
-    std::optional<UnkeyedRealisation> mRealisation;
-
-    if (auto * mOutput = get(drv.outputs, outputName)) {
-        if (auto mPath = mOutput->path(worker.store, drv.name, outputName)) {
-            mRealisation = UnkeyedRealisation{
-                .outPath = std::move(*mPath),
-            };
-        }
-    } else {
-        throw Error(
-            "derivation '%s' does not have wanted outputs '%s'", worker.store.printStorePath(drvPath), outputName);
-    }
-
-    if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations)) {
-        for (auto * drvStore : {&worker.evalStore, &worker.store}) {
-            if (auto real = drvStore->queryRealisation(drvOutput)) {
-                mRealisation = *real;
-                break;
-            }
-        }
-    }
-
-    if (mRealisation) {
-        auto & outputPath = mRealisation->outPath;
-        bool checkHash = buildMode == bmRepair;
-        PathStatus status = !worker.store.isValidPath(outputPath)               ? PathStatus::Absent
-                            : !checkHash || worker.pathContentsGood(outputPath) ? PathStatus::Valid
-                                                                                : PathStatus::Corrupt;
-
-        if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations) && status == PathStatus::Valid) {
-            // We know the output because it's a static output of the
-            // derivation, and the output path is valid, but we don't have
-            // its realisation stored (probably because it has been built
-            // without the `ca-derivations` experimental flag).
-            worker.store.registerDrvOutput(
-                Realisation{
-                    *mRealisation,
-                    {
-                        .drvPath = drvPath,
-                        .outputName = outputName,
-                    },
-                },
-                NoCheckSigs);
-        }
-
-        return {{*mRealisation, status}};
-    } else
-        return std::nullopt;
-}
-
-template std::optional<std::pair<UnkeyedRealisation, PathStatus>>
-checkOutput(Worker &, const StorePath &, const Derivation &, const OutputName &, BuildMode);
-template std::optional<std::pair<UnkeyedRealisation, PathStatus>>
-checkOutput(Worker &, const StorePath &, const BasicDerivation &, const OutputName &, BuildMode);
-
-static UnkeyedRealisation assertPathValidity(
-    Worker & worker,
-    const StorePath & drvPath,
-    const Derivation & drv,
-    const OutputName & wantedOutput,
-    BuildMode buildMode)
-{
-    auto checkResult = checkOutput(worker, drvPath, drv, wantedOutput, buildMode);
-    if (!(checkResult && checkResult->second == PathStatus::Valid))
-        throw Error("some outputs are unexpectedly invalid");
-    return checkResult->first;
 }
 
 } // namespace nix
