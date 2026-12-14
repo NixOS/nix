@@ -1183,7 +1183,13 @@ static Goal::Co<Outcome> buildWithHook(
 #endif
 }
 
-static Goal::Co<LocalBuildOutcome> buildLocally(
+/**
+ * Build the derivation locally with a `DerivationBuilder` that lives
+ * only for the length of this call. By the time this returns, the
+ * builder, and with it the build process, is gone, so the caller may
+ * release the output locks.
+ */
+static Goal::Co<Outcome> runBuilder(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -1193,9 +1199,7 @@ static Goal::Co<LocalBuildOutcome> buildLocally(
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
-    const DerivationOptions<StorePath> & drvOptions,
-    PathLocks outputLocks,
-    std::optional<AsyncSemaphore::Handle> & buildSlot)
+    const DerivationOptions<StorePath> & drvOptions)
 {
     auto & worker = goal.worker;
 
@@ -1234,147 +1238,116 @@ static Goal::Co<LocalBuildOutcome> buildLocally(
        while the child's output still has somewhere to go. */
     AutoCloseStreamFD builderOut(co_await asio::this_coro::executor);
 
-    DerivationBuilderUnique builder;
+    /**
+     * Local implementation of these virtual methods, consider
+     * this just a record of lambdas.
+     */
+    struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks
+    {
+        Goal & goal;
+        fun<void()> openLogFileFn;
+        fun<void()> closeLogFileFn;
 
-    // Will continue here while waiting for a build user below
-    while (true) {
-
-        if (!buildSlot)
-            buildSlot = worker.buildSemaphore.tryAcquire();
-        if (!buildSlot) {
-            if (worker.settings.maxBuildJobs == 0U) {
-                if (Machine::parseConfig({nix::settings.thisSystem}, worker.settings.builders).empty())
-                    throw Error(
-                        "Unable to start any build; either increase '--max-jobs' or enable remote builds.\n"
-                        "\n"
-                        "For more information run 'man nix.conf' and search for '/machines'.");
-                else
-                    throw Error(
-                        "Unable to start any build; remote machines may not have all required system features.\n"
-                        "\n"
-                        "For more information run 'man nix.conf' and search for '/machines'.");
-            }
-            outputLocks.unlock();
-            /* Wait for a slot to open up, then start over so that a build
-               hook gets another chance before we build locally. We keep
-               the slot while retrying. */
-            buildSlot = co_await worker.buildSemaphore.asyncAcquire();
-            co_return NeedsSlot{};
+        DerivationBuildingGoalCallbacks(Goal & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
+            : goal{goal}
+            , openLogFileFn{std::move(openLogFileFn)}
+            , closeLogFileFn{std::move(closeLogFileFn)}
+        {
         }
 
-        if (!builder) {
+        ~DerivationBuildingGoalCallbacks() override = default;
+
+        void openLogFile() override
+        {
+            openLogFileFn();
+        }
+
+        void closeLogFile() override
+        {
+            closeLogFileFn();
+        }
+
+        void processDaemonConnection(
+            ref<Store> store,
+            FdSource && from,
+            FdSink && to,
+            RestrictionContext & context,
+            daemon::RecursiveFlag recursiveFlag) override
+        {
             /**
-             * Local implementation of these virtual methods, consider
-             * this just a record of lambdas.
+             * TODO: We create a fresh Worker here because the
+             * parent Worker is blocked waiting for the current
+             * build to finish, so we can't reuse it from a
+             * daemon thread. Ideally we should reuse the same
+             * Worker to share scheduling state.
              */
-            struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks
-            {
-                Goal & goal;
-                fun<void()> openLogFileFn;
-                fun<void()> closeLogFileFn;
-
-                DerivationBuildingGoalCallbacks(Goal & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
-                    : goal{goal}
-                    , openLogFileFn{std::move(openLogFileFn)}
-                    , closeLogFileFn{std::move(closeLogFileFn)}
-                {
-                }
-
-                ~DerivationBuildingGoalCallbacks() override = default;
-
-                void openLogFile() override
-                {
-                    openLogFileFn();
-                }
-
-                void closeLogFile() override
-                {
-                    closeLogFileFn();
-                }
-
-                void processDaemonConnection(
-                    ref<Store> store,
-                    FdSource && from,
-                    FdSink && to,
-                    RestrictionContext & context,
-                    daemon::RecursiveFlag recursiveFlag) override
-                {
-                    /**
-                     * TODO: We create a fresh Worker here because the
-                     * parent Worker is blocked waiting for the current
-                     * build to finish, so we can't reuse it from a
-                     * daemon thread. Ideally we should reuse the same
-                     * Worker to share scheduling state.
-                     */
-                    Worker freshWorker{goal.worker.store, goal.worker.evalStore};
-                    auto builder = makeRestrictedBuilder(freshWorker, context);
-                    daemon::processConnection(
-                        store, std::move(from), std::move(to), NotTrusted, recursiveFlag, builder.get_ptr());
-                }
-            };
-
-            decltype(DerivationBuilderParams::defaultPathsInChroot) defaultPathsInChroot =
-                localBuildCap.localStore.config->getLocalSettings().sandboxPaths.get();
-            DesugaredEnv desugaredEnv;
-
-            /* Add the closure of store paths to the chroot. */
-            StorePathSet closure;
-            for (auto & i : defaultPathsInChroot)
-                try {
-                    if (worker.store.isInStore(i.second.source.string()))
-                        worker.store.computeFSClosure(
-                            worker.store.toStorePath(i.second.source.string()).first, closure);
-                } catch (InvalidPath & e) {
-                } catch (Error & e) {
-                    e.addTrace({}, "while processing sandbox path %s", PathFmt(i.second.source));
-                    throw;
-                }
-            for (auto & i : closure) {
-                auto p = worker.store.printStorePath(i);
-                defaultPathsInChroot.insert_or_assign(p, ChrootPath{.source = p});
-            }
-
-            try {
-                desugaredEnv = DesugaredEnv::create(worker.store, *drv, drvOptions, inputPaths);
-            } catch (BuildError & e) {
-                outputLocks.unlock();
-                /* XXX: Slicing! */
-                co_return std::move(e);
-            }
-
-            DerivationBuilderParams params{
-                .drvPath = drvPath,
-                .timings = timings,
-                .drv = *drv,
-                .drvOptions = drvOptions,
-                .inputPaths = inputPaths,
-                .initialOutputs = initialOutputs,
-                .buildMode = buildMode,
-                .defaultPathsInChroot = std::move(defaultPathsInChroot),
-                .systemFeatures = worker.store.config.systemFeatures.get(),
-                .desugaredEnv = std::move(desugaredEnv),
-            };
-
-            /* If we have to wait and retry (see below), then `builder` will
-               already be created, so we don't need to create it again. */
-            builder = localBuildCap.externalBuilder
-                          ?
-#ifdef _WIN32
-                          /* No external-builder support on Windows yet. */
-                          throw UnimplementedError("external builders are not yet supported on Windows")
-#else
-                          makeExternalDerivationBuilder(
-                              makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                              std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
-                              std::move(params),
-                              *localBuildCap.externalBuilder)
-#endif
-                          : makeDerivationBuilder(
-                                makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                                std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
-                                std::move(params));
+            Worker freshWorker{goal.worker.store, goal.worker.evalStore};
+            auto builder = makeRestrictedBuilder(freshWorker, context);
+            daemon::processConnection(
+                store, std::move(from), std::move(to), NotTrusted, recursiveFlag, builder.get_ptr());
         }
+    };
 
+    decltype(DerivationBuilderParams::defaultPathsInChroot) defaultPathsInChroot =
+        localBuildCap.localStore.config->getLocalSettings().sandboxPaths.get();
+    DesugaredEnv desugaredEnv;
+
+    /* Add the closure of store paths to the chroot. */
+    StorePathSet closure;
+    for (auto & i : defaultPathsInChroot)
+        try {
+            if (worker.store.isInStore(i.second.source.string()))
+                worker.store.computeFSClosure(worker.store.toStorePath(i.second.source.string()).first, closure);
+        } catch (InvalidPath & e) {
+        } catch (Error & e) {
+            e.addTrace({}, "while processing sandbox path %s", PathFmt(i.second.source));
+            throw;
+        }
+    for (auto & i : closure) {
+        auto p = worker.store.printStorePath(i);
+        defaultPathsInChroot.insert_or_assign(p, ChrootPath{.source = p});
+    }
+
+    try {
+        desugaredEnv = DesugaredEnv::create(worker.store, *drv, drvOptions, inputPaths);
+    } catch (BuildError & e) {
+        /* XXX: Slicing! */
+        co_return std::move(e);
+    }
+
+    DerivationBuilderParams params{
+        .drvPath = drvPath,
+        .timings = timings,
+        .drv = *drv,
+        .drvOptions = drvOptions,
+        .inputPaths = inputPaths,
+        .initialOutputs = initialOutputs,
+        .buildMode = buildMode,
+        .defaultPathsInChroot = std::move(defaultPathsInChroot),
+        .systemFeatures = worker.store.config.systemFeatures.get(),
+        .desugaredEnv = std::move(desugaredEnv),
+    };
+
+    DerivationBuilderUnique builder =
+        localBuildCap.externalBuilder
+            ?
+#ifdef _WIN32
+            /* No external-builder support on Windows yet. */
+            throw UnimplementedError("external builders are not yet supported on Windows")
+#else
+            makeExternalDerivationBuilder(
+                makeBuildingStoreFromLocalStore(localBuildCap.localStore),
+                std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
+                std::move(params),
+                *localBuildCap.externalBuilder)
+#endif
+            : makeDerivationBuilder(
+                  makeBuildingStoreFromLocalStore(localBuildCap.localStore),
+                  std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
+                  std::move(params));
+
+    // Will continue here while waiting for a build user
+    while (true) {
         auto builderOutFd = builder->startBuild();
         if (!builderOutFd) {
             if (!actLock)
@@ -1423,8 +1396,6 @@ static Goal::Co<LocalBuildOutcome> buildLocally(
     /* Check the exit status. */
     if (!statusOk(status)) {
         builder->cleanupBuild(false);
-        builder.reset();
-        outputLocks.unlock();
         co_return fixupBuilderFailureErrorMessage(
             worker,
             drvPath,
@@ -1448,53 +1419,105 @@ static Goal::Co<LocalBuildOutcome> buildLocally(
                            : builder->registerOutputs(localBuildCap.localStore);
         builder->cleanupBuild(true);
     } catch (BuilderFailureError & e) {
-        builder.reset();
-        outputLocks.unlock();
         co_return fixupBuilderFailureErrorMessage(worker, drvPath, drv, std::move(e), *buildLog);
     } catch (BuildError & e) {
-        builder.reset();
-        outputLocks.unlock();
         /* XXX: Slicing! */
         co_return std::move(e);
     }
-    {
-        builder.reset();
-        StorePathSet outputPaths;
-        /* In the check case we install no store objects, and so
-           `builtOutputs` is empty. However, per issue #14287, there is
-           an expectation that the post-build hook is still executed.
-           (This is useful for e.g. logging successful deterministic rebuilds.)
+    co_return BuildResult::Success{
+        .status = BuildResult::Success::Built,
+        .builtOutputs = std::move(builtOutputs),
+    };
+}
 
-           In order to make that work, in the check case just load the
-           (preexisting) infos from scratch, rather than relying on what
-           `DerivationBuilder` returned to us. */
-        for (auto & [_, output] : buildMode == bmCheck
-                                      ? checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second
-                                      : builtOutputs) {
-            // for sake of `bmRepair`
-            worker.markContentsGood(output.outPath);
-            outputPaths.insert(output.outPath);
+static Goal::Co<LocalBuildOutcome> buildLocally(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
+    BuildTimings & timings,
+    LocalBuildCapability localBuildCap,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    const DerivationOptions<StorePath> & drvOptions,
+    PathLocks outputLocks,
+    std::optional<AsyncSemaphore::Handle> & buildSlot)
+{
+    auto & worker = goal.worker;
+
+    if (!buildSlot)
+        buildSlot = worker.buildSemaphore.tryAcquire();
+    if (!buildSlot) {
+        if (worker.settings.maxBuildJobs == 0U) {
+            if (Machine::parseConfig({nix::settings.thisSystem}, worker.settings.builders).empty())
+                throw Error(
+                    "Unable to start any build; either increase '--max-jobs' or enable remote builds.\n"
+                    "\n"
+                    "For more information run 'man nix.conf' and search for '/machines'.");
+            else
+                throw Error(
+                    "Unable to start any build; remote machines may not have all required system features.\n"
+                    "\n"
+                    "For more information run 'man nix.conf' and search for '/machines'.");
         }
-
-        if (worker.settings.postBuildHook.get() != "") {
-#ifdef _WIN32
-            throw UnimplementedError("the post-build hook is not yet supported on Windows");
-#else
-            co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
-#endif
-        }
-
-        /* It is now safe to delete the lock files, since all future
-           lockers will see that the output paths are valid; they will
-           not create new lock files with the same names as the old
-           (unlinked) lock files. */
-        outputLocks.setDeletion(true);
         outputLocks.unlock();
-        co_return BuildResult::Success{
-            .status = BuildResult::Success::Built,
-            .builtOutputs = std::move(builtOutputs),
-        };
+        /* Wait for a slot to open up, then start over so that a build
+           hook gets another chance before we build locally. We keep
+           the slot while retrying. */
+        buildSlot = co_await worker.buildSemaphore.asyncAcquire();
+        co_return NeedsSlot{};
     }
+
+    auto outcome = co_await runBuilder(
+        goal,
+        drvPath,
+        drv,
+        buildMode,
+        mcRunningBuilds,
+        timings,
+        std::move(localBuildCap),
+        inputPaths,
+        initialOutputs,
+        drvOptions);
+    auto * success = std::get_if<BuildResult::Success>(&outcome);
+    if (!success) {
+        outputLocks.unlock();
+        co_return std::move(outcome);
+    }
+
+    StorePathSet outputPaths;
+    /* In the check case we install no store objects, and so
+       `builtOutputs` is empty. However, per issue #14287, there is
+       an expectation that the post-build hook is still executed.
+       (This is useful for e.g. logging successful deterministic rebuilds.)
+
+       In order to make that work, in the check case just load the
+       (preexisting) infos from scratch, rather than relying on what
+       `DerivationBuilder` returned to us. */
+    for (auto & [_, output] : buildMode == bmCheck
+                                  ? checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second
+                                  : success->builtOutputs) {
+        // for sake of `bmRepair`
+        worker.markContentsGood(output.outPath);
+        outputPaths.insert(output.outPath);
+    }
+
+    if (worker.settings.postBuildHook.get() != "") {
+#ifdef _WIN32
+        throw UnimplementedError("the post-build hook is not yet supported on Windows");
+#else
+        co_await runPostBuildHook(worker.settings, worker.store, *logger, drvPath, outputPaths);
+#endif
+    }
+
+    /* It is now safe to delete the lock files, since all future
+       lockers will see that the output paths are valid; they will
+       not create new lock files with the same names as the old
+       (unlinked) lock files. */
+    outputLocks.setDeletion(true);
+    outputLocks.unlock();
+    co_return std::move(outcome);
 }
 
 static BuildError fixupBuilderFailureErrorMessage(
