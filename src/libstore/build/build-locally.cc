@@ -193,7 +193,8 @@ asio::awaitable<BuildResult::Success> buildLocally(
 
     buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode);
 
-    co_await readBuilderLog(builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, goal.getName());
+    co_await readBuilderLog(
+        builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, logFile->sink.get(), goal.getName());
 
     buildLog->flush();
 
