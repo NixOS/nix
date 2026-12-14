@@ -250,10 +250,9 @@ void LocalStore::optimisePath_(
     } catch (std::filesystem::filesystem_error & e) {
         if (e.code() == std::errc::too_many_links) {
             /* Too many links to the same file (>= 32000 on most file
-               systems).  This is likely to happen with empty files.
+               systems).  This is likely to happen with empty/tiny files.
                Just shrug and ignore. */
-            if (st.st_size)
-                printInfo("%1% has maximum number of links", PathFmt(linkPath));
+            debug("%1% has maximum number of links", PathFmt(linkPath));
             return;
         }
         if (e.code() == std::errc::no_such_file_or_directory) {
