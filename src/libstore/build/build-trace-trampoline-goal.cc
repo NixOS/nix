@@ -5,7 +5,6 @@
 #include "nix/store/build/worker.hh"
 #include "nix/store/derivations.hh"
 #include "nix/util/util.hh"
-#include "nix/util/result.hh"
 
 namespace nix {
 
@@ -26,13 +25,13 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
 {
     trace("init");
 
-    auto drvPathOrFailure = co_await std::visit(
+    auto drvPath = co_await std::visit(
         overloaded{
-            [&](const SingleDerivedPath::Opaque & opaque) -> Co<Result<StorePath, BuildResult>> {
+            [&](const SingleDerivedPath::Opaque & opaque) -> Co<StorePath> {
                 // At least we know the drv path statically, can proceed
                 co_return opaque.path;
             },
-            [&](const SingleDerivedPath::Built & outputDeriving) -> Co<Result<StorePath, BuildResult>> {
+            [&](const SingleDerivedPath::Built & outputDeriving) -> Co<StorePath> {
                 // Dynamic derivation case, need to resolve that first.
                 trace("need to resolve dynamic derivation first");
 
@@ -46,16 +45,12 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
                 /* Its failure, if any, is ours: in particular a mere lack of
                    substituters for it is a mere lack of substituters for us. */
                 if (nrFailed > 0)
-                    co_return g->buildResult;
+                    throw *g->buildResult->tryGetFailure();
 
                 co_return g->outputInfo->outPath;
             },
         },
         id.drvPath->raw());
-
-    if (!drvPathOrFailure)
-        co_return std::move(drvPathOrFailure).error();
-    auto & drvPath = drvPathOrFailure.value();
 
     DrvOutput id2{
         .drvPath = drvPath,
@@ -68,11 +63,10 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
        substituter has one. Like then, whoever needs the output goes on
        to build it. */
     auto noEntry = [](HintFmt msg) {
-        return BuildResult{
-            .inner = BuildResult::Failure{{
-                .status = BuildResult::Failure::NoSubstituters,
-                .msg = std::move(msg),
-            }}};
+        return BuildResult::Failure{{
+            .status = BuildResult::Failure::NoSubstituters,
+            .msg = std::move(msg),
+        }};
     };
 
     std::optional<Derivation> drvOpt;
@@ -85,14 +79,13 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
         auto outputs = outputsAndOptPaths(*drvOpt, worker.store);
         auto * output = get(outputs, id2.outputName);
         if (!output)
-            co_return BuildResult{
-                .inner = BuildResult::Failure{{
-                    .status = BuildResult::Failure::MiscFailure,
-                    .msg = HintFmt(
-                        "derivation '%s' has no output named '%s'",
-                        worker.store.printStorePath(id2.drvPath),
-                        id2.outputName),
-                }}};
+            throw BuildResult::Failure{{
+                .status = BuildResult::Failure::MiscFailure,
+                .msg = HintFmt(
+                    "derivation '%s' has no output named '%s'",
+                    worker.store.printStorePath(id2.drvPath),
+                    id2.outputName),
+            }};
 
         /* If we have the derivation, and the output's path is statically
            known, that is the answer. */
@@ -108,7 +101,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
            vain: the build that follows resolves it again, building those
            inputs a second time. */
         if (derivation::type(*drvOpt).isImpure())
-            co_return noEntry(
+            throw noEntry(
                 HintFmt("impure derivation '%s' has no build trace entries", worker.store.printStorePath(id2.drvPath)));
     }
 
@@ -134,7 +127,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
             /* Then it cannot be built either, which is for whoever goes on
                to build it to report. As far as the build trace goes, there
                is just no entry. */
-            co_return noEntry(HintFmt(
+            throw noEntry(HintFmt(
                 "cannot resolve '%s' to look up its build trace entry", worker.store.printStorePath(id2.drvPath)));
 
         /* This should be set if the goal succeeded */
@@ -151,7 +144,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
        derivation, but that's fine. We're not writing it to the DB; that's
        `g`'s job. */
     outputInfo = g->outputInfo;
-    co_return g->buildResult;
+    co_return *g->buildResult;
 }
 
 } // namespace nix

@@ -77,7 +77,10 @@ struct DerivationBuilderParams
     /** The path of the derivation. */
     const StorePath & drvPath;
 
-    BuildResult & buildResult;
+    /**
+     * Where to record the statistics of the build.
+     */
+    BuildTimings & timings;
 
     /**
      * The derivation stored at drvPath.

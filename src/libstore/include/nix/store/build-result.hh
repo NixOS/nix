@@ -128,6 +128,31 @@ public:
     std::strong_ordering operator<=>(const BuildError &) const noexcept;
 };
 
+/**
+ * The statistics of a build (e.g. its start time and CPU time).
+ */
+struct BuildTimings
+{
+    /**
+     * How many times this build was performed.
+     */
+    unsigned int timesBuilt = 0;
+
+    /**
+     * The start/stop times of the build (or one of the rounds, if it
+     * was repeated).
+     */
+    time_t startTime = 0, stopTime = 0;
+
+    /**
+     * User and system CPU time the build took.
+     */
+    std::optional<std::chrono::microseconds> cpuUser, cpuSystem;
+
+    bool operator==(const BuildTimings &) const noexcept = default;
+    auto operator<=>(const BuildTimings &) const noexcept = default;
+};
+
 struct BuildResult
 {
     struct Success
@@ -187,20 +212,10 @@ struct BuildResult
     }
 
     /**
-     * How many times this build was performed.
+     * The statistics of the build (e.g. its start time and CPU time), if
+     * one was performed.
      */
-    unsigned int timesBuilt = 0;
-
-    /**
-     * The start/stop times of the build (or one of the rounds, if it
-     * was repeated).
-     */
-    time_t startTime = 0, stopTime = 0;
-
-    /**
-     * User and system CPU time the build took.
-     */
-    std::optional<std::chrono::microseconds> cpuUser, cpuSystem;
+    BuildTimings timings;
 
     bool operator==(const BuildResult &) const noexcept;
     std::strong_ordering operator<=>(const BuildResult &) const noexcept;

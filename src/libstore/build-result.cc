@@ -150,15 +150,15 @@ void adl_serializer<nix::BuildResult>::to_json(json & res, const nix::BuildResul
     res = json::object();
 
     // Common fields
-    res["timesBuilt"] = br.timesBuilt;
-    res["startTime"] = br.startTime;
-    res["stopTime"] = br.stopTime;
+    res["timesBuilt"] = br.timings.timesBuilt;
+    res["startTime"] = br.timings.startTime;
+    res["stopTime"] = br.timings.stopTime;
 
-    if (br.cpuUser.has_value()) {
-        res["cpuUser"] = br.cpuUser->count();
+    if (br.timings.cpuUser.has_value()) {
+        res["cpuUser"] = br.timings.cpuUser->count();
     }
-    if (br.cpuSystem.has_value()) {
-        res["cpuSystem"] = br.cpuSystem->count();
+    if (br.timings.cpuSystem.has_value()) {
+        res["cpuSystem"] = br.timings.cpuSystem->count();
     }
 
     // Handle success or failure variant
@@ -188,15 +188,15 @@ nix::BuildResult adl_serializer<nix::BuildResult>::from_json(const json & _json)
     BuildResult br;
 
     // Common fields
-    br.timesBuilt = getUnsigned(valueAt(json, "timesBuilt"));
-    br.startTime = getUnsigned(valueAt(json, "startTime"));
-    br.stopTime = getUnsigned(valueAt(json, "stopTime"));
+    br.timings.timesBuilt = getUnsigned(valueAt(json, "timesBuilt"));
+    br.timings.startTime = getUnsigned(valueAt(json, "startTime"));
+    br.timings.stopTime = getUnsigned(valueAt(json, "stopTime"));
 
     if (auto cpuUser = optionalValueAt(json, "cpuUser")) {
-        br.cpuUser = std::chrono::microseconds(getUnsigned(*cpuUser));
+        br.timings.cpuUser = std::chrono::microseconds(getUnsigned(*cpuUser));
     }
     if (auto cpuSystem = optionalValueAt(json, "cpuSystem")) {
-        br.cpuSystem = std::chrono::microseconds(getUnsigned(*cpuSystem));
+        br.timings.cpuSystem = std::chrono::microseconds(getUnsigned(*cpuSystem));
     }
 
     // Determine success or failure based on success field

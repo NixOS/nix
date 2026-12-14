@@ -80,10 +80,14 @@ private:
 
     Co<BuildResult> init();
     Co<void> realiseInputs();
-    Co<Result> tryToBuild();
+    Co<Result> tryToBuild(BuildTimings & timings);
     Co<Result> buildWithHook(
-        const StorePathSet & inputPaths, std::map<std::string, InitialOutput> & initialOutputs, PathLocks outputLocks);
+        BuildTimings & timings,
+        const StorePathSet & inputPaths,
+        std::map<std::string, InitialOutput> & initialOutputs,
+        PathLocks outputLocks);
     Co<LocalBuildOutcome> buildLocally(
+        BuildTimings & timings,
         LocalBuildCapability localBuildCap,
         const StorePathSet & inputPaths,
         std::map<std::string, InitialOutput> & initialOutputs,

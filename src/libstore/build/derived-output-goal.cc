@@ -60,7 +60,7 @@ Goal::Co<BuildResult> DerivedOutputGoal::init()
     /* Extract the output path from the build result, and make the result
        ours, so that any failure info (e.g. hash mismatch errors) is
        available for logging when we finish. */
-    auto result = buildGoal->buildResult;
+    auto result = *buildGoal->buildResult;
     if (auto * successP = result.tryGetSuccess()) {
         if (auto * realisation = get(successP->builtOutputs, id.output)) {
             outputPath = realisation->outPath;

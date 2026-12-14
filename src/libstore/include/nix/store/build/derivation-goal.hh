@@ -105,7 +105,21 @@ private:
     BuildResult
     success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput, BuildResult statsFrom = {});
 
-    BuildResult failure(BuildError ex, BuildResult statsFrom = {});
+    /**
+     * Account for having failed with @p ex, without finishing yet:
+     * for when the failure is still to be returned, along with more of
+     * a `BuildResult`.
+     */
+    void noteFailure(const BuildError & ex);
+
+    /**
+     * Finish by failing with @p ex.
+     */
+    [[noreturn]] void fail(BuildError ex)
+    {
+        noteFailure(ex);
+        throw std::move(ex);
+    }
 };
 
 } // namespace nix

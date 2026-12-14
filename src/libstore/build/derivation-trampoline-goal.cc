@@ -68,15 +68,11 @@ std::string DerivationTrampolineGoal::key()
 
 Goal::Co<BuildResult> DerivationTrampolineGoal::haveToLoadFromStore()
 {
-    auto loadResult = co_await loadDerivation();
-    if (auto * failure = std::get_if<BuildResult::Failure>(&loadResult))
-        co_return BuildResult{.inner = std::move(*failure)};
-
-    auto [drvPath, drv] = std::get<LoadedDerivation>(std::move(loadResult));
+    auto [drvPath, drv] = co_await loadDerivation();
     co_return co_await haveDerivation(std::move(drvPath), std::move(drv));
 }
 
-Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDerivation()
+Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::loadDerivation()
 {
     trace("need to load derivation from file");
 
@@ -118,7 +114,7 @@ Goal::Co<DerivationTrampolineGoal::LoadResult> DerivationTrampolineGoal::loadDer
     trace("outer load and build derivation");
 
     if (nrFailed != 0) {
-        co_return BuildResult::Failure{{
+        throw BuildResult::Failure{{
             .status = BuildResult::Failure::DependencyFailed,
             .msg = HintFmt("failed to obtain derivation of '%s'", drvReq->to_string(worker.store)),
         }};
@@ -187,15 +183,14 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
 
     if (nrFailed != 0) {
         auto gi = std::ranges::find_if(concreteDrvGoals, [](const GoalPtr & goal) -> bool {
-            auto exitCode = goal->exitCode;
             /* Note that without --keep-going waitees might be cancelled before
                we are woken up. */
-            return exitCode && exitCode != ecSuccess;
+            return goal->buildResult && goal->buildResult->tryGetFailure();
         });
 
         const Goal * g = gi->get();
         assert(gi != concreteDrvGoals.end() && "expected a failing goal");
-        const auto * failure = g->buildResult.tryGetFailure();
+        const auto * failure = g->buildResult->tryGetFailure();
         assert(failure && "failing goal does not report a failed build result");
 
         /* Report the exit status of *some* failing goal. This might not be strictly
@@ -203,13 +198,13 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
            a good enough heuristic without --keep-going. Return its whole result,
            including the statistics of the build (e.g. its start time and CPU
            time). */
-        co_return g->buildResult;
+        co_return *g->buildResult;
     }
 
     SingleDrvOutputs outputs;
 
     auto successes = std::views::transform(concreteDrvGoals, [](const GoalPtr & a) -> const BuildResult::Success & {
-        auto * success = a->buildResult.tryGetSuccess();
+        auto * success = a->buildResult->tryGetSuccess();
         assert(success && "goal succeeded, but some waitees do not report a successful status");
         return *success;
     });
@@ -247,8 +242,8 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
        the build (e.g. its start time and CPU time) from the one that built the most.
        (Others may not have built anything, e.g. if their output was already valid.) */
     auto mostBuilt = *std::ranges::max_element(
-        concreteDrvGoals, {}, [](const GoalPtr & goal) { return goal->buildResult.timesBuilt; });
-    BuildResult result = mostBuilt->buildResult;
+        concreteDrvGoals, {}, [](const GoalPtr & goal) { return goal->buildResult->timings.timesBuilt; });
+    BuildResult result = *mostBuilt->buildResult;
     result.inner = BuildResult::Success{
         .status = std::ranges::min(statuses, compareSuccesses),
         .builtOutputs = std::move(outputs),

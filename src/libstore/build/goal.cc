@@ -39,7 +39,18 @@ void Goal::maybeSpawnLazily()
 
     asio::co_spawn(
         worker.ex,
-        run(),
+        /* Taking the top-level coroutine as an argument, so that it lives
+           in this coroutine's frame. */
+        [](Co<BuildResult> top) -> Co<BuildResult> {
+            /* A goal may fail by throwing a `BuildError` rather than
+               returning it: that is a failure of the goal, like any
+               other, not an error for its waiters to propagate. */
+            try {
+                co_return co_await std::move(top);
+            } catch (BuildError & e) {
+                co_return BuildResult{.inner = std::move(e)};
+            }
+        }(std::move(topCoroutine)),
         asio::bind_cancellation_slot(
             cancelSignal.slot(), [self = shared_from_this()](std::exception_ptr ex, BuildResult result) {
                 self->finish(ex, std::move(result));
@@ -50,14 +61,13 @@ void Goal::finish(std::exception_ptr ex, BuildResult result)
 {
     /* Should be finished only once. */
     assert(!error);
-    assert(!exitCode);
+    assert(!buildResult);
 
     /* Stash the exception internally so that waiters are aware of it. */
     error = ex;
 
     if (!ex) {
         buildResult = std::move(result);
-        exitCode = buildResult.tryGetSuccess() ? ecSuccess : ecFailed;
         trace("done");
     }
 
@@ -66,8 +76,8 @@ void Goal::finish(std::exception_ptr ex, BuildResult result)
        substitute, will try building" - that's expected behavior, not an
        error. Top-level goals are not logged either: their failure is
        reported by whoever ran the worker. */
-    if (const auto * failure = buildResult.tryGetFailure();
-        exitCode == ecFailed && failure && failure->status != BuildResult::Failure::NoSubstituters) {
+    if (const auto * failure = buildResult ? buildResult->tryGetFailure() : nullptr;
+        failure && failure->status != BuildResult::Failure::NoSubstituters) {
         if (!preserveFailure && !worker.topGoals.count(shared_from_this()))
             logError(failure->info());
         else
@@ -98,7 +108,7 @@ Goal::Co<void> Goal::join(GoalPtr goal)
 {
     goal->maybeSpawnLazily();
 
-    if (goal->exitCode)
+    if (goal->buildResult)
         co_return;
 
     if (goal->error)
@@ -118,7 +128,7 @@ Goal::Co<void> Goal::join(GoalPtr goal)
     auto leave = [goal, left]() {
         if (std::exchange(*left, true))
             return;
-        if (--goal->numWaiters == 0 && !goal->exitCode && !goal->error) {
+        if (--goal->numWaiters == 0 && !goal->buildResult && !goal->error) {
             /* Erase if from the scheduler entirely now, since it's no longer needed
                by anything. */
             goal->worker.removeGoal(goal);
@@ -161,7 +171,7 @@ Goal::Co<void> Goal::join(GoalPtr goal)
     if (goal->error)
         rethrowExceptionCopy(goal->error);
 
-    assert(goal->exitCode);
+    assert(goal->buildResult);
 }
 
 Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
@@ -201,9 +211,8 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
                                 error = ex;
                             /* Without --keep-going, we cancel all other goals on first error.
                                A mere lack of substituters is not that kind of failure. */
-                            auto * failure = goal->buildResult.tryGetFailure();
-                            bool failed = goal->exitCode == ecFailed
-                                          && !(failure && failure->status == BuildResult::Failure::NoSubstituters);
+                            auto * failure = goal->buildResult ? goal->buildResult->tryGetFailure() : nullptr;
+                            bool failed = failure && failure->status != BuildResult::Failure::NoSubstituters;
                             if (!keepGoing && (realError || failed))
                                 for (auto & s : cancelSignal)
                                     s.emit(asio::cancellation_type::terminal);
@@ -229,9 +238,7 @@ Goal::Co<void> Goal::await(Goals waitees)
 
     for (auto & w : waitees) {
         /* A waitee that was cancelled never finished. */
-        if (!w->exitCode)
-            continue;
-        if (*w->exitCode == ecFailed)
+        if (w->buildResult && w->buildResult->tryGetFailure())
             ++nrFailed;
     }
 }

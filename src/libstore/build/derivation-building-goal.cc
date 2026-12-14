@@ -334,7 +334,11 @@ static Goal::Co<void> runPostBuildHook(
 
 Goal::Co<BuildResult> DerivationBuildingGoal::init()
 {
-    auto result = co_await tryToBuild();
+    /* The statistics of the build (e.g. its start time and CPU time),
+       recorded as the build goes. */
+    BuildTimings timings;
+
+    auto result = co_await tryToBuild(timings);
 
     mcRunningBuilds.reset();
 
@@ -354,9 +358,11 @@ Goal::Co<BuildResult> DerivationBuildingGoal::init()
 
     worker.updateProgress();
 
-    /* Keep the statistics of the build (e.g. its start time and CPU time) that were recorded in `buildResult`. */
-    buildResult.inner = std::move(result);
-    co_return buildResult;
+    /* Keep the statistics of the build (e.g. its start time and CPU time) that were recorded in `timings`. */
+    co_return BuildResult{
+        .inner = std::move(result),
+        .timings = std::move(timings),
+    };
 }
 
 /**
@@ -509,7 +515,7 @@ Goal::Co<void> DerivationBuildingGoal::realiseInputs()
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
-Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
+Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild(BuildTimings & timings)
 {
     co_await realiseInputs();
 
@@ -711,7 +717,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
                    EOF from the hook. The local build slot, if any, is
                    not needed for a remote build. */
                 buildSlot.reset();
-                co_return co_await buildWithHook(inputPaths, initialOutputs, std::move(outputLocks));
+                co_return co_await buildWithHook(timings, inputPaths, initialOutputs, std::move(outputLocks));
             case rpDecline:
                 // We should do it ourselves.
                 co_return std::nullopt;
@@ -766,7 +772,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
                 .builtOutputs = checkPathValidity(initialOutputs).second,
             }};
         } else {
-            co_return co_await buildWithHook(inputPaths, initialOutputs, std::move(outputLocks));
+            co_return co_await buildWithHook(timings, inputPaths, initialOutputs, std::move(outputLocks));
         }
     };
 
@@ -780,7 +786,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
                 }};
 
             co_return co_await buildLocally(
-                *cap, inputPaths, initialOutputs, drvOptions, std::move(outputLocks), buildSlot);
+                timings, *cap, inputPaths, initialOutputs, drvOptions, std::move(outputLocks), buildSlot);
         }
 
         co_return std::nullopt;
@@ -820,7 +826,10 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::tryToBuild()
 }
 
 Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
-    const StorePathSet & inputPaths, std::map<std::string, InitialOutput> & initialOutputs, PathLocks outputLocks)
+    BuildTimings & timings,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    PathLocks outputLocks)
 {
 #ifdef _WIN32 // TODO enable build hook on Windows
     unreachable();
@@ -869,7 +878,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
     /* Create the log file and pipe. */
     std::unique_ptr<LogFile> logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
 
-    buildResult.startTime = time(nullptr); // inexact
+    timings.startTime = time(nullptr); // inexact
 
     auto msg =
         fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
@@ -962,8 +971,8 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 
     debug("build hook for '%s' finished", worker.store.printStorePath(drvPath));
 
-    buildResult.timesBuilt++;
-    buildResult.stopTime = time(nullptr);
+    timings.timesBuilt++;
+    timings.stopTime = time(nullptr);
 
     /* Close the read side of the logger pipe. */
     builderOut.close();
@@ -1025,6 +1034,7 @@ Goal::Co<DerivationBuildingGoal::Result> DerivationBuildingGoal::buildWithHook(
 }
 
 Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buildLocally(
+    BuildTimings & timings,
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
@@ -1178,7 +1188,7 @@ Goal::Co<DerivationBuildingGoal::LocalBuildOutcome> DerivationBuildingGoal::buil
 
             DerivationBuilderParams params{
                 .drvPath = drvPath,
-                .buildResult = buildResult,
+                .timings = timings,
                 .drv = *drv,
                 .drvOptions = drvOptions,
                 .inputPaths = inputPaths,

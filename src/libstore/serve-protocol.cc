@@ -27,7 +27,7 @@ BuildResult ServeProto::Serialise<BuildResult>::read(const StoreDirConfig & stor
     conn.from >> errorMsg;
 
     if (conn.version >= ServeProto::Version{2, 3})
-        conn.from >> res.timesBuilt >> isNonDeterministic >> res.startTime >> res.stopTime;
+        conn.from >> res.timings.timesBuilt >> isNonDeterministic >> res.timings.startTime >> res.timings.stopTime;
 
     if (conn.version >= ServeProto::Version{2, 8}) {
         success.builtOutputs = ServeProto::Serialise<std::map<OutputName, UnkeyedRealisation>>::read(store, conn);
@@ -74,7 +74,7 @@ void ServeProto::Serialise<BuildResult>::write(
         conn.to << errorMsg;
 
         if (conn.version >= ServeProto::Version{2, 3})
-            conn.to << res.timesBuilt << isNonDeterministic << res.startTime << res.stopTime;
+            conn.to << res.timings.timesBuilt << isNonDeterministic << res.timings.startTime << res.timings.stopTime;
 
         if (conn.version >= ServeProto::Version{2, 8}) {
             ServeProto::write(store, conn, builtOutputs);
