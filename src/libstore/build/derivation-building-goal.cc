@@ -63,6 +63,44 @@ struct NeedsSlot
 
 using LocalBuildOutcome = std::variant<Outcome, NeedsSlot>;
 
+/**
+ * The log of a build that has started, locally or remotely. For as long
+ * as it lives, it also counts the build among the worker's running
+ * builds.
+ */
+struct RunningBuildLog : BuildLog
+{
+    MaintainCount<uint64_t> running;
+
+    /**
+     * @param machineName The remote machine doing the build, or empty
+     * for a local build.
+     */
+    RunningBuildLog(Worker & worker, const StorePath & drvPath, BuildMode buildMode, std::string_view machineName = "")
+        : BuildLog(
+              worker.settings.logLines,
+              [&] {
+                  auto msg =
+                      fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
+                          : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
+                                                 : "building '%s'"_fmt,
+                          worker.store.printStorePath(drvPath));
+                  if (!machineName.empty())
+                      msg += fmt(" on '%s'", machineName);
+                  return std::make_unique<Activity>(
+                      *logger,
+                      lvlInfo,
+                      actBuild,
+                      msg,
+                      std::to_array<Logger::Field>(
+                          {worker.store.printStorePath(drvPath), std::string{machineName}, 1, 1}));
+              }())
+        , running(worker.runningBuilds)
+    {
+        worker.updateProgress();
+    }
+};
+
 } // namespace
 
 namespace derivation_building_goal {
@@ -72,7 +110,6 @@ static asio::awaitable<Outcome> tryToBuild(
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
-    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings);
 
 static asio::awaitable<Outcome> buildWithHook(
@@ -80,7 +117,6 @@ static asio::awaitable<Outcome> buildWithHook(
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
-    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
@@ -91,7 +127,6 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
-    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
@@ -431,12 +466,7 @@ asio::awaitable<BuildResult> buildBasicDerivation(
        recorded as the build goes. */
     BuildTimings timings;
 
-    /* Counts this goal among the running builds while it builds. */
-    std::unique_ptr<MaintainCount<uint64_t>> mcRunningBuilds;
-
-    auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, mcRunningBuilds, timings);
-
-    mcRunningBuilds.reset();
+    auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, timings);
     mcExpectedBuilds.reset();
 
     std::visit(
@@ -598,7 +628,6 @@ static asio::awaitable<Outcome> tryToBuild(
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
-    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings)
 {
     auto & worker = goal.worker;
@@ -801,15 +830,7 @@ static asio::awaitable<Outcome> tryToBuild(
                    not needed for a remote build. */
                 buildSlot.reset();
                 co_return co_await buildWithHook(
-                    goal,
-                    drvPath,
-                    drv,
-                    buildMode,
-                    mcRunningBuilds,
-                    timings,
-                    inputPaths,
-                    initialOutputs,
-                    std::move(outputLocks));
+                    goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs, std::move(outputLocks));
             case rpDecline:
                 // We should do it ourselves.
                 co_return std::nullopt;
@@ -866,15 +887,7 @@ static asio::awaitable<Outcome> tryToBuild(
             }};
         } else {
             co_return co_await buildWithHook(
-                goal,
-                drvPath,
-                drv,
-                buildMode,
-                mcRunningBuilds,
-                timings,
-                inputPaths,
-                initialOutputs,
-                std::move(outputLocks));
+                goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs, std::move(outputLocks));
         }
     };
 
@@ -892,7 +905,6 @@ static asio::awaitable<Outcome> tryToBuild(
                 drvPath,
                 drv,
                 buildMode,
-                mcRunningBuilds,
                 timings,
                 *cap,
                 inputPaths,
@@ -943,7 +955,6 @@ static asio::awaitable<Outcome> buildWithHook(
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
-    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
     std::map<std::string, InitialOutput> & initialOutputs,
@@ -1000,23 +1011,7 @@ static asio::awaitable<Outcome> buildWithHook(
 
     timings.startTime = time(nullptr); // inexact
 
-    auto msg =
-        fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
-            : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
-                                   : "building '%s'"_fmt,
-            worker.store.printStorePath(drvPath));
-    msg += fmt(" on '%s'", machineName);
-
-    std::unique_ptr<BuildLog> buildLog = std::make_unique<BuildLog>(
-        worker.settings.logLines,
-        std::make_unique<Activity>(
-            *logger,
-            lvlInfo,
-            actBuild,
-            msg,
-            std::to_array<Logger::Field>({worker.store.printStorePath(drvPath), machineName, 1, 1})));
-    mcRunningBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.runningBuilds);
-    worker.updateProgress();
+    auto buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode, machineName);
 
     /* The hook's own messages. */
     auto readFromHook = [&]() -> asio::awaitable<void> {
@@ -1165,7 +1160,6 @@ static asio::awaitable<Outcome> runBuilder(
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
-    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
@@ -1174,7 +1168,7 @@ static asio::awaitable<Outcome> runBuilder(
 {
     auto & worker = goal.worker;
 
-    std::unique_ptr<BuildLog> buildLog;
+    std::unique_ptr<RunningBuildLog> buildLog;
     std::unique_ptr<LogFile> logFile;
 
     auto openLogFile = [&]() {
@@ -1182,24 +1176,6 @@ static asio::awaitable<Outcome> runBuilder(
     };
 
     auto closeLogFile = [&]() { logFile.reset(); };
-
-    auto started = [&]() {
-        auto msg =
-            fmt(buildMode == bmRepair  ? "repairing outputs of '%s'"_fmt
-                : buildMode == bmCheck ? "checking outputs of '%s'"_fmt
-                                       : "building '%s'"_fmt,
-                worker.store.printStorePath(drvPath));
-        buildLog = std::make_unique<BuildLog>(
-            worker.settings.logLines,
-            std::make_unique<Activity>(
-                *logger,
-                lvlInfo,
-                actBuild,
-                msg,
-                std::to_array<Logger::Field>({worker.store.printStorePath(drvPath), "", 1, 1})));
-        mcRunningBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.runningBuilds);
-        worker.updateProgress();
-    };
 
     std::unique_ptr<Activity> actLock;
 
@@ -1343,7 +1319,7 @@ static asio::awaitable<Outcome> runBuilder(
         std::chrono::seconds(worker.settings.maxSilentTime.get()),
         std::chrono::seconds(worker.settings.buildTimeout.get()));
 
-    started();
+    buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode);
 
     try {
         co_await readBuilderLog(builderOut, &timeouts, worker.settings.maxLogSize, *buildLog, *logFile, [&] {
@@ -1406,7 +1382,6 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
-    std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
@@ -1441,16 +1416,7 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
     }
 
     auto outcome = co_await runBuilder(
-        goal,
-        drvPath,
-        drv,
-        buildMode,
-        mcRunningBuilds,
-        timings,
-        std::move(localBuildCap),
-        inputPaths,
-        initialOutputs,
-        drvOptions);
+        goal, drvPath, drv, buildMode, timings, std::move(localBuildCap), inputPaths, initialOutputs, drvOptions);
     auto * success = std::get_if<BuildResult::Success>(&outcome);
     if (!success) {
         outputLocks.unlock();
