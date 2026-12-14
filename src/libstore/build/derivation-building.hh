@@ -111,24 +111,13 @@ HookReply tryBuildHook(
     bool canBuildLocally);
 
 /**
- * The current status of output `outputName` of `drv`, if its path is
- * known (statically, or from a realisation), with its realisation.
- * Never known beforehand for an impure derivation.
+ * The current status of every output of `drv`, if its path is known
+ * (statically, or from a realisation). Never known beforehand for an
+ * impure derivation.
  *
  * A valid output that is missing its realisation (probably because it
  * was built without the `ca-derivations` experimental feature) gets it
  * registered.
- */
-template<typename InputsType>
-std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
-    Worker & worker,
-    const StorePath & drvPath,
-    const derivation::Derivation<InputsType, derivation::Output> & drv,
-    const OutputName & outputName,
-    BuildMode buildMode);
-
-/**
- * The current status of every output of `drv`; see `checkOutput`.
  */
 std::map<std::string, InitialOutput>
 checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode);
