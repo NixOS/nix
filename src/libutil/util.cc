@@ -266,9 +266,11 @@ void ignoreExceptionInDestructor(Verbosity lvl)
     try {
         try {
             throw;
-        } catch (Error & e) {
+        } catch (const Error & e) {
             printMsg(lvl, ANSI_RED "error (ignored):" ANSI_NORMAL " %s", e.info().msg);
-        } catch (std::exception & e) {
+        } catch (const Interrupted & e) {
+            /* Do nothing. */
+        } catch (const std::exception & e) {
             printMsg(lvl, ANSI_RED "error (ignored):" ANSI_NORMAL " %s", e.what());
         }
     } catch (...) {

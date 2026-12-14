@@ -180,6 +180,8 @@ in
 
   ca-fd-leak = runNixOSTest ./ca-fd-leak;
 
+  nix-ninja = runNixOSTest ./nix-ninja.nix;
+
   content-encoding = runNixOSTest ./content-encoding.nix;
 
   functional_user = runNixOSTest ./functional/as-user.nix;

@@ -2,6 +2,7 @@
 #include "nix/store/globals.hh"
 #include "nix/store/keys.hh"
 #include "nix/util/system-error.hh"
+#include "nix/util/logging.hh"
 
 namespace nix {
 
@@ -12,8 +13,13 @@ PublicKeys getDefaultPublicKeys()
     // FIXME: filter duplicates
 
     for (const auto & s : settings.trustedPublicKeys.get()) {
-        PublicKey key(s);
-        publicKeys.emplace(key.name, key);
+        try {
+            PublicKey key(s);
+            publicKeys.emplace(key.name, key);
+        } catch (Error & e) {
+            auto name = s.substr(0, s.find(':'));
+            warn("ignoring unsupported or invalid trusted public key '%s'", name);
+        }
     }
 
     for (const auto & secretKeyFile : settings.secretKeyFiles.get()) {
@@ -23,6 +29,8 @@ PublicKeys getDefaultPublicKeys()
         } catch (SystemError & e) {
             /* Ignore unreadable key files. That's normal in a
                multi-user installation. */
+        } catch (Error & e) {
+            warn("ignoring unsupported or invalid secret key file '%s'", secretKeyFile);
         }
     }
 

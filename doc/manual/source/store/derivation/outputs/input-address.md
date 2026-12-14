@@ -150,6 +150,7 @@ If the outputs are [content-addressed](./content-address.md), then it computes a
 ### Deferring input-addressing when downstream of unknown CA store objects {#deferred}
 
 As the previous note says, the algorithm is *stuck* when an input is a [floating content-addressed](./content-address.md#floating) output that has not been built yet: there is no content address to substitute for it, so the input masking cannot be completed and no input address can be computed.
+The same goes for an output of an [impure derivation](@docroot@/glossary.md#gloss-impure-derivation), which is content-addressing: it is built anew each time, so its content address is only known once it has been built, for that build.
 
 The derivation is still written to the store, with its outputs *deferred*: an output in this state has no store path at all, and the environment variable named after it is empty.
 This costs nothing, because a derivation's own store path is [content-addressed](@docroot@/store/store-object/content-address.md#method-text) on the bytes of its serialization, which do not depend on its output paths being known.
@@ -169,7 +170,7 @@ It has no input derivations left to be stuck on, so its input addresses are comp
 > **Note**
 >
 > Nothing gates deferred outputs themselves.
-> They only *arise* downstream of [floating content-addressed](./content-address.md#floating) outputs.
+> They only *arise* downstream of [floating content-addressed](./content-address.md#floating) outputs, including impure derivations' outputs.
 
 ### Performance
 

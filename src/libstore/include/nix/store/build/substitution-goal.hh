@@ -4,9 +4,6 @@
 #include "nix/store/build/worker.hh"
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
-#include <coroutine>
-#include <future>
-#include <source_location>
 
 namespace nix {
 
@@ -18,33 +15,10 @@ class PathSubstitutionGoal : public Goal
     StorePath storePath;
 
     /**
-     * Whether to try to repair a valid path.
+     * @param repair Whether to try to repair a valid path.
+     * @param ca Content address for recomputing the store path.
      */
-    RepairFlag repair;
-
-    /**
-     * The substituter thread.
-     */
-    std::thread thr;
-
-    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedSubstitutions, maintainRunningSubstitutions,
-        maintainExpectedNar, maintainExpectedDownload;
-
-    /**
-     * Content address for recomputing store path
-     */
-    std::optional<ContentAddress> ca;
-
-    enum class SubstitutionResult {
-        SubstituterFailed,
-        SubstituteGone,
-        Ok,
-    };
-
-    using Result = std::pair<ExitCode, BuildResult>;
-
-    Co<Result> substitute();
-    Co<SubstitutionResult> tryToRun(StorePath subPath, nix::ref<Store> sub, std::shared_ptr<const ValidPathInfo> info);
+    Co<BuildResult> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
 
 public:
     PathSubstitutionGoal(
@@ -64,19 +38,6 @@ public:
     {
         return storePath;
     }
-
-    /**
-     * The states.
-     */
-    Co<ExitCode> init();
-
-    /* Called by destructor, can't be overridden */
-    void cleanup() override final;
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Substitution;
-    };
 };
 
 } // namespace nix

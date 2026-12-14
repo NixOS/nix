@@ -50,7 +50,7 @@ struct ChrootLinuxDerivationBuilder : ChrootDerivationBuilder, LinuxDerivationBu
 
     void prepareSandbox() override;
 
-    void startChild() override;
+    void startChild(Descriptor builderOut) override;
 
     void enterChroot() override;
 

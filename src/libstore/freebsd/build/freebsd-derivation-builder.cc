@@ -358,7 +358,7 @@ void ChrootFreeBSDDerivationBuilder::prepareSandbox()
     }
 }
 
-void ChrootFreeBSDDerivationBuilder::startChild()
+void ChrootFreeBSDDerivationBuilder::startChild(Descriptor builderOut)
 {
     using namespace nix::unix;
 
@@ -460,7 +460,7 @@ void ChrootFreeBSDDerivationBuilder::startChild()
     }
 
     pid = startProcess([&]() {
-        openSlave();
+        openSlave(builderOut);
         runChild(args);
     });
 }

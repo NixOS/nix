@@ -251,7 +251,6 @@ struct FileTransferRequest
     std::string expectedETag;
     HttpMethod method = HttpMethod::Get;
     ActivityId parentAct;
-    bool decompress = true;
 
     /**
      * Per-request retry overrides. When set, these take precedence over the

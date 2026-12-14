@@ -122,6 +122,22 @@ public:
     ReceiveInterrupts();
 };
 
+/**
+ * @brief Make @ref nix::isInterrupted check an additional per-thread cancellation callback.
+ */
+class ScopedInterruptCheck
+{
+    std::function<bool()> previous;
+
+public:
+    ScopedInterruptCheck(fun<bool()> check);
+    ScopedInterruptCheck(const ScopedInterruptCheck &) = delete;
+    ScopedInterruptCheck & operator=(const ScopedInterruptCheck &) = delete;
+    ScopedInterruptCheck(ScopedInterruptCheck &&) = delete;
+    ScopedInterruptCheck & operator=(ScopedInterruptCheck &&) = delete;
+    ~ScopedInterruptCheck();
+};
+
 #ifndef _WIN32
 
 namespace unix {

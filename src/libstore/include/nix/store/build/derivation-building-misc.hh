@@ -4,6 +4,7 @@
  */
 
 #include "nix/util/hash.hh"
+#include "nix/store/build-result.hh"
 #include "nix/store/path.hh"
 
 namespace nix {
@@ -63,5 +64,16 @@ struct InitialOutput
 template<typename InputsType>
 std::string
 showKnownOutputs(const StoreDirConfig & store, const derivation::Derivation<InputsType, derivation::Output> & drv);
+
+/**
+ * The error for a derivation that cannot be built because `nrFailed` of
+ * its dependencies failed.
+ */
+template<typename InputsType>
+BuildError dependenciesFailed(
+    const StoreDirConfig & store,
+    const StorePath & drvPath,
+    const derivation::Derivation<InputsType, derivation::Output> & drv,
+    size_t nrFailed);
 
 } // namespace nix

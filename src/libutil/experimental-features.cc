@@ -66,9 +66,12 @@ constexpr std::array<ExperimentalFeatureDetails, numXpFeatures> xpFeatureDetails
 
             Each time this derivation is built, it can produce a different
             output (as the builder outputs random bytes to `$out`).  Impure
-            derivations also have access to the network, and only fixed-output
-            or other impure derivations can rely on impure derivations. Finally,
-            an impure derivation cannot also be
+            derivations also have access to the network. Any derivation can
+            depend on an impure derivation: an input-addressed one that does is
+            [deferred](@docroot@/store/derivation/outputs/input-address.md#deferred), like one
+            depending on a floating content-addressed derivation, and so also
+            gets new output paths each time it is built. Finally, an impure
+            derivation cannot also be
             [content-addressed](#xp-feature-ca-derivations).
 
             This is a more explicit alternative to using [`builtins.currentTime`](@docroot@/language/builtins.md#builtins-currentTime).

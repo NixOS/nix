@@ -35,7 +35,7 @@ void HttpsBinaryCacheStoreTest::SetUp()
 
     tmpDir = createTempDir();
     cacheDir = tmpDir / "cache";
-    delTmpDir = std::make_unique<AutoDelete>(tmpDir);
+    delTmpDir = AutoDelete(tmpDir);
 
     localCacheStore =
         make_ref<LocalBinaryCacheStoreConfig>(cacheDir, LocalBinaryCacheStoreConfig::Params{})->openStore();
@@ -60,19 +60,22 @@ void HttpsBinaryCacheStoreTest::SetUp()
     openssl({"x509", "-req", "-in", (tmpDir / "client.csr").string(), "-CA", caCert.string(), "-CAkey", caKey.string(), "-CAcreateserial", "-out", clientCert.string(), "-days", "1"});
     // clang-format on
 
+    Pipe portfile;
+    portfile.create();
+
     serverPid = spawnProgram(
         {
-            .program = OS_STR("openssl"),
+            .program = OS_STR("python3"),
             .lookupPath = true,
             .args = serverArgs(),
             .chdir = cacheDir,
         },
-        /*fdr=*/{});
+        std::to_array<FdRedirection>({
+            {.from = portfile.writeSide.get(), .to = FdRedirection::stdOut},
+        }));
 
-    /* As an optimization, sleep for a bit to allow the server to come up to avoid retrying when connecting.
-       This won't make the tests fail, but does make them run faster. We don't need to overcomplicate by waiting
-       for the port explicitly - this is enough. */
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    portfile.writeSide.close();
+    port = string2Int<uint16_t>(chomp(drainFD(portfile.readSide.get()))).value();
 
     /* Create custom FileTransferSettings with our test CA certificate.
        This avoids mutating global settings. */
@@ -85,39 +88,67 @@ void HttpsBinaryCacheStoreTest::TearDown()
 {
     if (serverPid)
         serverPid.kill();
-    delTmpDir.reset();
+    delTmpDir.deletePath();
     testFileTransferSettings.reset();
 }
 
 OsStrings HttpsBinaryCacheStoreTest::serverArgs()
 {
+    /* Very simple https server in python. It's already in our closure for meson
+       and pretty much everything else. */
+
+    const auto script = OS_STR(R"(
+import os, ssl, sys
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+
+port = int(sys.argv[1])
+cert = sys.argv[2]
+key = sys.argv[3]
+ca = sys.argv[4] if len(sys.argv) > 4 else None
+
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(cert, key)
+# Optional, for MTLS tests.
+if ca:
+    ctx.load_verify_locations(ca)
+    ctx.verify_mode = ssl.CERT_REQUIRED
+
+class Handler(SimpleHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+class HTTPSServer(ThreadingHTTPServer):
+    daemon_threads = True
+    def process_request_thread(self, request, client_address):
+        try:
+            tls_sock = ctx.wrap_socket(request, server_side=True)
+            super().process_request_thread(tls_sock, client_address)
+        except ssl.SSLError as e:
+            sys.stderr.write(f'{e}\n')
+            self.shutdown_request(request)
+
+httpd = HTTPSServer(('127.0.0.1', port), Handler)
+# Write to the portfile.
+print(httpd.server_address[1], flush=True)
+# Signal startup completion.
+os.close(1)
+# To the actual serving.
+httpd.serve_forever()
+)");
+
     return {
-        OS_STR("s_server"),
-        OS_STR("-accept"),
-        string_to_os_string(std::to_string(port)),
-        OS_STR("-cert"),
+        OS_STR("-u"),
+        OS_STR("-c"),
+        script,
+        /*port=*/OS_STR("0"),
         serverCert.native(),
-        OS_STR("-key"),
         serverKey.native(),
-        OS_STR("-WWW"), /* Serve from current directory. */
-        OS_STR("-quiet"),
     };
 }
 
 OsStrings HttpsBinaryCacheStoreMtlsTest::serverArgs()
 {
     auto args = HttpsBinaryCacheStoreTest::serverArgs();
-    /* With the -Verify option the client must supply a certificate or an error occurs, which is not the
-       case with -verify. */
-    args.insert(
-        args.end(),
-        {
-            OS_STR("-CAfile"),
-            caCert.native(),
-            OS_STR("-Verify"),
-            OS_STR("1"),
-            OS_STR("-verify_return_error"),
-        });
+    args.push_back(caCert.native());
     return args;
 }
 

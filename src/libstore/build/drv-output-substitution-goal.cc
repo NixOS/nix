@@ -1,4 +1,4 @@
-#include "goal-impl.hh"
+#include "substituters.hh"
 
 #include "nix/store/build/drv-output-substitution-goal.hh"
 #include "nix/store/build/worker.hh"
@@ -14,44 +14,42 @@ DrvOutputSubstitutionGoal::DrvOutputSubstitutionGoal(const DrvOutput & id, Worke
     trace("created");
 }
 
-Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
+Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
 {
     trace("init");
 
     /* If the derivation already exists, we’re done */
     if ((outputInfo = worker.store.queryRealisation(id))) {
-        co_return ecSuccess;
+        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
     }
 
-    auto subs = worker.getSubstituters();
+    auto search = co_await findFromSubstituters<std::shared_ptr<const UnkeyedRealisation>>(
+        worker, worker.getSubstituters(), [&](ref<Store> sub) -> Co<std::shared_ptr<const UnkeyedRealisation>> {
+            trace("trying next substituter");
 
-    bool substituterFailed = false;
-
-    for (const auto & sub : subs) {
-        trace("trying next substituter");
-
-        try {
-            outputInfo = co_await AsyncCallback<std::shared_ptr<const UnkeyedRealisation>>(
+            auto info = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(
                 [sub, id = this->id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
-        } catch (std::exception & e) {
-            printError(e.what());
-            substituterFailed = true;
-        }
 
-        if (!outputInfo)
-            continue;
+            if (!info)
+                co_return nullptr;
 
-        if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{*outputInfo, this->id})) {
-            warn(
-                "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
-                this->id.render(worker.store),
-                worker.store.printStorePath(outputInfo->outPath),
-                sub->config.getHumanReadableURI());
-            continue;
-        }
+            if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{*info, this->id})) {
+                warn(
+                    "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
+                    this->id.render(worker.store),
+                    worker.store.printStorePath(info->outPath),
+                    sub->config.getHumanReadableURI());
+                co_return nullptr;
+            }
 
+            co_return info;
+        });
+
+    if (search.found) {
+        outputInfo = std::move(search.found);
+        worker.store.registerDrvOutput({*outputInfo, id}, CheckSigs);
         trace("finished");
-        co_return ecSuccess;
+        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
     }
 
     /* None left.  Terminate this goal and let someone else deal
@@ -59,15 +57,26 @@ Goal::Co<Goal::ExitCode> DrvOutputSubstitutionGoal::init()
     debug(
         "derivation output '%s' is required, but there is no substituter that can provide it", id.render(worker.store));
 
-    if (substituterFailed) {
+    if (search.someFailed) {
         worker.failedSubstitutions++;
         worker.updateProgress();
     }
 
-    /* Hack: don't indicate failure if there were no substituters.
-       In that case the calling derivation should just do a
-       build. */
-    co_return substituterFailed ? ecFailed : ecNoSubstituters;
+    co_return BuildResult{
+        .inner =
+            search.someFailed
+                ? BuildResult::Failure{{
+                      .status = BuildResult::Failure::TransientFailure,
+                      .msg = HintFmt(
+                          "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
+                          id.render(worker.store)),
+                  }}
+                : BuildResult::Failure{{
+                      .status = BuildResult::Failure::NoSubstituters,
+                      .msg = HintFmt(
+                          "derivation output '%s' is required, but there is no substituter that can provide it",
+                          id.render(worker.store)),
+                  }}};
 }
 
 std::string DrvOutputSubstitutionGoal::key()

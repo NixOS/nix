@@ -10,6 +10,7 @@
 namespace nix {
 
 struct BuilderFailureError;
+class DerivedOutputGoal;
 
 /**
  * A goal for resolving a derivation. Resolving a derivation (@see
@@ -46,6 +47,25 @@ struct DerivationResolutionGoal : public Goal
      */
     std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolvedDrv;
 
+    /**
+     * The "unresolution" that would revert what this goal does.
+     *
+     * Why do we need this? Well, it depends on how we use the newly-resolved
+     * derivation. Sometimes we just need it to calculate its store path, e.g.
+     * to look up build trace entries. Then we don't need this. But when we
+     * want to build a resolved derivation, we need to make sure we have all
+     * its inputs, and the problem with them being referred to by store paths
+     * (once resolved) is we don't know *how* to get them. (Indeed, the point
+     * of resolution is to be agnostic to how the inputs are produced.)
+     *
+     * This map allows us to look up the original deriving path for any path
+     * for which we do not have the corresponding store object. This allows us
+     * to try to get them the way they were originally specified, after the
+     * fact. That allows building them too, not just trying to substitute them by
+     * store path.
+     */
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins;
+
 private:
 
     /**
@@ -53,21 +73,9 @@ private:
      */
     StorePath drvPath;
 
-    std::unique_ptr<Activity> act;
-
     std::string key() override;
 
-    using InputsGoalMap = std::map<ref<const SingleDerivedPath>, GoalPtr, RefDeepComparator>;
-
-    Co<ExitCode> init(ref<const Derivation> drv, BuildMode buildMode);
-    Co<BuildResult> resolve(ref<const Derivation> drv, BuildMode buildMode);
-    Co<InputsGoalMap> realiseInputs(const Derivation & drv, BuildMode buildMode);
-    Co<decltype(resolvedDrv)> resolveDerivation(const Derivation & drv, const InputsGoalMap & inputGoals);
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Administration;
-    };
+    Co<BuildResult> init(ref<const Derivation> drvRef, BuildMode buildMode);
 };
 
 } // namespace nix

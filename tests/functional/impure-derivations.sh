@@ -44,9 +44,6 @@ path4=$(nix build -L --no-link --json --file ./impure-derivations.nix impureOnIm
 [[ $(< "$path4"/symlink/bla) = 3 ]]
 [[ $(< "$path4"/self/n) = X3 ]]
 
-# Input-addressed derivations cannot depend on impure derivations directly.
-(! nix build -L --no-link --json --file ./impure-derivations.nix inputAddressed 2>&1) | grep 'depends on impure derivation'
-
 drvPath=$(nix eval --json --file ./impure-derivations.nix impure.drvPath | jq -r .)
 [[ $(nix derivation show "$drvPath" | jq ".derivations[\"$(basename "$drvPath")\"].outputs.out.impure") = true ]]
 [[ $(nix derivation show "$drvPath" | jq ".derivations[\"$(basename "$drvPath")\"].outputs.stuff.impure") = true ]]
@@ -69,3 +66,19 @@ path6=$(nix build -L --no-link --json --file ./impure-derivations.nix inputAddre
 # Test nix/fetchurl.nix.
 path7=$(nix build -L --no-link --print-out-paths --expr "import <nix/fetchurl.nix> { impure = true; url = \"file://$PWD/impure-derivations.sh\"; }")
 cmp "$path7" "$PWD"/impure-derivations.sh
+
+if isDaemonNewer "2.37.0pre20261210"; then
+    # Input-addressed derivations can depend on impure derivations: like those
+    # depending on floating content-addressed ones, they are deferred, and get
+    # their output paths from the derivation resolved with that build's impure
+    # outputs.
+    path8=$(nix build -L --no-link --json --file ./impure-derivations.nix inputAddressed | jq -r .[].outputs.out)
+    [[ $(< "$path8") = 5 ]]
+    path9=$(nix build -L --no-link --json --file ./impure-derivations.nix inputAddressed | jq -r .[].outputs.out)
+    [[ $(< "$path9") = 6 ]]
+    [[ "$path8" != "$path9" ]]
+else
+    # Older daemons do not let input-addressed derivations depend on
+    # impure derivations directly.
+    (! nix build -L --no-link --json --file ./impure-derivations.nix inputAddressed 2>&1) | grep 'depends on impure derivation'
+fi

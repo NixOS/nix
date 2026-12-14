@@ -11,6 +11,7 @@
   nix-store-test-support,
   sqlite,
   openssl,
+  python3,
 
   rapidcheck,
   gtest,
@@ -94,6 +95,7 @@ mkMesonExecutable (finalAttrs: {
             nativeBuildInputs = lib.optionals withUnitTests [
               writableTmpDirAsHomeHook
               openssl
+              python3
             ];
           }
           (

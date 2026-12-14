@@ -42,6 +42,11 @@ struct DerivationGoal : public Goal
 
     /**
      * @param storeDerivation See `DerivationBuildingGoal`. This is just passed along.
+     *
+     * @param inputOrigins For a resolved derivation, the deriving paths
+     * its input store paths came from (see
+     * `DerivationResolutionGoal::inputOrigins`), so that inputs which
+     * cannot be substituted can be built instead.
      */
     DerivationGoal(
         const StorePath & drvPath,
@@ -49,15 +54,11 @@ struct DerivationGoal : public Goal
         const OutputName & wantedOutput,
         Worker & worker,
         BuildMode buildMode,
-        bool storeDerivation);
+        bool storeDerivation,
+        std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
     ~DerivationGoal() = default;
 
     std::string key() override;
-
-    JobCategory jobCategory() const override
-    {
-        return JobCategory::Administration;
-    };
 
 private:
 
@@ -77,8 +78,7 @@ private:
     /**
      * The states.
      */
-    Co<ExitCode> init(bool storeDerivation);
-    Co<BuildResult> haveDerivation(bool storeDerivation);
+    Co<BuildResult> init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
 
     /**
      * Return `std::nullopt` if the output is unknown, e.g. un unbuilt
@@ -97,9 +97,15 @@ private:
 
     Co<BuildResult> repairClosure();
 
-    BuildResult success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput);
+    /**
+     * Finish with the given outcome. `statsFrom` is the result whose
+     * statistics of the build (e.g. its start time and CPU time)
+     * to keep, if any.
+     */
+    BuildResult
+    success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput, BuildResult statsFrom = {});
 
-    BuildResult failure(BuildError ex);
+    BuildResult failure(BuildError ex, BuildResult statsFrom = {});
 };
 
 } // namespace nix
