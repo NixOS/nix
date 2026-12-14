@@ -4,7 +4,6 @@
 #include "nix/store/daemon.hh"
 #include "nix/util/system-error.hh"
 #ifndef _WIN32 // TODO enable build hook on Windows
-#  include "nix/store/build/hook-instance.hh"
 #  include "nix/store/build/derivation-builder.hh"
 #endif
 #include "nix/util/async/timeout.hh"
