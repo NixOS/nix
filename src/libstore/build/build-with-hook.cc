@@ -234,10 +234,10 @@ asio::awaitable<BuildResult::Success> buildWithHook(
            returns a 'SingleDrvOutputs' structure containing all outputs.
          */
         [&] {
-            auto [allValid, validOutputs] = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs);
-            if (!allValid)
+            auto outputs = checkOutputs(worker, drvPath, *drv, buildMode);
+            if (!allValid(outputs))
                 throw Error("some outputs are unexpectedly invalid");
-            return validOutputs;
+            return validOutputs(drvPath, outputs);
         }();
 
     co_return BuildResult::Success{
