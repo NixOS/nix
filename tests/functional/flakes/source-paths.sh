@@ -16,6 +16,7 @@ cat > "$repo/flake.nix" <<EOF
     z = builtins.readFile ./foo;
     a = import ./foo;
     b = import ./dir;
+    c = builtins.readFile ./ignored;
   };
 }
 EOF
@@ -55,3 +56,8 @@ expectStderr 1 nix eval "$repo#b" | grepQuiet "error: Path 'dir' in the reposito
 git -C "$repo" add "$repo/dir/default.nix"
 
 [[ $(nix eval "$repo#b") = 456 ]]
+
+echo ignored > "$repo/.gitignore"
+echo 789 > "$repo/ignored"
+
+expectStderr 1 nix eval "$repo#c" | grepQuiet "error: Path 'ignored' in the repository \"$repo\" is ignored by Git."

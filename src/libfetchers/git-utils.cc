@@ -29,6 +29,7 @@
 #include <git2/describe.h>
 #include <git2/errors.h>
 #include <git2/global.h>
+#include <git2/ignore.h>
 #include <git2/index.h>
 #include <git2/indexer.h>
 #include <git2/object.h>
@@ -715,6 +716,14 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
             return target;
 
         return std::nullopt;
+    }
+
+    bool isIgnored(const CanonPath & path) override
+    {
+        int ignored;
+        if (git_ignore_path_is_ignored(&ignored, *this, path.rel_c_str()))
+            throw GitError("checking whether '%s' is ignored", path);
+        return ignored;
     }
 
     std::vector<std::tuple<Submodule, Hash>> getSubmodules(const Hash & rev, bool exportIgnore) override;
