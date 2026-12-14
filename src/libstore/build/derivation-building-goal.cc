@@ -32,10 +32,10 @@
 namespace nix {
 
 /**
- * Obtain the inputs of the derivation, returning how many could not be
+ * Obtain the inputs of the derivation, throwing if some could not be
  * obtained.
  */
-static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
+static Goal::Co<void> realiseInputs(Goal & goal, const StorePath & drvPath, const BasicDerivation & drv);
 
 static Goal::Co<BuildResult::Success> tryToBuild(
     Goal & goal,
@@ -296,7 +296,7 @@ static std::variant<LocalBuildCapability, BuildError> checkLocalBuild(
     return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
 }
 
-static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
+static Goal::Co<void> realiseInputs(Goal & goal, const StorePath & drvPath, const BasicDerivation & drv)
 {
     auto & worker = goal.worker;
 
@@ -309,13 +309,13 @@ static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, co
        are (resolved) derivation outputs in a resolved derivation. */
     if (&worker.evalStore != &worker.store) {
         RealisedPath::Set inputSrcs;
-        for (auto & i : drv->inputs)
+        for (auto & i : drv.inputs)
             if (worker.evalStore.isValidPath(i))
                 inputSrcs.insert(i);
         copyClosure(worker.evalStore, worker.store, inputSrcs);
     }
 
-    for (auto & i : drv->inputs) {
+    for (auto & i : drv.inputs) {
         if (worker.store.isValidPath(i))
             continue;
         if (!worker.settings.useSubstitutes)
@@ -330,7 +330,8 @@ static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, co
 
     goal.trace("all inputs realised");
 
-    co_return nrFailed;
+    if (nrFailed != 0)
+        throw dependenciesFailed(worker.store, drvPath, drv, nrFailed);
 }
 
 /* At least one of the output paths could not be
@@ -344,11 +345,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
 {
     auto & worker = goal.worker;
 
-    auto nrFailed = co_await realiseInputs(goal, drvPath, drv);
-
-    if (nrFailed != 0) {
-        throw dependenciesFailed(worker.store, drvPath, *drv, nrFailed);
-    }
+    co_await realiseInputs(goal, drvPath, *drv);
 
     /* Gather information necessary for computing the closure and/or
        running the build hook. */
