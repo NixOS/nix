@@ -6,6 +6,8 @@
 
 namespace nix {
 
+void DrvOutputSubstitutionGoal::anchor() {}
+
 DrvOutputSubstitutionGoal::DrvOutputSubstitutionGoal(const DrvOutput & id, Worker & worker)
     : Goal(worker, init())
     , id(id)
@@ -75,11 +77,6 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
                   "derivation output '%s' is required, but there is no substituter that can provide it",
                   id.render(worker.store)),
           }};
-}
-
-std::string DrvOutputSubstitutionGoal::key()
-{
-    return "a$" + std::string(id.render(worker.store));
 }
 
 } // namespace nix

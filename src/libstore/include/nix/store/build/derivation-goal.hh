@@ -32,6 +32,8 @@ using std::map;
  */
 struct DerivationGoal : public Goal
 {
+    void anchor() override;
+
     /** The path of the derivation. */
     StorePath drvPath;
 
@@ -57,8 +59,6 @@ struct DerivationGoal : public Goal
         bool storeDerivation,
         std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
     ~DerivationGoal() = default;
-
-    std::string key() override;
 
 private:
 

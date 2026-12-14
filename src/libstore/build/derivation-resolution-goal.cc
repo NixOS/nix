@@ -10,6 +10,8 @@
 
 namespace nix {
 
+void DerivationResolutionGoal::anchor() {}
+
 DerivationResolutionGoal::DerivationResolutionGoal(
     const StorePath & drvPath, ref<const Derivation> drv, Worker & worker, BuildMode buildMode)
     : Goal(worker, init(std::move(drv), buildMode))
@@ -17,11 +19,6 @@ DerivationResolutionGoal::DerivationResolutionGoal(
 {
     name = fmt("resolving derivation '%s'", worker.store.printStorePath(drvPath));
     trace("created");
-}
-
-std::string DerivationResolutionGoal::key()
-{
-    return "dc$" + std::string(drvPath.name()) + "$" + worker.store.printStorePath(drvPath);
 }
 
 /**

@@ -49,23 +49,6 @@ void DerivationTrampolineGoal::commonInit()
 
 DerivationTrampolineGoal::~DerivationTrampolineGoal() {}
 
-std::string DerivationTrampolineGoal::key()
-{
-    auto pathPartOfReq = [](this const auto & self, const SingleDerivedPath & req) -> StorePath {
-        return std::visit(
-            overloaded{
-                [&](const SingleDerivedPath::Opaque & bo) { return bo.path; },
-                [&](const SingleDerivedPath::Built & bfd) { return self(*bfd.drvPath); },
-            },
-            req.raw());
-    };
-
-    return "da$" + std::string(pathPartOfReq(*drvReq).name()) + "$" + DerivedPath::Built{
-        .drvPath = drvReq,
-        .outputs = wantedOutputs,
-    }.to_string(worker.store);
-}
-
 Goal::Co<BuildResult> DerivationTrampolineGoal::haveToLoadFromStore()
 {
     auto [drvPath, drv] = co_await loadDerivation();

@@ -29,11 +29,6 @@ public:
 
     ~PathSubstitutionGoal();
 
-    std::string key() override
-    {
-        return "a$" + std::string(storePath.name()) + "$" + worker.store.printStorePath(storePath);
-    }
-
     const StorePath & getStorePath() const &
     {
         return storePath;

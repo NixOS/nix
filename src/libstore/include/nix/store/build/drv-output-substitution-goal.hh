@@ -29,6 +29,8 @@ class Worker;
  */
 class DrvOutputSubstitutionGoal : public Goal
 {
+    void anchor() override;
+
     friend class Worker;
 
     /**
@@ -46,8 +48,6 @@ public:
     std::shared_ptr<const UnkeyedRealisation> outputInfo;
 
     Co<BuildResult> init();
-
-    std::string key() override;
 };
 
 } // namespace nix

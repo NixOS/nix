@@ -23,6 +23,8 @@ class DrvOutputSubstitutionGoal;
  */
 class BuildTraceTrampolineGoal : public Goal
 {
+    void anchor() override;
+
 public:
     /**
      * The output deriving path we're trying to resolve.
@@ -37,8 +39,6 @@ public:
      * Will be filled once we can get it.
      */
     std::shared_ptr<const UnkeyedRealisation> outputInfo;
-
-    std::string key() override;
 
 private:
     Co<BuildResult> init();

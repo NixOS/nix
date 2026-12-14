@@ -8,17 +8,14 @@
 
 namespace nix {
 
+void BuildTraceTrampolineGoal::anchor() {}
+
 BuildTraceTrampolineGoal::BuildTraceTrampolineGoal(const SingleDerivedPath::Built & id, Worker & worker)
     : Goal{worker, init()}
     , id{id}
 {
     name = fmt("resolving build trace for '%s'", id.to_string(worker.store));
     trace("created");
-}
-
-std::string BuildTraceTrampolineGoal::key()
-{
-    return "bt$" + std::string(id.drvPath->getBaseStorePath().name()) + "$" + id.to_string(worker.store);
 }
 
 Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
