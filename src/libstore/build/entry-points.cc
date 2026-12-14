@@ -44,9 +44,12 @@ void LocalBuilder::repairPath(const StorePath & path)
 
 void Worker::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMode)
 {
+    /* The same goal, once each, however many times it is requested. */
     Goals goals;
+    std::set<GoalPtr> requested;
     for (auto & br : reqs)
-        goals.insert(makeGoal(br, buildMode));
+        if (auto goal = makeGoal(br, buildMode); requested.insert(goal).second)
+            goals.push_back(goal);
 
     run(goals);
 
@@ -83,9 +86,14 @@ std::vector<KeyedBuildResult> Worker::buildPathsWithResults(const std::vector<De
     Goals goals;
     std::vector<std::pair<const DerivedPath &, GoalPtr>> state;
 
+    /* The same goal, once each, however many times it is requested
+       (and then reported for each request). */
+    std::set<GoalPtr> requested;
+
     for (const auto & req : reqs) {
         auto goal = makeGoal(req, buildMode);
-        goals.insert(goal);
+        if (requested.insert(goal).second)
+            goals.push_back(goal);
         state.push_back({req, goal});
     }
 
@@ -158,7 +166,7 @@ void Worker::repairPath(const StorePath & path)
         auto info = store.queryPathInfo(path);
         if (info->deriver && store.isValidPath(*info->deriver)) {
             goals.clear();
-            goals.insert(makeGoal(
+            goals.push_back(makeGoal(
                 DerivedPath::Built{
                     .drvPath = makeConstantStorePathRef(*info->deriver),
                     // FIXME: Should just build the specific output we need.

@@ -166,7 +166,7 @@ printf "%s\n" "$drv^*" | nix build --no-link --stdin --json | jq --exit-status '
 if isDaemonNewer "2.34pre"; then
     # With the fix, cancelled goals are not reported as failures.
     # Use -j1 so only x1 starts and fails; x2, x3, x4 are cancelled.
-    out="$(nix build -f fod-failing.nix -j1 -L 2>&1)" && status=0 || status=$?
+    out="$(nix build -f fod-failing.nix -j1 -L x1 x2 x3 x4 2>&1)" && status=0 || status=$?
     test "$status" = 1
     # Only the hash mismatch error for x1. Cancelled goals not reported.
     test "$(<<<"$out" grep -cE '^error:')" = 1

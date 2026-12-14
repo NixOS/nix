@@ -107,13 +107,13 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
             if (!checkResult) {
                 DrvOutput id{drvPath, wantedOutput};
                 auto g = worker.makeDrvOutputSubstitutionGoal(id);
-                substGoals.insert(g);
+                substGoals.push_back(g);
                 auto nrFailed = co_await await(Goals{g});
 
                 if (nrFailed == 0) {
                     assert(g->outputInfo);
                     auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath));
-                    substGoals.insert(pathGoal);
+                    substGoals.push_back(pathGoal);
                     bool pathFailed = co_await await(Goals{pathGoal}) > 0;
 
                     trace("output path substituted");
@@ -127,8 +127,8 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                     checkResult->first.outPath,
                     buildMode == bmRepair ? Repair : NoRepair,
                     cap ? std::optional{*cap} : std::nullopt));
-                substGoals.insert(pathGoal);
-                waitees.insert(pathGoal);
+                substGoals.push_back(pathGoal);
+                waitees.push_back(pathGoal);
             }
         }
 
@@ -290,7 +290,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
             if (!origin)
                 continue;
             obtained.insert(i);
-            waitees.insert(
+            waitees.push_back(
                 worker.makeGoal(DerivedPath::fromSingle(*origin), buildMode == bmRepair ? bmRepair : bmNormal));
         }
 
@@ -438,6 +438,10 @@ Goal::Co<BuildResult> DerivationGoal::repairClosure()
 
     Goals waitees;
 
+    /* The derivations to rebuild, once each however many of their
+       outputs need repairing. */
+    std::set<StorePath> derivationsToRebuild;
+
     /* Check each path (slow!). */
     for (auto & i : outputClosure) {
         if (worker.pathContentsGood(i))
@@ -448,15 +452,18 @@ Goal::Co<BuildResult> DerivationGoal::repairClosure()
             worker.store.printStorePath(drvPath));
         auto drvPath2 = outputsToDrv.find(i);
         if (drvPath2 == outputsToDrv.end())
-            waitees.insert(upcast_goal(worker.makePathSubstitutionGoal(i, Repair)));
+            waitees.push_back(upcast_goal(worker.makePathSubstitutionGoal(i, Repair)));
         else
-            waitees.insert(worker.makeGoal(
-                DerivedPath::Built{
-                    .drvPath = makeConstantStorePathRef(drvPath2->second),
-                    .outputs = OutputsSpec::All{},
-                },
-                bmRepair));
+            derivationsToRebuild.insert(drvPath2->second);
     }
+
+    for (auto & deriver : derivationsToRebuild)
+        waitees.push_back(worker.makeGoal(
+            DerivedPath::Built{
+                .drvPath = makeConstantStorePathRef(deriver),
+                .outputs = OutputsSpec::All{},
+            },
+            bmRepair));
 
     bool haveWaitees = !waitees.empty();
     auto nrFailed = co_await await(std::move(waitees));

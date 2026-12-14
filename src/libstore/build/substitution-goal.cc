@@ -134,7 +134,7 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
            paths referenced by this one. */
         for (auto & i : info->references)
             if (i != storePath) /* ignore self-references */
-                waitees.insert(worker.makePathSubstitutionGoal(i));
+                waitees.push_back(worker.makePathSubstitutionGoal(i));
 
         auto refGoals = waitees;
         if (co_await await(std::move(waitees)) > 0) {

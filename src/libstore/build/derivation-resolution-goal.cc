@@ -92,7 +92,7 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
                     [&](const SingleDerivedPath::Built & built) {
                         auto g = worker.makeDerivedOutputGoal(built, buildMode == bmRepair ? bmRepair : bmNormal);
                         inputGoals.insert_or_assign(built, g);
-                        waitees.insert(upcast_goal(g));
+                        waitees.push_back(upcast_goal(g));
                     }},
                 input.raw());
         }

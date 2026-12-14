@@ -19,11 +19,6 @@ void TimedOut::anchor() {}
 
 void Goal::anchor() {}
 
-bool CompareGoalPtrs::operator()(const GoalPtr & a, const GoalPtr & b) const
-{
-    return a->keyCached() < b->keyCached();
-}
-
 void addToWeakGoals(WeakGoals & goals, GoalPtr p)
 {
     if (goals.find(p) != goals.end())

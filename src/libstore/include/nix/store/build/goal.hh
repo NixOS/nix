@@ -7,6 +7,7 @@
 
 #include <boost/compat/move_only_function.hpp>
 
+#include <list>
 #include <vector>
 
 namespace nix {
@@ -33,15 +34,12 @@ class Worker;
 typedef std::shared_ptr<Goal> GoalPtr;
 typedef std::weak_ptr<Goal> WeakGoalPtr;
 
-struct CompareGoalPtrs
-{
-    bool operator()(const GoalPtr & a, const GoalPtr & b) const;
-};
-
 /**
- * Set of goals.
+ * Goals, in the order they were asked for, each at most once. That is
+ * the order in which awaiting them spawns them, and so in which they
+ * ask for build and substitution slots.
  */
-typedef std::set<GoalPtr, CompareGoalPtrs> Goals;
+typedef std::list<GoalPtr> Goals;
 typedef std::set<WeakGoalPtr, std::owner_less<WeakGoalPtr>> WeakGoals;
 
 /**

@@ -213,7 +213,7 @@ private:
     /**
      * The top-level goals of the worker.
      */
-    Goals topGoals;
+    std::set<GoalPtr> topGoals;
 
     /**
      * Maps used to prevent multiple instantiations of a goal for the
@@ -359,7 +359,10 @@ public:
      */
     void removeGoal(GoalPtr goal);
 
-    asio::awaitable<void> awaitTopGoals();
+    /**
+     * Await @p goals, the top-level goals, in the order given.
+     */
+    asio::awaitable<void> awaitTopGoals(Goals goals);
 
     /**
      * Loop until the specified top-level goals have finished.
