@@ -335,7 +335,7 @@ Goal::Co<BuildResult> DerivationBuildingGoal::init()
 
 /**
  * Read a builder's log (its merged standard output and error) until it
- * ends. Throws @ref TimedOut, or what `logLimitExceeded` makes if the
+ * ends. Throws @ref TimedOut, or a log-limit error naming `name` if the
  * log gets larger than `maxLogSize`.
  */
 Goal::Co<void> readBuilderLog(
@@ -344,7 +344,7 @@ Goal::Co<void> readBuilderLog(
     uint64_t maxLogSize,
     BuildLog & buildLog,
     LogFile & logFile,
-    fun<BuildError()> logLimitExceeded)
+    std::string_view name)
 {
     std::array<char, 4096> buf;
     uint64_t logSize = 0;
@@ -352,7 +352,11 @@ Goal::Co<void> readBuilderLog(
         std::string_view data(buf.data(), n);
         logSize += n;
         if (maxLogSize && logSize > maxLogSize)
-            throw logLimitExceeded();
+            throw BuildError(
+                BuildResult::Failure::LogLimitExceeded,
+                "%s killed after writing more than %d bytes of log output",
+                name,
+                maxLogSize);
         buildLog(data);
         if (logFile.sink)
             (*logFile.sink)(data);
@@ -689,14 +693,14 @@ static Goal::Co<BuildResult::Success> tryToBuild(
            preserve local resources for other tasks. */
         if (buildMode == bmNormal && !(localBuildCap && drvOptions.preferLocalBuild)) {
             switch (
-                tryBuildHook(worker, drvPath, drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
+                tryBuildHook(worker, drvPath, *drv, drvOptions, buildSlot || worker.buildSemaphore.canAcquireNow())) {
             case rpAccept: {
                 /* Yes, it has started doing so.  Wait until we get
                    EOF from the hook. The local build slot, if any, is
                    not needed for a remote build. */
                 waitingForMachine.reset();
                 buildSlot.reset();
-                auto built = co_await buildWithHook(goal, drvPath, drv, buildMode, timings, inputPaths, outputs);
+                auto built = co_await buildWithHook(goal, drvPath, *drv, buildMode, timings, inputPaths, outputs);
                 co_return co_await finishBuilt(outputLocks, std::move(built));
             }
             case rpPostpone:
@@ -725,7 +729,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
             buildSlot = worker.buildSemaphore.tryAcquire();
         if (buildSlot) {
             auto built = co_await buildLocally(
-                goal, drvPath, drv, buildMode, timings, *localBuildCap, inputPaths, outputs, drvOptions);
+                goal, drvPath, *drv, buildMode, timings, *localBuildCap, inputPaths, outputs, drvOptions);
             co_return co_await finishBuilt(outputLocks, std::move(built));
         }
 
@@ -750,19 +754,19 @@ static Goal::Co<BuildResult::Success> tryToBuild(
 }
 
 BuildError fixupBuilderFailureErrorMessage(
-    Worker & worker,
+    const StoreDirConfig & store,
     const StorePath & drvPath,
-    const ref<const BasicDerivation> & drv,
+    const BasicDerivation & drv,
     BuilderFailureError e,
     BuildLog & buildLog)
 {
     auto msg =
         fmt("Cannot build '%s'.\n"
             "Reason: " ANSI_RED "builder %s" ANSI_NORMAL ".",
-            Magenta(worker.store.printStorePath(drvPath)),
+            Magenta(store.printStorePath(drvPath)),
             statusToString(e.builderStatus));
 
-    msg += showKnownOutputs(worker.store, *drv);
+    msg += showKnownOutputs(store, drv);
 
     auto & logTail = buildLog.getTail();
     if (!logger->isVerbose() && !logTail.empty()) {
@@ -777,9 +781,7 @@ BuildError fixupBuilderFailureErrorMessage(
         // This message will be indented elsewhere, so removing the indentation before the
         // command will not put it at the start of the line unfortunately.
         msg +=
-            fmt("For full logs, run:\n  " ANSI_BOLD "%s %s" ANSI_NORMAL,
-                nixLogCommand,
-                worker.store.printStorePath(drvPath));
+            fmt("For full logs, run:\n  " ANSI_BOLD "%s %s" ANSI_NORMAL, nixLogCommand, store.printStorePath(drvPath));
     }
 
     msg += e.extraMsgAfter;
@@ -828,16 +830,6 @@ LogFile::~LogFile()
     } catch (...) {
         ignoreExceptionInDestructor();
     }
-}
-
-BuildError logLimitExceeded(Goal & goal)
-{
-    auto & worker = goal.worker;
-    return BuildError(
-        BuildResult::Failure::LogLimitExceeded,
-        "%s killed after writing more than %d bytes of log output",
-        goal.getName(),
-        worker.settings.maxLogSize);
 }
 
 std::map<std::string, InitialOutput>
