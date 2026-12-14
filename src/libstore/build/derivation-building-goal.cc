@@ -69,8 +69,6 @@ DerivationBuildingGoal::DerivationBuildingGoal(
 
 DerivationBuildingGoal::~DerivationBuildingGoal() = default;
 
-RunningBuildLog::~RunningBuildLog() = default;
-
 template<typename InputsType>
 std::string
 showKnownOutputs(const StoreDirConfig & store, const derivation::Derivation<InputsType, derivation::Output> & drv)
@@ -113,51 +111,13 @@ dependenciesFailed(const StoreDirConfig & store, const StorePath & drvPath, cons
 template BuildError dependenciesFailed(
     const StoreDirConfig & store, const StorePath & drvPath, const BasicDerivation & drv, size_t nrFailed);
 
-namespace {
-
-struct LogSink : Sink
-{
-    Activity & act;
-    std::string currentLine;
-
-    LogSink(Activity & act)
-        : act(act)
-    {
-    }
-
-    void operator()(std::string_view data) override
-    {
-        for (auto c : data) {
-            if (c == '\n') {
-                flushLine();
-            } else {
-                currentLine += c;
-            }
-        }
-    }
-
-    void flushLine()
-    {
-        act.result(resPostBuildLogLine, currentLine);
-        currentLine.clear();
-    }
-
-    ~LogSink()
-    {
-        if (currentLine != "") {
-            currentLine += '\n';
-            flushLine();
-        }
-    }
-};
-
-} // namespace
+RunningBuildLog::~RunningBuildLog() = default;
 
 struct PostBuildHookState
 {
     const std::string hook;
     Activity act;
-    std::unique_ptr<LogSink> sink;
+    LineSink sink{[this](std::string_view line) { act.result(resPostBuildLogLine, std::string{line}); }};
     Pid pid;
 
     PostBuildHookState(Logger & logger, const std::string hook, const std::string drvPath)
@@ -168,7 +128,6 @@ struct PostBuildHookState
               fmt("running post-build-hook '%s'", hook),
               std::to_array<Logger::Field>({drvPath}))
     {
-        sink = std::make_unique<LogSink>(act);
     }
 
     void complete()
@@ -288,7 +247,8 @@ static Goal::Co<void> runPostBuildHook(
     out = outPipe.readSide;
     /* TODO: Pray to dear lord that writing the log won't block.
        We should make logging asynchronous too. */
-    co_await out.drainInto(*state->sink);
+    co_await out.drainInto(state->sink);
+    state->sink.flush();
     state->complete();
 }
 

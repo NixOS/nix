@@ -2,13 +2,14 @@
 
 namespace nix {
 
-BuildLog::BuildLog(size_t maxTailLines, std::unique_ptr<Activity> act)
-    : maxTailLines(maxTailLines)
-    , act(std::move(act))
+LineSink::LineSink(fun<void(std::string_view line)> onLine)
+    : onLine(std::move(onLine))
 {
 }
 
-void BuildLog::operator()(std::string_view data)
+LineSink::~LineSink() = default;
+
+void LineSink::operator()(std::string_view data)
 {
     for (auto c : data) {
         /* Only let a '\r' reset the column if it isn't followed by '\n', so
@@ -16,41 +17,48 @@ void BuildLog::operator()(std::string_view data)
         if (pendingCR) {
             pendingCR = false;
             if (c != '\n')
-                currentLogLinePos = 0;
+                pos = 0;
         }
         if (c == '\r')
             pendingCR = true;
-        else if (c == '\n')
-            flushLine();
-        else {
-            if (currentLogLinePos >= currentLogLine.size())
-                currentLogLine.resize(currentLogLinePos + 1);
-            currentLogLine[currentLogLinePos++] = c;
+        else if (c == '\n') {
+            // Truncate to actual content (pos may be less than size due to \r)
+            line.resize(pos);
+            onLine(line);
+            line.clear();
+            pos = 0;
+        } else {
+            if (pos >= line.size())
+                line.resize(pos + 1);
+            line[pos++] = c;
         }
     }
 }
 
-void BuildLog::flush()
+void LineSink::flush()
 {
-    if (!currentLogLine.empty())
-        flushLine();
+    if (!line.empty())
+        (*this)("\n");
 }
 
-void BuildLog::flushLine()
+BuildLog::BuildLog(size_t maxTailLines, std::unique_ptr<Activity> act)
+    : LineSink([this](std::string_view line) { onLine(line); })
+    , maxTailLines(maxTailLines)
+    , act(std::move(act))
 {
-    // Truncate to actual content (currentLogLinePos may be less than size due to \r)
-    currentLogLine.resize(currentLogLinePos);
+}
 
-    if (!handleJSONLogMessage(currentLogLine, *act, builderActivities, "the derivation builder", false)) {
+BuildLog::~BuildLog() = default;
+
+void BuildLog::onLine(std::string_view line)
+{
+    if (!handleJSONLogMessage(line, *act, builderActivities, "the derivation builder", false)) {
         // Line was not handled as JSON, emit and add to tail
-        act->result(resBuildLogLine, currentLogLine);
-        logTail.push_back(currentLogLine);
+        act->result(resBuildLogLine, std::string{line});
+        logTail.emplace_back(line);
         if (logTail.size() > maxTailLines)
             logTail.pop_front();
     }
-
-    currentLogLine.clear();
-    currentLogLinePos = 0;
 }
 
 } // namespace nix
