@@ -79,47 +79,6 @@ private:
      * The states.
      */
     Co<BuildResult> init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
-
-    /**
-     * Return `std::nullopt` if the output is unknown, e.g. un unbuilt
-     * floating content-addressing derivation. Otherwise, returns a pair
-     * of a `Realisation`, containing among other things the store path
-     * of the wanted output, and a `PathStatus` with the
-     * current status of that output.
-     */
-    std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidity();
-
-    /**
-     * Aborts if any output is not valid or corrupt, and otherwise
-     * returns a 'Realisation' for the wanted output.
-     */
-    UnkeyedRealisation assertPathValidity();
-
-    Co<BuildResult> repairClosure();
-
-    /**
-     * Finish with the given outcome. `statsFrom` is the result whose
-     * statistics of the build (e.g. its start time and CPU time)
-     * to keep, if any.
-     */
-    BuildResult
-    success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput, BuildResult statsFrom = {});
-
-    /**
-     * Account for having failed with @p ex, without finishing yet:
-     * for when the failure is still to be returned, along with more of
-     * a `BuildResult`.
-     */
-    void noteFailure(const BuildError & ex);
-
-    /**
-     * Finish by failing with @p ex.
-     */
-    [[noreturn]] void fail(BuildError ex)
-    {
-        noteFailure(ex);
-        throw std::move(ex);
-    }
 };
 
 } // namespace nix
