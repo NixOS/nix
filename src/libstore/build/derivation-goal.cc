@@ -2,7 +2,7 @@
 
 #include "nix/store/build/derivation-goal.hh"
 #include "nix/store/build/build-trace-entry-substitution-goal.hh"
-#include "nix/store/build/derivation-building-goal.hh"
+#include "derivation-building.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/derivation/resolution.hh"
 #include "nix/store/build/worker.hh"
@@ -42,20 +42,6 @@ DerivationGoal::DerivationGoal(
     mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds);
     worker.updateProgress();
 }
-
-/**
- * Return `std::nullopt` if the output is unknown, e.g. un unbuilt
- * floating content-addressing derivation. Otherwise, returns a pair
- * of a `Realisation`, containing among other things the store path
- * of the wanted output, and a `PathStatus` with the
- * current status of that output.
- */
-static std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidity(
-    Worker & worker,
-    const StorePath & drvPath,
-    const Derivation & drv,
-    const OutputName & wantedOutput,
-    BuildMode buildMode);
 
 /**
  * Aborts if any output is not valid or corrupt, and otherwise
@@ -152,7 +138,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         experimentalFeatureSettings.require(Xp::ImpureDerivations);
     } else {
         /* Check what outputs paths are not already valid. */
-        auto checkResult = checkPathValidity(worker, drvPath, *drv, wantedOutput, buildMode);
+        auto checkResult = checkOutput(worker, drvPath, *drv, wantedOutput, buildMode);
 
         /* If they are all valid, then we're done. */
         if (checkResult && checkResult->second == PathStatus::Valid && buildMode == bmNormal) {
@@ -218,7 +204,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 worker.store.printStorePath(drvPath)));
         }
 
-        checkResult = checkPathValidity(worker, drvPath, *drv, wantedOutput, buildMode);
+        checkResult = checkOutput(worker, drvPath, *drv, wantedOutput, buildMode);
 
         bool allValid = checkResult && checkResult->second == PathStatus::Valid;
 
@@ -549,29 +535,30 @@ repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, co
     co_return assertPathValidity(worker, drvPath, drv, wantedOutput, bmRepair);
 }
 
-static std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidity(
+template<typename InputsType>
+std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
     Worker & worker,
     const StorePath & drvPath,
-    const Derivation & drv,
-    const OutputName & wantedOutput,
+    const derivation::Derivation<InputsType, derivation::Output> & drv,
+    const OutputName & outputName,
     BuildMode buildMode)
 {
     if (type(drv).isImpure())
         return std::nullopt;
 
-    auto drvOutput = DrvOutput{drvPath, wantedOutput};
+    auto drvOutput = DrvOutput{drvPath, outputName};
 
     std::optional<UnkeyedRealisation> mRealisation;
 
-    if (auto * mOutput = get(drv.outputs, wantedOutput)) {
-        if (auto mPath = mOutput->path(worker.store, drv.name, wantedOutput)) {
+    if (auto * mOutput = get(drv.outputs, outputName)) {
+        if (auto mPath = mOutput->path(worker.store, drv.name, outputName)) {
             mRealisation = UnkeyedRealisation{
                 .outPath = std::move(*mPath),
             };
         }
     } else {
         throw Error(
-            "derivation '%s' does not have wanted outputs '%s'", worker.store.printStorePath(drvPath), wantedOutput);
+            "derivation '%s' does not have wanted outputs '%s'", worker.store.printStorePath(drvPath), outputName);
     }
 
     if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations)) {
@@ -600,7 +587,7 @@ static std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidit
                     *mRealisation,
                     {
                         .drvPath = drvPath,
-                        .outputName = wantedOutput,
+                        .outputName = outputName,
                     },
                 },
                 NoCheckSigs);
@@ -611,6 +598,11 @@ static std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidit
         return std::nullopt;
 }
 
+template std::optional<std::pair<UnkeyedRealisation, PathStatus>>
+checkOutput(Worker &, const StorePath &, const Derivation &, const OutputName &, BuildMode);
+template std::optional<std::pair<UnkeyedRealisation, PathStatus>>
+checkOutput(Worker &, const StorePath &, const BasicDerivation &, const OutputName &, BuildMode);
+
 static UnkeyedRealisation assertPathValidity(
     Worker & worker,
     const StorePath & drvPath,
@@ -618,7 +610,7 @@ static UnkeyedRealisation assertPathValidity(
     const OutputName & wantedOutput,
     BuildMode buildMode)
 {
-    auto checkResult = checkPathValidity(worker, drvPath, drv, wantedOutput, buildMode);
+    auto checkResult = checkOutput(worker, drvPath, drv, wantedOutput, buildMode);
     if (!(checkResult && checkResult->second == PathStatus::Valid))
         throw Error("some outputs are unexpectedly invalid");
     return checkResult->first;
