@@ -43,9 +43,81 @@ DerivationGoal::DerivationGoal(
     worker.updateProgress();
 }
 
+/**
+ * Return `std::nullopt` if the output is unknown, e.g. un unbuilt
+ * floating content-addressing derivation. Otherwise, returns a pair
+ * of a `Realisation`, containing among other things the store path
+ * of the wanted output, and a `PathStatus` with the
+ * current status of that output.
+ */
+static std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidity(
+    Worker & worker,
+    const StorePath & drvPath,
+    const Derivation & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode);
+
+/**
+ * Aborts if any output is not valid or corrupt, and otherwise
+ * returns a 'Realisation' for the wanted output.
+ */
+static UnkeyedRealisation assertPathValidity(
+    Worker & worker,
+    const StorePath & drvPath,
+    const Derivation & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode);
+
+/**
+ * Repair the closure of the wanted output of @p drv, whose own outputs
+ * are known to be valid, returning its realisation once it is.
+ */
+static Goal::Co<UnkeyedRealisation>
+repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
+
 Goal::Co<BuildResult>
 DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
+    /* Finish with the given outcome. `statsFrom` is the result whose
+       statistics of the build (e.g. its start time and CPU time) to
+       keep, if any. */
+    auto success = [&](BuildResult::Success::Status status,
+                       UnkeyedRealisation builtOutput,
+                       BuildResult statsFrom = {}) -> BuildResult {
+        mcExpectedBuilds.reset();
+
+        if (status == BuildResult::Success::Built)
+            worker.doneBuilds++;
+
+        worker.updateProgress();
+
+        auto res = std::move(statsFrom);
+        res.inner = BuildResult::Success{
+            .status = status,
+            .builtOutputs = {{wantedOutput, std::move(builtOutput)}},
+        };
+        return res;
+    };
+
+    /* Account for having failed with `ex`, without finishing yet: for
+       when the failure is still to be returned, along with more of a
+       `BuildResult`. */
+    auto noteFailure = [&](const BuildError & ex) {
+        mcExpectedBuilds.reset();
+
+        worker.exitStatusFlags.updateFromStatus(ex.status);
+        if (ex.status != BuildResult::Failure::DependencyFailed)
+            worker.failedBuilds++;
+
+        worker.updateProgress();
+    };
+
+    /* Finish by failing with `ex`. */
+    auto fail = [&](BuildError ex) {
+        noteFailure(ex);
+        throw std::move(ex);
+    };
+
     trace("have derivation");
 
     /* The wanted output comes from the request for it, so the derivation
@@ -80,7 +152,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         experimentalFeatureSettings.require(Xp::ImpureDerivations);
     } else {
         /* Check what outputs paths are not already valid. */
-        auto checkResult = checkPathValidity();
+        auto checkResult = checkPathValidity(worker, drvPath, *drv, wantedOutput, buildMode);
 
         /* If they are all valid, then we're done. */
         if (checkResult && checkResult->second == PathStatus::Valid && buildMode == bmNormal) {
@@ -146,7 +218,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 worker.store.printStorePath(drvPath)));
         }
 
-        checkResult = checkPathValidity();
+        checkResult = checkPathValidity(worker, drvPath, *drv, wantedOutput, buildMode);
 
         bool allValid = checkResult && checkResult->second == PathStatus::Valid;
 
@@ -154,7 +226,8 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
             co_return success(BuildResult::Success::Substituted, checkResult->first);
         }
         if (buildMode == bmRepair && allValid) {
-            co_return co_await repairClosure();
+            co_return success(
+                BuildResult::Success::AlreadyValid, co_await repairClosure(*this, drvPath, *drv, wantedOutput));
         }
         if (buildMode == bmCheck && !allValid)
             throw Error(
@@ -198,18 +271,18 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
 
         co_return std::visit(
             overloaded{
-                [&](const BuildResult::Success & success) -> BuildResult {
+                [&](const BuildResult::Success & resolvedSuccess) -> BuildResult {
                     /* A successful `DerivationGoal` always has its wanted output among
                        its built outputs (see `success`). */
-                    auto * realisation = get(success.builtOutputs, wantedOutput);
+                    auto * realisation = get(resolvedSuccess.builtOutputs, wantedOutput);
                     assert(realisation);
 
-                    auto status = success.status;
+                    auto status = resolvedSuccess.status;
                     if (status == BuildResult::Success::AlreadyValid)
                         status = BuildResult::Success::ResolvesToAlreadyValid;
 
                     /* Keep the statistics of the build of the resolved derivation. */
-                    return this->success(status, *realisation, resolvedResult);
+                    return success(status, *realisation, resolvedResult);
                 },
                 [&](const BuildResult::Failure &) -> BuildResult {
                     BuildError ex{
@@ -354,7 +427,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
             /* In checking mode, the builder will not register any outputs.
                So we want to make sure the ones that we wanted to check are
                properly there. */
-            success.builtOutputs = {{wantedOutput, assertPathValidity()}};
+            success.builtOutputs = {{wantedOutput, assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode)}};
         } else {
             /* Otherwise the builder will give us info for out output, but
                also for other outputs. Filter down to just our output so as
@@ -373,7 +446,8 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
             if (success.builtOutputs.count(wantedOutput) == 0) {
                 debug(
                     "BUG! wanted output '%s' not in builtOutputs, working around by adding it manually", wantedOutput);
-                success.builtOutputs = {{wantedOutput, assertPathValidity()}};
+                success.builtOutputs = {
+                    {wantedOutput, assertPathValidity(worker, drvPath, *drv, wantedOutput, buildMode)}};
             }
         }
     }
@@ -381,9 +455,12 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
     co_return result;
 }
 
-Goal::Co<BuildResult> DerivationGoal::repairClosure()
+static Goal::Co<UnkeyedRealisation>
+repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
 {
-    assert(!type(*drv).isImpure());
+    auto & worker = goal.worker;
+
+    assert(!type(drv).isImpure());
 
     /* If we're repairing, we now know that our own outputs are valid.
        Now check whether the other paths in the outputs closure are
@@ -397,7 +474,7 @@ Goal::Co<BuildResult> DerivationGoal::repairClosure()
                 return deepQueryDerivationOutputMap(worker.store, drvPath, drvStore);
 
         OutputPathMap res;
-        for (auto & [name, output] : outputsAndOptPaths(*drv, worker.store))
+        for (auto & [name, output] : outputsAndOptPaths(drv, worker.store))
             res.insert_or_assign(name, *output.second);
         return res;
     }();
@@ -460,29 +537,34 @@ Goal::Co<BuildResult> DerivationGoal::repairClosure()
             bmRepair));
 
     bool haveWaitees = !waitees.empty();
-    auto nrFailed = co_await await(std::move(waitees));
+    auto nrFailed = co_await goal.await(std::move(waitees));
 
     if (haveWaitees) {
-        trace("closure repaired");
+        goal.trace("closure repaired");
         if (nrFailed > 0)
             throw Error(
                 "some paths in the output closure of derivation '%s' could not be repaired",
                 worker.store.printStorePath(drvPath));
     }
-    co_return success(BuildResult::Success::AlreadyValid, assertPathValidity());
+    co_return assertPathValidity(worker, drvPath, drv, wantedOutput, bmRepair);
 }
 
-std::optional<std::pair<UnkeyedRealisation, PathStatus>> DerivationGoal::checkPathValidity()
+static std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidity(
+    Worker & worker,
+    const StorePath & drvPath,
+    const Derivation & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode)
 {
-    if (type(*drv).isImpure())
+    if (type(drv).isImpure())
         return std::nullopt;
 
     auto drvOutput = DrvOutput{drvPath, wantedOutput};
 
     std::optional<UnkeyedRealisation> mRealisation;
 
-    if (auto * mOutput = get(drv->outputs, wantedOutput)) {
-        if (auto mPath = mOutput->path(worker.store, drv->name, wantedOutput)) {
+    if (auto * mOutput = get(drv.outputs, wantedOutput)) {
+        if (auto mPath = mOutput->path(worker.store, drv.name, wantedOutput)) {
             mRealisation = UnkeyedRealisation{
                 .outPath = std::move(*mPath),
             };
@@ -530,41 +612,17 @@ std::optional<std::pair<UnkeyedRealisation, PathStatus>> DerivationGoal::checkPa
         return std::nullopt;
 }
 
-UnkeyedRealisation DerivationGoal::assertPathValidity()
+static UnkeyedRealisation assertPathValidity(
+    Worker & worker,
+    const StorePath & drvPath,
+    const Derivation & drv,
+    const OutputName & wantedOutput,
+    BuildMode buildMode)
 {
-    auto checkResult = checkPathValidity();
+    auto checkResult = checkPathValidity(worker, drvPath, drv, wantedOutput, buildMode);
     if (!(checkResult && checkResult->second == PathStatus::Valid))
         throw Error("some outputs are unexpectedly invalid");
     return checkResult->first;
-}
-
-BuildResult
-DerivationGoal::success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput, BuildResult statsFrom)
-{
-    mcExpectedBuilds.reset();
-
-    if (status == BuildResult::Success::Built)
-        worker.doneBuilds++;
-
-    worker.updateProgress();
-
-    auto res = std::move(statsFrom);
-    res.inner = BuildResult::Success{
-        .status = status,
-        .builtOutputs = {{wantedOutput, std::move(builtOutput)}},
-    };
-    return res;
-}
-
-void DerivationGoal::noteFailure(const BuildError & ex)
-{
-    mcExpectedBuilds.reset();
-
-    worker.exitStatusFlags.updateFromStatus(ex.status);
-    if (ex.status != BuildResult::Failure::DependencyFailed)
-        worker.failedBuilds++;
-
-    worker.updateProgress();
 }
 
 } // namespace nix
