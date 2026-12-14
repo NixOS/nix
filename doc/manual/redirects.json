@@ -1,7 +1,7 @@
 {
     "index.html": {
         "part-advanced-topics": "advanced-topics/index.html",
-        "chap-tuning-cores-and-jobs": "advanced-topics/cores-vs-jobs.html",
+        "chap-tuning-cores-and-jobs": "command-ref/conf-file.html#conf-cores",
         "chap-diff-hook": "advanced-topics/diff-hook.html",
         "check-dirs-are-unregistered": "advanced-topics/diff-hook.html#check-dirs-are-unregistered",
         "chap-distributed-builds": "command-ref/conf-file.html#conf-builders",

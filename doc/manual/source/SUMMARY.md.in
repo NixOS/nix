@@ -59,7 +59,6 @@
     - [Serving a Nix store via HTTP](package-management/binary-cache-substituter.md)
     - [Serving a Nix store via SSH](package-management/ssh-substituter.md)
   - [Remote Builds](advanced-topics/distributed-builds.md)
-  - [Tuning Cores and Jobs](advanced-topics/cores-vs-jobs.md)
   - [Verifying Build Reproducibility](advanced-topics/diff-hook.md)
   - [Using the `post-build-hook`](advanced-topics/post-build-hook.md)
   - [Evaluation profiler](advanced-topics/eval-profiler.md)
