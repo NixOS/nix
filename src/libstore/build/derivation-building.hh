@@ -35,11 +35,6 @@ struct LocalBuildCapability
     const ExternalBuilder * externalBuilder;
 };
 
-struct NeedsSlot
-{};
-
-using LocalBuildOutcome = std::variant<BuildResult::Success, NeedsSlot>;
-
 /**
  * The log of a build that has started, locally or remotely. For as long
  * as it lives, it also counts the build among the worker's running
@@ -167,9 +162,9 @@ asio::awaitable<BuildResult::Success> buildWithHook(
     BuildMode buildMode,
     BuildTimings & timings,
     const StorePathSet & inputPaths,
-    std::map<std::string, InitialOutput> & initialOutputs);
+    const std::map<std::string, InitialOutput> & initialOutputs);
 
-asio::awaitable<LocalBuildOutcome> buildLocally(
+asio::awaitable<BuildResult::Success> buildLocally(
     GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -177,10 +172,8 @@ asio::awaitable<LocalBuildOutcome> buildLocally(
     BuildTimings & timings,
     LocalBuildCapability localBuildCap,
     const StorePathSet & inputPaths,
-    std::map<std::string, InitialOutput> & initialOutputs,
-    const DerivationOptions<StorePath> & drvOptions,
-    PathLocks & outputLocks,
-    std::optional<AsyncSemaphore::Handle> & buildSlot);
+    const std::map<std::string, InitialOutput> & initialOutputs,
+    const DerivationOptions<StorePath> & drvOptions);
 
 /**
  * Is the build hook willing to perform the build?
