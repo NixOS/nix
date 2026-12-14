@@ -1,0 +1,293 @@
+#include "derivation-building.hh"
+#include "nix/store/build/derivation-env-desugar.hh"
+#include "nix/util/system-error.hh"
+#ifndef _WIN32 // TODO enable build hook on Windows
+#  include "nix/store/build/hook-instance.hh"
+#endif
+#include "nix/util/async/timeout.hh"
+#include "nix/util/async/stream-descriptor.hh"
+#include "nix/util/fun.hh"
+#include "nix/util/processes.hh"
+#include "nix/util/config-global.hh"
+#include "nix/store/build/worker.hh"
+#include "nix/util/util.hh"
+#include "nix/store/common-protocol.hh"
+#include "nix/store/common-protocol-impl.hh"
+#include "nix/store/local-store.hh" // TODO remove, along with remaining downcasts
+#include "nix/store/globals.hh"
+
+#include <chrono>
+#include <algorithm>
+#include <array>
+
+#include <sys/types.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <nlohmann/json.hpp>
+
+#include "nix/util/strings.hh"
+
+namespace nix {
+
+Goal::Co<Outcome> buildWithHook(
+    Goal & goal,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    BuildMode buildMode,
+    BuildTimings & timings,
+    const StorePathSet & inputPaths,
+    std::map<std::string, InitialOutput> & initialOutputs,
+    PathLocks & outputLocks)
+{
+    auto & worker = goal.worker;
+
+#ifdef _WIN32 // TODO enable build hook on Windows
+    unreachable();
+#else
+    auto ex = co_await asio::this_coro::executor;
+
+    AutoCloseStreamFD fromHook(ex);
+    AutoCloseStreamFD builderOut(ex);
+
+    std::unique_ptr<HookInstance> hook = std::move(worker.hook);
+
+    std::string machineName = [&hook]() {
+        try {
+            return readLine(hook->fromHook.readSide.get());
+        } catch (Error & e) {
+            e.addTrace({}, "while reading the machine name from the build hook");
+            throw;
+        }
+    }();
+
+    CommonProto::WriteConn conn{hook->sink};
+
+    /* Tell the hook all the inputs that have to be copied to the
+       remote system. */
+    CommonProto::write(worker.store, conn, inputPaths);
+
+    /* Tell the hooks the missing outputs that have to be copied back
+       from the remote system. */
+    {
+        StringSet missingOutputs;
+        for (auto & [outputName, status] : initialOutputs) {
+            // XXX: Does this include known CA outputs?
+            if (buildMode != bmCheck && status.known && status.known->isValid())
+                continue;
+            missingOutputs.insert(outputName);
+        }
+        CommonProto::write(worker.store, conn, missingOutputs);
+    }
+
+    hook->sink = FdSink();
+    hook->toHook.writeSide.close();
+
+    fromHook = hook->fromHook.readSide;
+    builderOut = hook->builderOut.readSide;
+
+    /* Create the log file and pipe. */
+    std::unique_ptr<LogFile> logFile = std::make_unique<LogFile>(worker.store, drvPath, settings.getLogFileSettings());
+
+    timings.startTime = time(nullptr); // inexact
+
+    auto buildLog = std::make_unique<RunningBuildLog>(worker, drvPath, buildMode, machineName);
+
+    /* The hook's own messages. */
+    auto readFromHook = [&]() -> Goal::Co<void> {
+        std::array<char, 4096> buf;
+        std::string currentHookLine;
+        while (auto n = co_await readChild(fromHook, asio::buffer(buf)))
+            for (auto c : std::string_view(buf.data(), n))
+                if (c == '\n') {
+                    auto json = parseJSONMessage(currentHookLine, "the derivation builder");
+                    if (json) {
+                        auto s =
+                            handleJSONLogMessage(*json, worker.act, hook->activities, "the derivation builder", true);
+                        // ensure that logs from a builder using `ssh-ng://` as protocol
+                        // are also available to `nix log`.
+                        if (s && logFile->sink) {
+                            const auto type = (*json)["type"];
+                            const auto fields = (*json)["fields"];
+                            if (type == resBuildLogLine) {
+                                (*logFile->sink)((fields.size() > 0 ? fields[0].get<std::string>() : "") + "\n");
+                            } else if (type == resSetPhase && !fields.is_null()) {
+                                const auto phase = fields[0];
+                                if (!phase.is_null()) {
+                                    // nixpkgs' stdenv produces lines in the log to signal
+                                    // phase changes.
+                                    // We want to get the same lines in case of remote builds.
+                                    // The format is:
+                                    //   @nix { "action": "setPhase", "phase": "$curPhase" }
+                                    const auto logLine =
+                                        nlohmann::json::object({{"action", "setPhase"}, {"phase", phase}});
+                                    (*logFile->sink)(
+                                        "@nix " + logLine.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+                                        + "\n");
+                                }
+                            }
+                        }
+                    }
+                    currentHookLine.clear();
+                } else
+                    currentHookLine += c;
+    };
+
+    auto readBuilderOut = readBuilderLog(
+        builderOut, nullptr, worker.settings.maxLogSize, *buildLog, *logFile, [&] { return logLimitExceeded(goal); });
+
+    auto [order, builderOutEx, fromHookEx] = co_await asio::make_parallel_group(
+                                                 asio::co_spawn(ex, std::move(readBuilderOut), asio::deferred),
+                                                 asio::co_spawn(ex, readFromHook(), asio::deferred))
+                                                 .async_wait(asio::wait_for_one(), asio::use_awaitable);
+
+    try {
+        auto & first = order[0] == 0 ? builderOutEx : fromHookEx;
+        auto & second = order[0] == 0 ? fromHookEx : builderOutEx;
+        if (first)
+            std::rethrow_exception(first);
+        /* The other one is expected to have been cancelled. */
+        if (second && !isCancellationException(second))
+            std::rethrow_exception(second);
+    } catch (BuildError & e) {
+        hook.reset();
+        co_return std::move(e);
+    }
+
+    buildLog->flush();
+
+    goal.trace("hook build done");
+
+    /* Since we got an EOF on the logger pipe, the builder is presumed
+       to have terminated.  In fact, the builder could also have
+       simply have closed its end of the pipe, so just to be sure,
+       kill it. */
+    int status = hook->pid.kill();
+
+    debug("build hook for '%s' finished", worker.store.printStorePath(drvPath));
+
+    timings.timesBuilt++;
+    timings.stopTime = time(nullptr);
+
+    /* Close the read side of the logger pipe. */
+    builderOut.close();
+    fromHook.close();
+
+    /* Close the log file. */
+    logFile.reset();
+
+    /* Check the exit status. */
+    if (!statusOk(status)) {
+        auto e = fixupBuilderFailureErrorMessage(
+            worker, drvPath, drv, {BuildResult::Failure::MiscFailure, status, ""}, *buildLog);
+
+        outputLocks.unlock();
+
+        /* TODO (once again) support fine-grained error codes, see issue #12641. */
+
+        co_return std::move(e);
+    }
+
+    /* Compute the FS closure of the outputs and register them as
+       being valid. */
+    auto builtOutputs =
+        /* When using a build hook, the build hook can register the output
+           as valid (by doing `nix-store --import').  If so we don't have
+           to do anything here.
+
+           We can only early return when the outputs are known a priori. For
+           floating content-addressing derivations this isn't the case.
+
+           Aborts if any output is not valid or corrupt, and otherwise
+           returns a 'SingleDrvOutputs' structure containing all outputs.
+         */
+        [&] {
+            auto [allValid, validOutputs] = checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs);
+            if (!allValid)
+                throw Error("some outputs are unexpectedly invalid");
+            return validOutputs;
+        }();
+
+    co_return BuildResult::Success{
+        .status = BuildResult::Success::Built,
+        .builtOutputs = std::move(builtOutputs),
+    };
+#endif
+}
+
+HookReply tryBuildHook(
+    Worker & worker,
+    const StorePath & drvPath,
+    const ref<const BasicDerivation> & drv,
+    const DerivationOptions<StorePath> & drvOptions,
+    bool canBuildLocally)
+{
+#ifdef _WIN32 // TODO enable build hook on Windows
+    return rpDecline;
+#else
+    /* This should use `worker.evalStore`, but per #13179 the build hook
+       doesn't work with eval store anyways. */
+    if (worker.settings.buildHook.get().empty() || !worker.tryBuildHook || !worker.store.isValidPath(drvPath))
+        return rpDecline;
+
+    if (!worker.hook)
+        worker.hook = std::make_unique<HookInstance>(
+            worker.settings.buildHook, std::chrono::milliseconds(worker.settings.buildHookKillTimeout));
+
+    try {
+
+        /* Send the request to the hook. */
+        worker.hook->sink << "try" << (canBuildLocally ? 1 : 0) << drv->platform << worker.store.printStorePath(drvPath)
+                          << drvOptions.getRequiredSystemFeatures(*drv);
+        worker.hook->sink.flush();
+
+        /* Read the first line of input, which should be a word indicating
+           whether the hook wishes to perform the build. */
+        std::string reply;
+        while (true) {
+            auto s = [&]() {
+                try {
+                    return readLine(worker.hook->fromHook.readSide.get());
+                } catch (Error & e) {
+                    e.addTrace({}, "while reading the response from the build hook");
+                    throw;
+                }
+            }();
+            if (handleJSONLogMessage(s, worker.act, worker.hook->activities, "the build hook", true))
+                ;
+            else if (s.substr(0, 2) == "# ") {
+                reply = s.substr(2);
+                break;
+            } else {
+                s += "\n";
+                writeToStderr(s);
+            }
+        }
+
+        debug("hook reply is '%1%'", reply);
+
+        if (reply == "decline")
+            return rpDecline;
+        else if (reply == "decline-permanently") {
+            worker.tryBuildHook = false;
+            worker.hook = 0;
+            return rpDecline;
+        } else if (reply == "postpone")
+            return rpPostpone;
+        else if (reply != "accept")
+            throw Error("bad hook reply '%s'", reply);
+
+    } catch (SystemError & e) {
+        if (e.is(std::errc::broken_pipe)) {
+            printError("build hook died unexpectedly: %s", chomp(drainFD(worker.hook->fromHook.readSide.get())));
+            worker.hook = 0;
+            return rpDecline;
+        } else
+            throw;
+    }
+
+    return rpAccept;
+#endif
+}
+
+} // namespace nix

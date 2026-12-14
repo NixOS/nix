@@ -255,7 +255,9 @@ subdir('nix-meson-build-support/common')
 sources = files(
   'binary-cache-store.cc',
   'build-result.cc',
+  'build/build-locally.cc',
   'build/build-log.cc',
+  'build/build-with-hook.cc',
   'build/derivation-builder-impl.cc',
   'build/derivation-builder.cc',
   'build/derivation-building-goal.cc',
