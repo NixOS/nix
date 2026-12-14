@@ -359,78 +359,72 @@ Goal::Co<void> readBuilderLog(
     }
 }
 
-struct LocalBuildRejection
+/**
+ * How we can build `drv` locally, or else the error saying why we
+ * cannot.
+ */
+static std::variant<LocalBuildCapability, BuildError> checkLocalBuild(
+    Worker & worker,
+    const StorePath & drvPath,
+    const BasicDerivation & drv,
+    const DerivationOptions<StorePath> & drvOptions)
 {
-    bool maxJobsZero = false;
-
-    struct NoLocalStore
-    {};
-
-    /**
-     * We have a local store, but we don't have an external derivation builder (which is fine), if we did, it'd be
-     * fine because we would not care about platforms and features then. Since we don't, we either have the wrong
-     * platform, or we are missing some system features.
-     */
-    struct WrongLocalStore
-    {
-        template<typename T>
-        struct Pair
-        {
-            T derivation;
-            T localStore;
-        };
-
-        std::optional<Pair<std::string>> badPlatform;
-        std::optional<Pair<StringSet>> missingFeatures;
-    };
-
-    std::variant<NoLocalStore, WrongLocalStore> rejection;
-};
-
-static BuildError reject(const LocalBuildRejection & rejection, std::string_view thingCannotBuild)
-{
-    if (std::get_if<LocalBuildRejection::NoLocalStore>(&rejection.rejection))
+    auto * localStore = dynamic_cast<LocalStore *>(&worker.store);
+    if (!localStore)
         return BuildError(
             BuildResult::Failure::InputRejected,
             "Unable to build with a primary store that isn't a local store; "
             "either pass a different '--store' or enable remote builds.\n\n"
             "For more information check 'man nix.conf' and search for '/machines'.");
 
-    auto & wrongStore = std::get<LocalBuildRejection::WrongLocalStore>(rejection.rejection);
+    /* First see if there is an external builder for a "semi-local
+       build". If there is, prefer to use that: then we would not care
+       about platforms and features. If there is not, then check if we can
+       do a "true" local build. */
+    if (auto * ext = settings.getLocalSettings().findExternalDerivationBuilderIfSupported(drv))
+        return LocalBuildCapability{*localStore, ext};
 
-    std::string msg = fmt("Cannot build '%s'.", Magenta(thingCannotBuild));
+    bool maxJobsZero = worker.settings.maxBuildJobs.get() == 0;
+    auto & thisSystem = settings.thisSystem.get();
+    bool badPlatform =
+        drv.platform != thisSystem && !settings.extraPlatforms.get().count(drv.platform) && !drv.isBuiltin();
+    auto required = drvOptions.getRequiredSystemFeatures(drv);
+    auto & available = worker.store.config.systemFeatures.get();
+    bool missingFeatures = std::ranges::any_of(required, [&](const std::string & f) { return !available.count(f); });
 
-    if (rejection.maxJobsZero)
+    if (!maxJobsZero && !badPlatform && !missingFeatures)
+        return LocalBuildCapability{*localStore, nullptr};
+
+    std::string msg = fmt("Cannot build '%s'.", Magenta(worker.store.printStorePath(drvPath)));
+
+    if (maxJobsZero)
         msg += "\nReason: " ANSI_RED "local builds are disabled" ANSI_NORMAL
                " (max-jobs = 0)"
                "\nHint: set 'max-jobs' to a non-zero value to enable local builds, "
                "or configure remote builders via 'builders'";
 
-    if (wrongStore.badPlatform)
+    if (badPlatform)
         msg +=
             fmt("\nReason: " ANSI_RED "platform mismatch" ANSI_NORMAL
                 "\nRequired system: '%s'"
                 "\nCurrent system: '%s'",
-                Magenta(wrongStore.badPlatform->derivation),
-                Magenta(wrongStore.badPlatform->localStore));
+                Magenta(drv.platform),
+                Magenta(thisSystem));
 
-    if (wrongStore.missingFeatures)
+    if (missingFeatures)
         msg +=
             fmt("\nReason: " ANSI_RED "missing system features" ANSI_NORMAL
                 "\nRequired features: {%s}"
                 "\nAvailable features: {%s}",
-                concatStringsSep(", ", wrongStore.missingFeatures->derivation),
-                concatStringsSep<StringSet>(", ", wrongStore.missingFeatures->localStore));
+                concatStringsSep(", ", required),
+                concatStringsSep<StringSet>(", ", available));
 
-    if (wrongStore.badPlatform || wrongStore.missingFeatures) {
-        // since aarch64-darwin has Rosetta 2, this user can actually run x86_64-darwin on their
-        // hardware - we should tell them to run the command to install Rosetta
-        if (wrongStore.badPlatform && wrongStore.badPlatform->derivation == "x86_64-darwin"
-            && wrongStore.badPlatform->localStore == "aarch64-darwin")
-            msg +=
-                fmt("\nNote: run `%s` to run programs for x86_64-darwin",
-                    Magenta("/usr/sbin/softwareupdate --install-rosetta && launchctl stop org.nixos.nix-daemon"));
-    }
+    // since aarch64-darwin has Rosetta 2, this user can actually run x86_64-darwin on their
+    // hardware - we should tell them to run the command to install Rosetta
+    if (badPlatform && drv.platform == "x86_64-darwin" && thisSystem == "aarch64-darwin")
+        msg +=
+            fmt("\nNote: run `%s` to run programs for x86_64-darwin",
+                Magenta("/usr/sbin/softwareupdate --install-rosetta && launchctl stop org.nixos.nix-daemon"));
 
     return BuildError(BuildResult::Failure::InputRejected, std::move(msg));
 }
@@ -535,45 +529,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         return outputs;
     }();
 
-    auto localBuildResult = [&]() -> std::variant<LocalBuildCapability, LocalBuildRejection> {
-        bool maxJobsZero = worker.settings.maxBuildJobs.get() == 0;
-
-        auto * localStoreP = dynamic_cast<LocalStore *>(&worker.store);
-        if (!localStoreP)
-            return LocalBuildRejection{.maxJobsZero = maxJobsZero, .rejection = LocalBuildRejection::NoLocalStore{}};
-
-        /**
-         * Now that we've decided we can't / won't do a remote build, check
-         * that we can in fact build locally. First see if there is an
-         * external builder for a "semi-local build". If there is, prefer to
-         * use that. If there is not, then check if we can do a "true" local
-         * build.
-         */
-        auto * ext = settings.getLocalSettings().findExternalDerivationBuilderIfSupported(*drv);
-
-        if (ext)
-            return LocalBuildCapability{*localStoreP, ext};
-
-        using WrongLocalStore = LocalBuildRejection::WrongLocalStore;
-
-        WrongLocalStore wrongStore;
-
-        if (drv->platform != settings.thisSystem.get() && !settings.extraPlatforms.get().count(drv->platform)
-            && !drv->isBuiltin())
-            wrongStore.badPlatform = WrongLocalStore::Pair<std::string>{drv->platform, settings.thisSystem.get()};
-
-        {
-            auto required = drvOptions.getRequiredSystemFeatures(*drv);
-            auto & available = worker.store.config.systemFeatures.get();
-            if (std::ranges::any_of(required, [&](const std::string & f) { return !available.count(f); }))
-                wrongStore.missingFeatures = WrongLocalStore::Pair<StringSet>{required, available};
-        }
-
-        if (maxJobsZero || wrongStore.badPlatform || wrongStore.missingFeatures)
-            return LocalBuildRejection{.maxJobsZero = maxJobsZero, .rejection = std::move(wrongStore)};
-
-        return LocalBuildCapability{*localStoreP, ext};
-    }();
+    auto localBuild = checkLocalBuild(worker, drvPath, *drv, drvOptions);
 
     /* A local build slot, kept across retries of the loop below so that
        waiting for one does not turn into a livelock with other goals. */
@@ -714,7 +670,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         co_return success;
     };
 
-    auto * localBuildCap = std::get_if<LocalBuildCapability>(&localBuildResult);
+    auto * localBuildCap = std::get_if<LocalBuildCapability>(&localBuild);
 
     /* Created when the hook first postpones, and lives until it accepts
        or declines. */
@@ -763,7 +719,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         }
 
         if (!localBuildCap)
-            throw reject(std::get<LocalBuildRejection>(localBuildResult), worker.store.printStorePath(drvPath));
+            throw std::get<BuildError>(localBuild);
 
         if (!buildSlot)
             buildSlot = worker.buildSemaphore.tryAcquire();
