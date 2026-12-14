@@ -41,7 +41,7 @@ namespace nix {
 
 namespace derivation_building_goal {
 
-static asio::awaitable<Outcome> tryToBuild(
+static asio::awaitable<BuildResult::Success> tryToBuild(
     GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -304,7 +304,16 @@ asio::awaitable<BuildResult> buildBasicDerivation(
        recorded as the build goes. */
     BuildTimings timings;
 
-    auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, timings);
+    /* Failures are caught here rather than left to the scheduler, so
+       that the result keeps the statistics of the failed build. */
+    decltype(BuildResult::inner) result;
+    try {
+        result = co_await tryToBuild(goal, drvPath, drv, buildMode, timings);
+    } catch (BuildError & e) {
+        /* XXX: Slicing! */
+        result = std::move(e);
+    }
+
     mcExpectedBuilds.reset();
 
     std::visit(
@@ -448,7 +457,7 @@ static void assertInputsPresent(Worker & worker, const BasicDerivation & drv)
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
-static asio::awaitable<Outcome> tryToBuild(
+static asio::awaitable<BuildResult::Success> tryToBuild(
     GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -559,7 +568,7 @@ static asio::awaitable<Outcome> tryToBuild(
             goal.addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
     });
 
-    auto acquireResources = [&](PathLocks & outputLocks) -> asio::awaitable<std::optional<Outcome>> {
+    auto acquireResources = [&](PathLocks & outputLocks) -> asio::awaitable<std::optional<BuildResult::Success>> {
         goal.trace("trying to build");
 
         /**
@@ -620,10 +629,10 @@ static asio::awaitable<Outcome> tryToBuild(
             debug("skipping build of derivation '%s', someone beat us to it", worker.store.printStorePath(drvPath));
             outputLocks.setDeletion(true);
             outputLocks.unlock();
-            co_return Outcome{BuildResult::Success{
+            co_return BuildResult::Success{
                 .status = BuildResult::Success::AlreadyValid,
                 .builtOutputs = std::move(validOutputs),
-            }};
+            };
         }
 
         /* If any of the outputs already exist but are not valid, delete
@@ -643,11 +652,8 @@ static asio::awaitable<Outcome> tryToBuild(
 
     /* What is left to do once either the hook or a local build has
        built the outputs, while we still hold their locks. */
-    auto finishBuilt = [&](PathLocks & outputLocks, Outcome outcome) -> asio::awaitable<Outcome> {
-        auto * success = std::get_if<BuildResult::Success>(&outcome);
-        if (!success)
-            co_return outcome;
-
+    auto finishBuilt = [&](PathLocks & outputLocks,
+                           BuildResult::Success success) -> asio::awaitable<BuildResult::Success> {
         StorePathSet outputPaths;
         /* In the check case we install no store objects, and so
            `builtOutputs` is empty. However, per issue #14287, there is
@@ -659,7 +665,7 @@ static asio::awaitable<Outcome> tryToBuild(
            `DerivationBuilder` returned to us. */
         for (auto & [_, output] : buildMode == bmCheck
                                       ? checkPathValidity(worker, drvPath, drv, buildMode, initialOutputs).second
-                                      : success->builtOutputs) {
+                                      : success.builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
             outputPaths.insert(output.outPath);
@@ -679,10 +685,10 @@ static asio::awaitable<Outcome> tryToBuild(
            (unlinked) lock files. */
         outputLocks.setDeletion(true);
         outputLocks.unlock();
-        co_return outcome;
+        co_return success;
     };
 
-    auto tryHookLoop = [&]() -> asio::awaitable<std::optional<Outcome>> {
+    auto tryHookLoop = [&]() -> asio::awaitable<std::optional<BuildResult::Success>> {
         /* Created when the hook first postpones, and lives until it
            accepts or declines. */
         std::unique_ptr<Activity> act;
@@ -699,8 +705,8 @@ static asio::awaitable<Outcome> tryToBuild(
                    EOF from the hook. The local build slot, if any, is
                    not needed for a remote build. */
                 buildSlot.reset();
-                auto outcome = co_await buildWithHook(
-                    goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs, outputLocks);
+                auto outcome =
+                    co_await buildWithHook(goal, drvPath, drv, buildMode, timings, inputPaths, initialOutputs);
                 co_return co_await finishBuilt(outputLocks, std::move(outcome));
             }
             case rpDecline:
@@ -741,7 +747,7 @@ static asio::awaitable<Outcome> tryToBuild(
                 drvOptions,
                 outputLocks,
                 buildSlot);
-            if (auto * outcome = std::get_if<Outcome>(&local))
+            if (auto * outcome = std::get_if<BuildResult::Success>(&local))
                 co_return co_await finishBuilt(outputLocks, std::move(*outcome));
             co_return local;
         }
@@ -772,14 +778,14 @@ static asio::awaitable<Outcome> tryToBuild(
 
         if (!local)
             break;
-        if (auto * result = std::get_if<Outcome>(&*local))
+        if (auto * result = std::get_if<BuildResult::Success>(&*local))
             co_return std::move(*result);
     }
 
     std::string storePath = worker.store.printStorePath(drvPath);
     auto * rejection = std::get_if<LocalBuildRejection>(&localBuildResult);
     assert(rejection);
-    co_return reject(*rejection, storePath);
+    throw reject(*rejection, storePath);
 }
 
 } // namespace derivation_building_goal
