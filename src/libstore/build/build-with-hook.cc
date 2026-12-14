@@ -1,5 +1,4 @@
 #include "derivation-building.hh"
-#include "nix/store/build/derivation-env-desugar.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/executable-path.hh"
 #include "nix/util/async/timeout.hh"
@@ -11,11 +10,9 @@
 #include "nix/util/util.hh"
 #include "nix/store/common-protocol.hh"
 #include "nix/store/common-protocol-impl.hh"
-#include "nix/store/local-store.hh" // TODO remove, along with remaining downcasts
 #include "nix/store/globals.hh"
 
 #include <chrono>
-#include <algorithm>
 #include <array>
 
 #include <sys/types.h>

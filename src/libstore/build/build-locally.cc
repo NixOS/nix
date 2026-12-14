@@ -2,28 +2,17 @@
 #include "nix/store/build/derivation-env-desugar.hh"
 #include "nix/store/restricted-store.hh"
 #include "nix/store/daemon.hh"
-#include "nix/util/system-error.hh"
 #include "nix/store/build/derivation-builder.hh"
 #include "nix/util/async/timeout.hh"
 #include "nix/util/async/stream-descriptor.hh"
 #include "nix/util/fun.hh"
 #include "nix/util/processes.hh"
-#include "nix/util/config-global.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/util/util.hh"
 #include "nix/store/local-store.hh" // TODO remove, along with remaining downcasts
 #include "nix/store/globals.hh"
-#include "nix/store/machines.hh"
 
 #include <chrono>
-#include <algorithm>
-#include <array>
-
-#include <sys/types.h>
-#include <fcntl.h>
-#include <unistd.h>
-
-#include "nix/util/strings.hh"
 
 namespace nix {
 
