@@ -65,59 +65,6 @@ struct RunningBuildLog : BuildLog
 };
 
 /**
- * The timeouts to enforce while reading a child's output: every read
- * done through @ref readChild is given the nearest deadline, and is
- * cancelled when that passes. Zero means no limit.
- */
-class ChildTimeouts
-{
-    using Clock = Timeout::Clock;
-
-    std::chrono::seconds maxSilentTime;
-    std::chrono::seconds buildTimeout;
-    Timeout timeout;
-    Clock::time_point timeStarted = Clock::now();
-    Clock::time_point lastOutput = timeStarted;
-
-    friend Goal::Co<size_t> readChild(AutoCloseStreamFD &, asio::mutable_buffer, ChildTimeouts *);
-
-    /**
-     * A deadline, paired with the limit that produced it. Empty when there
-     * is no limit, which sorts after every real deadline.
-     */
-    using Deadline = WithTop<std::pair<Clock::time_point, std::chrono::seconds>>;
-
-    /**
-     * The nearest timeout deadline.
-     */
-    Deadline deadline() const
-    {
-        auto at = [](std::chrono::seconds limit, Clock::time_point from) -> Deadline {
-            if (limit == std::chrono::seconds::zero())
-                return std::nullopt;
-            return std::pair{from + limit, limit};
-        };
-        return std::min(at(maxSilentTime, lastOutput), at(buildTimeout, timeStarted));
-    }
-
-public:
-    ChildTimeouts(asio::any_io_executor ex, std::chrono::seconds maxSilentTime, std::chrono::seconds buildTimeout)
-        : maxSilentTime(maxSilentTime)
-        , buildTimeout(buildTimeout)
-        , timeout(ex)
-    {
-    }
-};
-
-/**
- * Read some output from one of a child process's pipes into `buf`,
- * returning its size, or zero if the child has closed its end. Throws
- * @ref TimedOut if one of `timeouts` passes first; the timeout is part
- * of the read's completion token, see @ref Timeout.
- */
-Goal::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr);
-
-/**
  * RAII wrapper for build log file.
  * Constructor opens the log file, destructor closes it.
  */
@@ -129,19 +76,6 @@ struct LogFile
     LogFile(Store & store, const StorePath & drvPath, const LogFileSettings & logSettings);
     ~LogFile();
 };
-
-/**
- * Read a builder's log (its merged standard output and error) until it
- * ends. Throws @ref TimedOut, or a log-limit error naming `name` if the
- * log gets larger than `maxLogSize`.
- */
-Goal::Co<void> readBuilderLog(
-    AutoCloseStreamFD & stream,
-    ChildTimeouts * timeouts,
-    uint64_t maxLogSize,
-    BuildLog & buildLog,
-    LogFile & logFile,
-    std::string_view name);
 
 Goal::Co<BuildResult::Success> buildWithHook(
     Goal & goal,
