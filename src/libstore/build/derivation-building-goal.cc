@@ -46,7 +46,13 @@ static Goal::Co<BuildResult::Success> tryToBuild(
 
 DerivationBuildingGoal::DerivationBuildingGoal(
     const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode)
-    : Goal(worker, init(std::move(drv), buildMode))
+    : Goal(
+          worker,
+          init(
+              std::move(drv),
+              buildMode,
+              /* Counted from now on, rather than from when the goal starts. */
+              std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds)))
     , drvPath(drvPath)
 {
     name = fmt("building derivation '%s'", worker.store.printStorePath(drvPath));
@@ -55,6 +61,7 @@ DerivationBuildingGoal::DerivationBuildingGoal(
     /* Prevent the .chroot directory from being
        garbage-collected. (See isActiveTempFile() in gc.cc.) */
     worker.store.addTempRoot(this->drvPath);
+    worker.updateProgress();
 }
 
 DerivationBuildingGoal::~DerivationBuildingGoal() = default;
@@ -183,7 +190,8 @@ static Goal::Co<void> runPostBuildHook(
     state->complete();
 }
 
-Goal::Co<BuildResult> DerivationBuildingGoal::init(ref<const BasicDerivation> drv, BuildMode buildMode)
+Goal::Co<BuildResult> DerivationBuildingGoal::init(
+    ref<const BasicDerivation> drv, BuildMode buildMode, std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds)
 {
     auto & goal = *this;
 
@@ -200,6 +208,8 @@ Goal::Co<BuildResult> DerivationBuildingGoal::init(ref<const BasicDerivation> dr
         /* XXX: Slicing! */
         result = std::move(e);
     }
+
+    mcExpectedBuilds.reset();
 
     std::visit(
         overloaded{

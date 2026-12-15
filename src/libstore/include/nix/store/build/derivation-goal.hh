@@ -74,16 +74,12 @@ private:
      * The states.
      *
      * @param drv The derivation stored at `drvPath`.
-     *
-     * @param mcExpectedBuilds Counts this goal among the expected builds
-     * until it finishes.
      */
     Co<BuildResult> init(
         ref<const Derivation> drv,
         BuildMode buildMode,
         bool storeDerivation,
-        std::map<StorePath, SingleDerivedPath::Built> inputOrigins,
-        std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds);
+        std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
 };
 
 } // namespace nix
