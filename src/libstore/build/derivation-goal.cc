@@ -88,18 +88,10 @@ Goal::Co<BuildResult> DerivationGoal::init(
     bool storeDerivation,
     std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
-    /* Finish with `res`, accounting for it in the exit status if it is a
-       failure. Builds are counted by `DerivationBuildingGoal`, which does
-       them. */
-    auto finish = [&](BuildResult res) -> BuildResult {
-        if (auto * failure = res.tryGetFailure())
-            worker.exitStatusFlags.updateFromStatus(failure->status);
-        return res;
-    };
-
-    /* Finish by failing with `ex`. */
+    /* Finish by failing with `ex`, accounting for it in the exit status.
+       (Builds are counted by `DerivationBuildingGoal`, which does them.) */
     auto fail = [&](BuildError ex) {
-        finish({.inner = ex});
+        worker.exitStatusFlags.updateFromStatus(ex.status);
         throw std::move(ex);
     };
 
@@ -138,22 +130,22 @@ Goal::Co<BuildResult> DerivationGoal::init(
     } else {
         try {
             if (auto valid = co_await alreadyValid(*this, drvPath, *drv, wantedOutput, buildMode))
-                co_return finish(
-                    {.inner = BuildResult::Success{
-                         .status = BuildResult::Success::AlreadyValid,
-                         .builtOutputs = {{wantedOutput, *valid}},
-                     }});
+                co_return BuildResult{
+                    .inner = BuildResult::Success{
+                        .status = BuildResult::Success::AlreadyValid,
+                        .builtOutputs = {{wantedOutput, *valid}},
+                    }};
             if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings))
                 if (auto substituted = co_await substitute(*this, drvPath, *drv, wantedOutput, buildMode))
                     /* When checking, we build anyway, now with something
                        to check against. */
                     if (buildMode != bmCheck)
-                        co_return finish(
-                            {.inner = BuildResult::Success{
-                                 .status = buildMode == bmRepair ? BuildResult::Success::AlreadyValid
-                                                                 : BuildResult::Success::Substituted,
-                                 .builtOutputs = {{wantedOutput, *substituted}},
-                             }});
+                        co_return BuildResult{
+                            .inner = BuildResult::Success{
+                                .status = buildMode == bmRepair ? BuildResult::Success::AlreadyValid
+                                                                : BuildResult::Success::Substituted,
+                                .builtOutputs = {{wantedOutput, *substituted}},
+                            }};
         } catch (BuildError & e) {
             fail(std::move(e));
         }
@@ -171,7 +163,10 @@ Goal::Co<BuildResult> DerivationGoal::init(
 
     if (shouldResolve(*drv)) {
         try {
-            co_return finish(co_await buildResolved(*this, drvPath, drv, wantedOutput, buildMode));
+            /* A failure returned rather than thrown needs no accounting
+               for in the exit status: `buildResolved` only returns
+               `DependencyFailed`, which does not affect it. */
+            co_return co_await buildResolved(*this, drvPath, drv, wantedOutput, buildMode);
         } catch (BuildError & e) {
             fail(std::move(e));
         }
