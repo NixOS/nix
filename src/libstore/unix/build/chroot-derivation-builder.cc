@@ -93,11 +93,11 @@ void ChrootDerivationBuilder::cleanupBuild(bool force)
        build failures. */
     if (!force && buildMode == bmNormal)
         for (auto & [_, status] : initialOutputs) {
-            if (!status.known)
+            if (!status)
                 continue;
-            if (buildMode != bmCheck && status.known->isValid())
+            if (buildMode != bmCheck && status->isValid())
                 continue;
-            std::filesystem::path p = store->toRealPath(status.known->path);
+            std::filesystem::path p = store->toRealPath(status->path);
             std::filesystem::path chrootPath = chrootRootDir / p.relative_path();
             if (pathExists(chrootPath))
                 std::filesystem::rename(chrootPath, p);
