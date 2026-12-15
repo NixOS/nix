@@ -1,4 +1,5 @@
 #include "nix/util/config-global.hh"
+#include "nix/util/finally.hh"
 #include "nix_api_util.h"
 #include "nix/util/tests/nix_api_util.hh"
 #include "nix/util/tests/string_callback.hh"
@@ -41,6 +42,7 @@ TEST_F(nix_api_util_context, nix_setting_set)
     nix_err result = nix_setting_set(ctx, "invalid-key", "new-value");
     ASSERT_EQ(result, NIX_ERR_KEY);
 
+    nix::Finally restore([] { mySettings.settingSet = "empty"; });
     result = nix_setting_set(ctx, "setting-name", "new-value");
     ASSERT_EQ(result, NIX_OK);
 
