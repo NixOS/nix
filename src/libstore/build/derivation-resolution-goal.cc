@@ -140,7 +140,7 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
 
     for (auto & [input, goal] : inputGoals)
         if (goal->outputInfo)
-            inputOrigins.insert_or_assign(goal->outputInfo->outPath, input);
+            inputPaths.insert_or_assign(input, goal->outputInfo->outPath);
 
     resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
     co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};

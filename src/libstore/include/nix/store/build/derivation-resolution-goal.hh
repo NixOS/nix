@@ -57,23 +57,12 @@ struct DerivationResolutionGoal : public Goal
     std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolvedDrv;
 
     /**
-     * The "unresolution" that would revert what this goal does.
-     *
-     * Why do we need this? Well, it depends on how we use the newly-resolved
-     * derivation. Sometimes we just need it to calculate its store path, e.g.
-     * to look up build trace entries. Then we don't need this. But when we
-     * want to build a resolved derivation, we need to make sure we have all
-     * its inputs, and the problem with them being referred to by store paths
-     * (once resolved) is we don't know *how* to get them. (Indeed, the point
-     * of resolution is to be agnostic to how the inputs are produced.)
-     *
-     * This map allows us to look up the original deriving path for any path
-     * for which we do not have the corresponding store object. This allows us
-     * to try to get them the way they were originally specified, after the
-     * fact. That allows building them too, not just trying to substitute them by
-     * store path.
+     * The store path each output of an input derivation resolved to,
+     * once the goal succeeds. Only the path: the store object itself
+     * may not have been obtained (it may be known from the build trace
+     * alone), which is for whoever builds the derivation to see to.
      */
-    std::map<StorePath, SingleDerivedPath::Built> inputOrigins;
+    std::map<SingleDerivedPath::Built, StorePath> inputPaths;
 
 private:
 
