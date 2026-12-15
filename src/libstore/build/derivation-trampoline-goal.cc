@@ -49,23 +49,6 @@ void DerivationTrampolineGoal::commonInit()
 
 DerivationTrampolineGoal::~DerivationTrampolineGoal() {}
 
-std::string DerivationTrampolineGoal::key()
-{
-    auto pathPartOfReq = [](this const auto & self, const SingleDerivedPath & req) -> StorePath {
-        return std::visit(
-            overloaded{
-                [&](const SingleDerivedPath::Opaque & bo) { return bo.path; },
-                [&](const SingleDerivedPath::Built & bfd) { return self(*bfd.drvPath); },
-            },
-            req.raw());
-    };
-
-    return "da$" + std::string(pathPartOfReq(*drvReq).name()) + "$" + DerivedPath::Built{
-        .drvPath = drvReq,
-        .outputs = wantedOutputs,
-    }.to_string(worker.store);
-}
-
 Goal::Co<BuildResult> DerivationTrampolineGoal::haveToLoadFromStore()
 {
     auto [drvPath, drv] = co_await loadDerivation();
@@ -176,7 +159,7 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
         auto g = upcast_goal(worker.makeDerivationGoal(drvPath, sharedDrv, output, buildMode, false));
         g->preserveFailure = true;
         /* We will finish with it ourselves, as if we were the derivational goal. */
-        concreteDrvGoals.insert(std::move(g));
+        concreteDrvGoals.push_back(std::move(g));
     }
 
     auto nrFailed = co_await await(concreteDrvGoals);

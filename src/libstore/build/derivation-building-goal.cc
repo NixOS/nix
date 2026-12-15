@@ -57,11 +57,6 @@ DerivationBuildingGoal::DerivationBuildingGoal(
 
 DerivationBuildingGoal::~DerivationBuildingGoal() = default;
 
-std::string DerivationBuildingGoal::key()
-{
-    return "dd$" + std::string(drvPath.name()) + "$" + worker.store.printStorePath(drvPath);
-}
-
 template<typename InputsType>
 std::string
 showKnownOutputs(const StoreDirConfig & store, const derivation::Derivation<InputsType, derivation::Output> & drv)
@@ -505,7 +500,7 @@ Goal::Co<size_t> DerivationBuildingGoal::realiseInputs()
                 "dependency '%s' of '%s' does not exist, and substitution is disabled",
                 worker.store.printStorePath(i),
                 worker.store.printStorePath(drvPath));
-        waitees.insert(upcast_goal(worker.makePathSubstitutionGoal(i)));
+        waitees.push_back(upcast_goal(worker.makePathSubstitutionGoal(i)));
     }
 
     auto nrFailed = co_await await(std::move(waitees));

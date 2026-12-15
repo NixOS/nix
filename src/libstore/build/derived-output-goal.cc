@@ -5,6 +5,8 @@
 
 namespace nix {
 
+void DerivedOutputGoal::anchor() {}
+
 DerivedOutputGoal::DerivedOutputGoal(const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode)
     : Goal{worker, init()}
     , id{id}
@@ -12,11 +14,6 @@ DerivedOutputGoal::DerivedOutputGoal(const SingleDerivedPath::Built & id, Worker
 {
     name = fmt("getting derived output '%s'", id.to_string(worker.store));
     trace("created");
-}
-
-std::string DerivedOutputGoal::key()
-{
-    return "do$" + std::string(id.drvPath->getBaseStorePath().name()) + "$" + id.to_string(worker.store);
 }
 
 Goal::Co<BuildResult> DerivedOutputGoal::init()

@@ -60,8 +60,6 @@ private:
 
     std::unique_ptr<MaintainCount<uint64_t>> mcRunningBuilds;
 
-    std::string key() override;
-
     struct LocalBuildCapability
     {
         LocalStore & localStore;

@@ -7,6 +7,7 @@
 
 #include <boost/compat/move_only_function.hpp>
 
+#include <list>
 #include <vector>
 
 namespace nix {
@@ -33,15 +34,12 @@ class Worker;
 typedef std::shared_ptr<Goal> GoalPtr;
 typedef std::weak_ptr<Goal> WeakGoalPtr;
 
-struct CompareGoalPtrs
-{
-    bool operator()(const GoalPtr & a, const GoalPtr & b) const;
-};
-
 /**
- * Set of goals.
+ * Goals, in the order they were asked for, each at most once. That is
+ * the order in which awaiting them spawns them, and so in which they
+ * ask for build and substitution slots.
  */
-typedef std::set<GoalPtr, CompareGoalPtrs> Goals;
+typedef std::list<GoalPtr> Goals;
 typedef std::set<WeakGoalPtr, std::owner_less<WeakGoalPtr>> WeakGoals;
 
 /**
@@ -61,11 +59,6 @@ private:
     /* VTable anchor to avoid weak linkage of the vtable - it breaks
        dynamic_cast across shared libraries on Darwin. */
     virtual void anchor();
-
-    /**
-     * Memoised result of key().
-     */
-    std::optional<std::string> cachedKey;
 
     /**
      * Top-level coroutine of this goal. Saved in a constructor and moved-from in
@@ -211,31 +204,6 @@ public:
     std::string getName() const
     {
         return name;
-    }
-
-    /**
-     * Used for comparisons. The order matters a bit for scheduling. We
-     * want:
-     *
-     * 1. Substitution
-     * 2. Derivation administrativia
-     * 3. Actual building
-     *
-     * Also, ensure that derivations get processed in order of their
-     * name, i.e. a derivation named "aardvark" always comes before
-     * "baboon".
-     */
-    virtual std::string key() = 0;
-
-    /**
-     * Memoising variant of key(). We really don't want to pay the overhead of
-     * allocating strings just to compare Goals.
-     */
-    std::string_view keyCached() &
-    {
-        if (cachedKey)
-            return *cachedKey;
-        return *(cachedKey = key());
     }
 
 protected:
