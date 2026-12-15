@@ -197,7 +197,7 @@ Goal::Co<BuildResult::Success> buildWithHook(
 
     co_return BuildResult::Success{
         .status = BuildResult::Success::Built,
-        .builtOutputs = validOutputs(drvPath, outputs),
+        .builtOutputs = validOutputs(outputs),
     };
 #endif
 }

@@ -495,7 +495,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
             outputLocks.unlock();
             co_return BuildResult::Success{
                 .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = validOutputs(drvPath, outputs),
+                .builtOutputs = validOutputs(outputs),
             };
         }
 
@@ -528,7 +528,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
         if (buildMode == bmCheck)
-            success.builtOutputs = validOutputs(drvPath, outputStatuses(worker, drvPath, *drv, buildMode));
+            success.builtOutputs = validOutputs(outputStatuses(worker, drvPath, *drv, buildMode));
         for (auto & [_, output] : success.builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
@@ -553,7 +553,7 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         /* Outputs that were valid already, and so not built again, are not
            among those the builder returned: add them, so that whoever
            wanted one of them gets it. */
-        for (auto & [outputName, output] : validOutputs(drvPath, outputStatuses(worker, drvPath, *drv, buildMode)))
+        for (auto & [outputName, output] : validOutputs(outputStatuses(worker, drvPath, *drv, buildMode)))
             success.builtOutputs.try_emplace(outputName, output);
 
         co_return success;
@@ -780,7 +780,7 @@ bool allValid(const std::map<std::string, InitialOutput> & outputs)
     return std::ranges::all_of(outputs, [](auto & output) { return output.second && output.second->isValid(); });
 }
 
-SingleDrvOutputs validOutputs(const StorePath & drvPath, const std::map<std::string, InitialOutput> & outputs)
+SingleDrvOutputs validOutputs(const std::map<std::string, InitialOutput> & outputs)
 {
     SingleDrvOutputs res;
     for (auto & [outputName, output] : outputs)
