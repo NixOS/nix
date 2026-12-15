@@ -56,8 +56,12 @@ private:
      * The states.
      *
      * @param drv The derivation to build.
+     *
+     * @param mcExpectedBuilds Counts this build among the expected builds
+     * until it finishes.
      */
-    Co<BuildResult> init(ref<const BasicDerivation> drv, BuildMode buildMode);
+    Co<BuildResult> init(
+        ref<const BasicDerivation> drv, BuildMode buildMode, std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds);
 };
 
 } // namespace nix

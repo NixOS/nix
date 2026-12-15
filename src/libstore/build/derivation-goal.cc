@@ -23,22 +23,12 @@ DerivationGoal::DerivationGoal(
     BuildMode buildMode,
     bool storeDerivation,
     std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
-    : Goal(
-          worker,
-          init(
-              std::move(drv),
-              buildMode,
-              storeDerivation,
-              std::move(inputOrigins),
-              /* Counted from now on, rather than from when the goal starts. */
-              std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds)))
+    : Goal(worker, init(std::move(drv), buildMode, storeDerivation, std::move(inputOrigins)))
     , drvPath(drvPath)
     , wantedOutput(wantedOutput)
 {
     name = fmt("getting output '%s' from derivation '%s'", wantedOutput, worker.store.printStorePath(drvPath));
     trace("created");
-
-    worker.updateProgress();
 }
 
 /**
@@ -96,29 +86,14 @@ Goal::Co<BuildResult> DerivationGoal::init(
     ref<const Derivation> drv,
     BuildMode buildMode,
     bool storeDerivation,
-    std::map<StorePath, SingleDerivedPath::Built> inputOrigins,
-    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds)
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
-    /* Finish with `res`, accounting for it. */
+    /* Finish with `res`, accounting for it in the exit status if it is a
+       failure. Builds are counted by `DerivationBuildingGoal`, which does
+       them. */
     auto finish = [&](BuildResult res) -> BuildResult {
-        mcExpectedBuilds.reset();
-
-        std::visit(
-            overloaded{
-                [&](const BuildResult::Success & success) {
-                    if (success.status == BuildResult::Success::Built)
-                        worker.doneBuilds++;
-                },
-                [&](const BuildResult::Failure & failure) {
-                    worker.exitStatusFlags.updateFromStatus(failure.status);
-                    if (failure.status != BuildResult::Failure::DependencyFailed)
-                        worker.failedBuilds++;
-                },
-            },
-            res.inner);
-
-        worker.updateProgress();
-
+        if (auto * failure = res.tryGetFailure())
+            worker.exitStatusFlags.updateFromStatus(failure->status);
         return res;
     };
 
