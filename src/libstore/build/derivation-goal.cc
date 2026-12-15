@@ -133,27 +133,23 @@ Goal::Co<BuildResult> DerivationGoal::init(
     if (type(*drv).isImpure()) {
         experimentalFeatureSettings.require(Xp::ImpureDerivations);
     } else {
-        try {
-            if (auto valid = co_await alreadyValid(*this, drvPath, *drv, wantedOutput, buildMode))
-                co_return BuildResult{
-                    .inner = BuildResult::Success{
-                        .status = BuildResult::Success::AlreadyValid,
-                        .builtOutputs = {{wantedOutput, *valid}},
-                    }};
-            if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings))
-                if (auto substituted = co_await substitute(*this, drvPath, *drv, wantedOutput, buildMode))
-                    /* When checking, we build anyway, now with something
-                       to check against. */
-                    if (buildMode != bmCheck)
-                        co_return BuildResult{
-                            .inner = BuildResult::Success{
-                                .status = buildMode == bmRepair ? BuildResult::Success::AlreadyValid
-                                                                : BuildResult::Success::Substituted,
-                                .builtOutputs = {{wantedOutput, *substituted}},
-                            }};
-        } catch (BuildError & e) {
-            fail(worker, std::move(e));
-        }
+        if (auto valid = co_await alreadyValid(*this, drvPath, *drv, wantedOutput, buildMode))
+            co_return BuildResult{
+                .inner = BuildResult::Success{
+                    .status = BuildResult::Success::AlreadyValid,
+                    .builtOutputs = {{wantedOutput, *valid}},
+                }};
+        if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings))
+            if (auto substituted = co_await substitute(*this, drvPath, *drv, wantedOutput, buildMode))
+                /* When checking, we build anyway, now with something
+                   to check against. */
+                if (buildMode != bmCheck)
+                    co_return BuildResult{
+                        .inner = BuildResult::Success{
+                            .status = buildMode == bmRepair ? BuildResult::Success::AlreadyValid
+                                                            : BuildResult::Success::Substituted,
+                            .builtOutputs = {{wantedOutput, *substituted}},
+                        }};
 
         if (buildMode == bmCheck) {
             auto realisation = findOutput(worker, drvPath, *drv, wantedOutput);
@@ -166,16 +162,8 @@ Goal::Co<BuildResult> DerivationGoal::init(
         }
     }
 
-    if (shouldResolve(*drv)) {
-        try {
-            /* A failure returned rather than thrown needs no accounting
-               for in the exit status: `buildResolved` only returns
-               `DependencyFailed`, which does not affect it. */
-            co_return co_await buildResolved(*this, drvPath, drv, wantedOutput, buildMode);
-        } catch (BuildError & e) {
-            fail(worker, std::move(e));
-        }
-    }
+    if (shouldResolve(*drv))
+        co_return co_await buildResolved(*this, drvPath, drv, wantedOutput, buildMode);
 
     /* Give up on substitution for the output we want, actually build this derivation */
 
@@ -424,10 +412,12 @@ static Goal::Co<std::optional<UnkeyedRealisation>> substitute(
         });
 
         if (substituterFailed && !worker.settings.tryFallback)
-            throw BuildError(
-                BuildResult::Failure::TransientFailure,
-                "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
-                worker.store.printStorePath(drvPath));
+            fail(
+                worker,
+                BuildError(
+                    BuildResult::Failure::TransientFailure,
+                    "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
+                    worker.store.printStorePath(drvPath)));
 
         co_return std::nullopt;
     }
@@ -455,7 +445,7 @@ static Goal::Co<BuildResult> buildResolved(
     if (co_await goal.await({resolutionGoal}) != 0) {
         auto * failure = resolutionGoal->buildResult->tryGetFailure();
         assert(failure);
-        throw BuildError(*failure);
+        fail(worker, BuildError(*failure));
     }
 
     assert(resolutionGoal->resolvedDrv);
@@ -487,6 +477,9 @@ static Goal::Co<BuildResult> buildResolved(
                 resolvedSuccess.builtOutputs = {{wantedOutput, *realisation}};
             },
             [&](BuildResult::Failure & failure) {
+                /* Returned rather than thrown (with `fail`), to keep the
+                   statistics of the build. Being `DependencyFailed`, it
+                   needs no accounting for in the exit status anyway. */
                 failure = BuildError{
                     BuildResult::Failure::DependencyFailed,
                     "build of resolved derivation '%s' failed",
