@@ -176,22 +176,33 @@ Goal::Co<BuildResult> DerivationGoal::init(
         }
     }
 
-    /* Find out the store paths of our inputs. */
-    auto resolution = co_await resolve(*this, drvPath, drv, buildMode);
-    auto & [pathResolved, drvResolved] = *resolution->resolvedDrv;
-    /* Where they come from, for obtaining them below if need be. */
-    for (auto & [path, origin] : resolution->inputOrigins)
-        inputOrigins.insert_or_assign(path, origin);
-
-    if (shouldResolve(*drv))
-        co_return co_await buildResolved(
-            *this, pathResolved, drvResolved, resolution->inputOrigins, wantedOutput, buildMode);
-
     /* Give up on substitution for the output we want, actually build this derivation */
 
     /* The `BasicDerivation` the builder consumes, with the outputs of
-       the input derivations added to the input sources. */
-    auto resolvedDrv = make_ref<const BasicDerivation>(drvResolved);
+       the input derivations as input sources. If there are no input
+       derivations, there is nothing to resolve: the inputs are store
+       paths already. */
+    std::shared_ptr<const BasicDerivation> mResolvedDrv = tryToBasic(*drv);
+
+    if (!mResolvedDrv) {
+        auto resolution = co_await resolve(*this, drvPath, drv, buildMode);
+        auto & [pathResolved, drvResolved] = *resolution->resolvedDrv;
+
+        if (shouldResolve(*drv))
+            co_return co_await buildResolved(
+                *this, pathResolved, drvResolved, resolution->inputOrigins, wantedOutput, buildMode);
+
+        /* Resolved in place: built as itself, now that the store paths
+           of its inputs are known. */
+        /* Where they come from, for obtaining them below if need be. */
+        for (auto & [path, origin] : resolution->inputOrigins)
+            inputOrigins.insert_or_assign(path, origin);
+        mResolvedDrv = std::make_shared<const BasicDerivation>(drvResolved);
+    }
+
+    /* Non-null by now, which `ref` checks, so that from here on the
+       type says so. */
+    ref<const BasicDerivation> resolvedDrv{std::move(mResolvedDrv)};
 
     /* We are going to build, so now we need the contents of our inputs.
        Resolving only needed their paths, which may have come from the

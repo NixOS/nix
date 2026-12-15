@@ -21,13 +21,28 @@ Full unresolve(const Basic & drv)
     });
 }
 
+std::unique_ptr<Basic> tryToBasic(const Full & drv)
+{
+    if (hasInputDrvs(drv))
+        return nullptr;
+    return std::make_unique<Basic>(drv.mapInputs([](const std::set<SingleDerivedPath> & inputs) {
+        StorePathSet srcs;
+        for (auto & input : inputs)
+            srcs.insert(std::get<SingleDerivedPath::Opaque>(input.raw()).path);
+        return srcs;
+    }));
+}
+
+bool hasInputDrvs(const Full & drv)
+{
+    return std::ranges::any_of(
+        drv.inputs, [](const auto & input) { return std::holds_alternative<SingleDerivedPath::Built>(input.raw()); });
+}
+
 bool shouldResolve(const Full & drv)
 {
-    bool hasInputDrvs = std::ranges::any_of(
-        drv.inputs, [](const auto & input) { return std::holds_alternative<SingleDerivedPath::Built>(input.raw()); });
-
     /* No input drvs means nothing to resolve. */
-    if (!hasInputDrvs)
+    if (!hasInputDrvs(drv))
         return false;
 
     auto drvType = type(drv);
