@@ -12,28 +12,6 @@
 
 namespace nix {
 
-namespace {
-
-enum class SubstitutionResult {
-    SubstituterFailed,
-    SubstituteGone,
-    Ok,
-};
-
-Goal::Co<SubstitutionResult> tryToRun(
-    Goal & goal,
-    Worker & worker,
-    StorePath storePath,
-    RepairFlag repair,
-    StorePath subPath,
-    nix::ref<Store> sub,
-    std::shared_ptr<const ValidPathInfo> info,
-    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedNar,
-    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedDownload,
-    std::unique_ptr<MaintainCount<uint64_t>> & maintainExpectedSubstitutions);
-
-} // namespace
-
 StoreObjectSubstitutionGoal::StoreObjectSubstitutionGoal(
     const StorePath & storePath, Worker & worker, RepairFlag repair, std::optional<ContentAddress> ca)
     : Goal(worker, substitute(repair, std::move(ca)))
@@ -154,22 +132,78 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
                 }}};
         }
 
-        SubstitutionResult res = co_await tryToRun(
-            *this,
-            worker,
-            storePath,
-            repair,
-            subPath ? *subPath : storePath,
-            sub,
-            info,
-            std::move(maintainExpectedNar),
-            std::move(maintainExpectedDownload),
-            maintainExpectedSubstitutions);
-        if (res == SubstitutionResult::Ok)
-            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
+        trace("all references realised");
 
-        substituterFailed = substituterFailed || (res == SubstitutionResult::SubstituterFailed);
-        co_return std::nullopt;
+        for (auto & i : info->references)
+            /* ignore self-references */
+            if (i != storePath) {
+                if (!worker.store.isValidPath(i)) {
+                    throw Error(
+                        "reference '%s' of path '%s' is not a valid path",
+                        worker.store.printStorePath(i),
+                        worker.store.printStorePath(storePath));
+                }
+            }
+
+        trace("trying to run");
+
+        /* Make sure that we are allowed to start a substitution.  Note that even
+           if maxSubstitutionJobs == 0, we still allow a substituter to run. This
+           prevents infinite waiting. */
+        auto slot = co_await worker.substitutionSemaphore.asyncAcquire();
+
+        auto maintainRunningSubstitutions = std::make_unique<MaintainCount<uint64_t>>(worker.runningSubstitutions);
+        worker.updateProgress();
+
+        try {
+            co_await runBlocking(
+                worker.getSubstitutionThreadPool(),
+                [&worker = worker, storePath = storePath, subPath = subPath.value_or(storePath), sub, repair] {
+                    Activity act(
+                        *logger,
+                        actSubstitute,
+                        std::to_array<Logger::Field>(
+                            {worker.store.printStorePath(storePath), sub->config.getHumanReadableURI()}));
+                    PushActivity pact(act.id);
+                    copyStorePath(*sub, worker.store, subPath, repair, sub->config.isTrusted ? NoCheckSigs : CheckSigs);
+                });
+        } catch (SubstituteGone & sg) {
+            /* Missing NARs are expected when they've been garbage collected.
+               This is not a failure, so log as a warning instead of an error. */
+            logWarning({.msg = sg.info().msg});
+            co_return std::nullopt;
+        } catch (std::exception & e) {
+            if (isInterruptionException(std::current_exception()))
+                throw;
+            printError(e.what());
+            substituterFailed = true;
+            co_return std::nullopt;
+        }
+
+        trace("substitute finished");
+
+        worker.markContentsGood(storePath);
+
+        printMsg(lvlChatty, "substitution of path '%s' succeeded", worker.store.printStorePath(storePath));
+
+        maintainRunningSubstitutions.reset();
+
+        maintainExpectedSubstitutions.reset();
+        worker.doneSubstitutions++;
+
+        if (maintainExpectedDownload) {
+            auto fileSize = maintainExpectedDownload->delta;
+            maintainExpectedDownload.reset();
+            worker.doneDownloadSize += fileSize;
+        }
+
+        assert(maintainExpectedNar);
+        worker.doneNarSize += maintainExpectedNar->delta;
+        maintainExpectedNar.reset();
+
+        worker.updateProgress();
+
+        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
     };
 
     auto search = co_await findFromSubstituters<std::optional<BuildResult>>(worker, worker.getSubstituters(), attempt);
@@ -203,92 +237,5 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
                   worker.store.printStorePath(storePath)),
           }};
 }
-
-namespace {
-
-Goal::Co<SubstitutionResult> tryToRun(
-    Goal & goal,
-    Worker & worker,
-    StorePath storePath,
-    RepairFlag repair,
-    StorePath subPath,
-    nix::ref<Store> sub,
-    std::shared_ptr<const ValidPathInfo> info,
-    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedNar,
-    std::unique_ptr<MaintainCount<uint64_t>> maintainExpectedDownload,
-    std::unique_ptr<MaintainCount<uint64_t>> & maintainExpectedSubstitutions)
-{
-    goal.trace("all references realised");
-
-    for (auto & i : info->references)
-        /* ignore self-references */
-        if (i != storePath) {
-            if (!worker.store.isValidPath(i)) {
-                throw Error(
-                    "reference '%s' of path '%s' is not a valid path",
-                    worker.store.printStorePath(i),
-                    worker.store.printStorePath(storePath));
-            }
-        }
-
-    goal.trace("trying to run");
-
-    /* Make sure that we are allowed to start a substitution.  Note that even
-       if maxSubstitutionJobs == 0, we still allow a substituter to run. This
-       prevents infinite waiting. */
-    auto slot = co_await worker.substitutionSemaphore.asyncAcquire();
-
-    auto maintainRunningSubstitutions = std::make_unique<MaintainCount<uint64_t>>(worker.runningSubstitutions);
-    worker.updateProgress();
-
-    try {
-        co_await runBlocking(worker.getSubstitutionThreadPool(), [&worker, storePath, subPath, sub, repair] {
-            Activity act(
-                *logger,
-                actSubstitute,
-                std::to_array<Logger::Field>(
-                    {worker.store.printStorePath(storePath), sub->config.getHumanReadableURI()}));
-            PushActivity pact(act.id);
-            copyStorePath(*sub, worker.store, subPath, repair, sub->config.isTrusted ? NoCheckSigs : CheckSigs);
-        });
-    } catch (SubstituteGone & sg) {
-        /* Missing NARs are expected when they've been garbage collected.
-           This is not a failure, so log as a warning instead of an error. */
-        logWarning({.msg = sg.info().msg});
-        co_return SubstitutionResult::SubstituteGone;
-    } catch (std::exception & e) {
-        if (isInterruptionException(std::current_exception()))
-            throw;
-        printError(e.what());
-        co_return SubstitutionResult::SubstituterFailed;
-    }
-
-    goal.trace("substitute finished");
-
-    worker.markContentsGood(storePath);
-
-    printMsg(lvlChatty, "substitution of path '%s' succeeded", worker.store.printStorePath(storePath));
-
-    maintainRunningSubstitutions.reset();
-
-    maintainExpectedSubstitutions.reset();
-    worker.doneSubstitutions++;
-
-    if (maintainExpectedDownload) {
-        auto fileSize = maintainExpectedDownload->delta;
-        maintainExpectedDownload.reset();
-        worker.doneDownloadSize += fileSize;
-    }
-
-    assert(maintainExpectedNar);
-    worker.doneNarSize += maintainExpectedNar->delta;
-    maintainExpectedNar.reset();
-
-    worker.updateProgress();
-
-    co_return SubstitutionResult::Ok;
-}
-
-} // namespace
 
 } // namespace nix
