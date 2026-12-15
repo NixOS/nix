@@ -223,7 +223,9 @@ fi
 # Only fast-fail should be reported as a failure.
 # Uses fifo for synchronization to ensure deterministic behavior.
 # Requires -j2 so slow and fast-fail run concurrently (fifo deadlocks if serialized).
-if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupported; then
+# Requires being trusted, as otherwise the daemon ignores the sandbox settings,
+# and with them the fifo.
+if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupported && isTrustedByAmbientStore; then
     fifoDir="$TEST_ROOT/cancelled-builds-fifo"
     mkdir -p "$fifoDir"
     mkfifo "$fifoDir/fifo"
@@ -244,6 +246,8 @@ if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupport
         2>&1)" && status=0 || status=$?
     rm -rf "$fifoDir"
     test "$status" = 1
+    # The fifo handshake happened, so slow really was running when it got cancelled.
+    <<<"$out" grepQuiet "fast-fail: slow started, now failing"
     # The error should be for fast-fail, not for cancelled goals
     <<<"$out" grepQuiet -E "Cannot build.*fast-fail"
     # Cancelled goals should NOT appear in error messages (but may appear in "will be built" list)
@@ -274,6 +278,8 @@ if isDaemonNewer "2.34pre" && canUseSandbox && unprivilegedUserNamespacesSupport
         2>&1)" && status=0 || status=$?
     rm -rf "$fifoDir"
     test "$status" = 1
+    # The fifo handshake happened, so slow really was running when it got cancelled.
+    <<<"$out" grepQuiet "fast-fail: slow started, now failing"
     # The error should be for fast-fail, not for cancelled goals
     <<<"$out" grepQuiet -E "Cannot build.*fast-fail"
     # Cancelled goals should NOT appear in error messages
