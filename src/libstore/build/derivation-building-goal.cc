@@ -86,6 +86,8 @@ template BuildError dependenciesFailed(
 
 RunningBuildLog::~RunningBuildLog() = default;
 
+namespace derivation_building_goal {
+
 struct PostBuildHookState
 {
     const std::string hook;
@@ -111,8 +113,6 @@ struct PostBuildHookState
         }
     }
 };
-
-namespace derivation_building_goal {
 
 /**
  * Run the post-build hook for `drvPath`, streaming its output to the
