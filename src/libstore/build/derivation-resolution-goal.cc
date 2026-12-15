@@ -21,6 +21,8 @@ DerivationResolutionGoal::DerivationResolutionGoal(
     trace("created");
 }
 
+namespace derivation_resolution_goal {
+
 /**
  * Map from output deriving path to the `DerivedOutputGoal` that gets
  * its output path (from the build trace, or by building).
@@ -97,8 +99,12 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
     return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
 }
 
+} // namespace derivation_resolution_goal
+
 Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRef, BuildMode buildMode)
 {
+    using namespace derivation_resolution_goal;
+
     const Derivation & drv = *drvRef;
 
     ResolutionInputGoals inputGoals;

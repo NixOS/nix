@@ -31,6 +31,8 @@
 
 namespace nix {
 
+namespace derivation_building_goal {
+
 /**
  * Obtain the inputs of the derivation, throwing if some could not be
  * obtained.
@@ -43,6 +45,8 @@ static Goal::Co<BuildResult::Success> tryToBuild(
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
     BuildTimings & timings);
+
+} // namespace derivation_building_goal
 
 DerivationBuildingGoal::DerivationBuildingGoal(
     const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode)
@@ -109,6 +113,8 @@ template BuildError dependenciesFailed(
     const StoreDirConfig & store, const StorePath & drvPath, const BasicDerivation & drv, size_t nrFailed);
 
 RunningBuildLog::~RunningBuildLog() = default;
+
+namespace derivation_building_goal {
 
 struct PostBuildHookState
 {
@@ -190,9 +196,13 @@ static Goal::Co<void> runPostBuildHook(
     state->complete();
 }
 
+} // namespace derivation_building_goal
+
 Goal::Co<BuildResult> DerivationBuildingGoal::init(
     ref<const BasicDerivation> drv, BuildMode buildMode, std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds)
 {
+    using namespace derivation_building_goal;
+
     auto & goal = *this;
 
     /* The statistics of the build (e.g. its start time and CPU time),
@@ -233,6 +243,8 @@ Goal::Co<BuildResult> DerivationBuildingGoal::init(
         .timings = std::move(timings),
     };
 }
+
+namespace derivation_building_goal {
 
 /**
  * How we can build `drv` locally, or else the error saying why we
@@ -618,6 +630,8 @@ static Goal::Co<BuildResult::Success> tryToBuild(
         buildSlot = co_await worker.buildSemaphore.asyncAcquire();
     }
 }
+
+} // namespace derivation_building_goal
 
 BuildError fixupBuilderFailureErrorMessage(
     const StoreDirConfig & store,

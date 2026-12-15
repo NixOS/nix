@@ -31,6 +31,8 @@ DerivationGoal::DerivationGoal(
     trace("created");
 }
 
+namespace derivation_goal {
+
 /**
  * Where the wanted output of @p drv is, if that is known without asking
  * substituters: from the build trace of our stores, or else statically.
@@ -100,12 +102,16 @@ static Goal::Co<BuildResult> buildResolved(
     throw std::move(ex);
 }
 
+} // namespace derivation_goal
+
 Goal::Co<BuildResult> DerivationGoal::init(
     ref<const Derivation> drv,
     BuildMode buildMode,
     bool storeDerivation,
     std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
+    using namespace derivation_goal;
+
     trace("have derivation");
 
     /* The wanted output comes from the request for it, so the derivation
@@ -288,6 +294,8 @@ Goal::Co<BuildResult> DerivationGoal::init(
 
     co_return result;
 }
+
+namespace derivation_goal {
 
 static std::optional<UnkeyedRealisation>
 findOutput(Worker & worker, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
@@ -572,5 +580,7 @@ repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, co
                 worker.store.printStorePath(drvPath));
     }
 }
+
+} // namespace derivation_goal
 
 } // namespace nix
