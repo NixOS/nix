@@ -1,5 +1,5 @@
 #include "nix/store/build/derivation-resolution-goal.hh"
-#include "nix/store/build/derived-output-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-goal.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/util/util.hh"
 #include "nix/store/derivation/resolution.hh"
@@ -22,10 +22,10 @@ DerivationResolutionGoal::DerivationResolutionGoal(
 }
 
 /**
- * Map from output deriving path to the `DerivedOutputGoal` that gets
+ * Map from output deriving path to the `DerivedBuildTraceEntryGoal` that gets
  * its output path (from the build trace, or by building).
  */
-using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<DerivedOutputGoal>>;
+using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<DerivedBuildTraceEntryGoal>>;
 
 /**
  * Resolve `drv` with the output paths of its inputs, as found by
@@ -47,10 +47,12 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
             auto mGoal = get(inputGoals, SingleDerivedPath::Built{inputDrv, outputName});
             if (!mGoal)
                 return std::nullopt;
-            return (*mGoal)->outputPath;
+            if (!(*mGoal)->outputInfo)
+                return std::nullopt;
+            return (*mGoal)->outputInfo->outPath;
         });
 
-    /* Every input goal succeeded (see `init`), and a `DerivedOutputGoal`
+    /* Every input goal succeeded (see `init`), and a `DerivedBuildTraceEntryGoal`
        that succeeds always knows its output path. */
     assert(attempt);
 
@@ -87,7 +89,8 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
                         /* Source paths don't need to be waited on */
                     },
                     [&](const SingleDerivedPath::Built & built) {
-                        auto g = worker.makeDerivedOutputGoal(built, buildMode == bmRepair ? bmRepair : bmNormal);
+                        auto g =
+                            worker.makeDerivedBuildTraceEntryGoal(built, buildMode == bmRepair ? bmRepair : bmNormal);
                         inputGoals.insert_or_assign(built, g);
                         waitees.push_back(upcast_goal(g));
                     }},
@@ -104,8 +107,8 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
     }
 
     for (auto & [input, goal] : inputGoals)
-        if (goal->outputPath)
-            inputOrigins.insert_or_assign(*goal->outputPath, input);
+        if (goal->outputInfo)
+            inputOrigins.insert_or_assign(goal->outputInfo->outPath, input);
 
     resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
     co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};

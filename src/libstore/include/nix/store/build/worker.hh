@@ -122,8 +122,7 @@ struct DerivationResolutionGoal;
 struct DerivationBuildingGoal;
 class StoreObjectSubstitutionGoal;
 class BuildTraceEntrySubstitutionGoal;
-class BuildTraceTrampolineGoal;
-class DerivedOutputGoal;
+class DerivedBuildTraceEntryGoal;
 
 /**
  * Workaround for not being able to declare a something like
@@ -140,8 +139,7 @@ class DerivedOutputGoal;
 GoalPtr upcast_goal(std::shared_ptr<StoreObjectSubstitutionGoal> subGoal);
 GoalPtr upcast_goal(std::shared_ptr<BuildTraceEntrySubstitutionGoal> subGoal);
 GoalPtr upcast_goal(std::shared_ptr<DerivationGoal> subGoal);
-GoalPtr upcast_goal(std::shared_ptr<BuildTraceTrampolineGoal> subGoal);
-GoalPtr upcast_goal(std::shared_ptr<DerivedOutputGoal> subGoal);
+GoalPtr upcast_goal(std::shared_ptr<DerivedBuildTraceEntryGoal> subGoal);
 
 #ifndef _WIN32 // TODO Enable building on Windows
 /* Forward definition. */
@@ -227,8 +225,7 @@ private:
     std::map<StorePath, std::weak_ptr<DerivationBuildingGoal>> derivationBuildingGoals;
     std::map<StorePath, std::weak_ptr<StoreObjectSubstitutionGoal>> storeObjectSubstitutionGoals;
     std::map<DrvOutput, std::weak_ptr<BuildTraceEntrySubstitutionGoal>> buildTraceEntrySubstitutionGoals;
-    DerivedPathMap<std::weak_ptr<BuildTraceTrampolineGoal>> buildTraceTrampolineGoals;
-    DerivedPathMap<std::weak_ptr<DerivedOutputGoal>> derivedOutputGoals;
+    DerivedPathMap<std::weak_ptr<DerivedBuildTraceEntryGoal>> derivedBuildTraceEntryGoals;
 
     /**
      * Cache for pathContentsGood().
@@ -337,14 +334,10 @@ public:
     std::shared_ptr<BuildTraceEntrySubstitutionGoal> makeBuildTraceEntrySubstitutionGoal(const DrvOutput & id);
 
     /**
-     * @ref BuildTraceTrampolineGoal "build trace trampoline goal"
+     * @ref DerivedBuildTraceEntryGoal "derived build trace entry goal"
      */
-    std::shared_ptr<BuildTraceTrampolineGoal> makeBuildTraceTrampolineGoal(const SingleDerivedPath::Built & id);
-
-    /**
-     * @ref DerivedOutputGoal "derived output goal"
-     */
-    std::shared_ptr<DerivedOutputGoal> makeDerivedOutputGoal(const SingleDerivedPath::Built & id, BuildMode buildMode);
+    std::shared_ptr<DerivedBuildTraceEntryGoal>
+    makeDerivedBuildTraceEntryGoal(const SingleDerivedPath::Built & id, BuildMode buildMode);
 
     /**
      * Make a goal corresponding to the `DerivedPath`.
