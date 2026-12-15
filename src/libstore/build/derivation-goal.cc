@@ -515,11 +515,12 @@ std::optional<std::pair<UnkeyedRealisation, PathStatus>> DerivationGoal::checkPa
             // without the `ca-derivations` experimental flag).
             worker.store.registerDrvOutput(
                 Realisation{
-                    *mRealisation,
-                    {
-                        .drvPath = drvPath,
-                        .outputName = wantedOutput,
-                    },
+                    .id =
+                        {
+                            .drvPath = drvPath,
+                            .outputName = wantedOutput,
+                        },
+                    .value = *mRealisation,
                 },
                 NoCheckSigs);
         }

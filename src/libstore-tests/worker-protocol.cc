@@ -272,16 +272,18 @@ VERSIONED_CHARACTERIZATION_TEST(
         .features = {"realisation-with-path-not-hash"},
     }),
     (Realisation{
-        UnkeyedRealisation{
-            .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
-            .signatures =
-                {Signature{.keyName = "asdf", .sig = std::string(64, '\0')},
-                 Signature{.keyName = "qwer", .sig = std::string(64, '\0')}},
-        },
-        {
-            .drvPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
-            .outputName = "baz",
-        },
+        .id =
+            {
+                .drvPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
+                .outputName = "baz",
+            },
+        .value =
+            {
+                .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+                .signatures =
+                    {Signature{.keyName = "asdf", .sig = std::string(64, '\0')},
+                     Signature{.keyName = "qwer", .sig = std::string(64, '\0')}},
+            },
     }))
 
 VERSIONED_CHARACTERIZATION_TEST(

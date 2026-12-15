@@ -575,15 +575,15 @@ Realisation WorkerProto::Serialise<Realisation>::read(const StoreDirConfig & sto
     auto unkeyed = WorkerProto::Serialise<UnkeyedRealisation>::read(store, conn);
 
     return Realisation{
-        std::move(unkeyed),
-        std::move(id),
+        .id = std::move(id),
+        .value = std::move(unkeyed),
     };
 }
 
 void WorkerProto::Serialise<Realisation>::write(const StoreDirConfig & store, WriteConn conn, const Realisation & info)
 {
     WorkerProto::write(store, conn, info.id);
-    WorkerProto::write(store, conn, static_cast<const UnkeyedRealisation &>(info));
+    WorkerProto::write(store, conn, info.value);
 }
 
 GCOptions::SpecificPaths

@@ -17,12 +17,41 @@ class Store;
 struct OutputsSpec;
 
 /**
- * A general `Realisation` key.
+ * Build traces, and in particular their
+ * [entries](https://nix.dev/manual/nix/latest/store/build-trace.html#entry).
+ */
+namespace build_trace {
+
+/**
+ * The key of a build trace entry.
  *
  * This is similar to a `DerivedPath::Built`, except it is only a single
  * step: `drvPath` is a `StorePath` rather than a `DerivedPath`.
+ *
+ * In a [base build trace](https://nix.dev/manual/nix/latest/store/build-trace.html)
+ * (a "shallow" one, in the terms of
+ * [Build Systems à la Carte](https://doi.org/10.1145/3236774)),
+ * `drvPath` *must* refer to a
+ * [resolved](https://nix.dev/manual/nix/latest/store/resolution.html)
+ * derivation. For a
+ * [*derived* build trace entry](https://nix.dev/manual/nix/latest/store/build-trace.html#derived),
+ * however, this is relaxed, and it may be any derivation.
+ *
+ * (Build Systems à la Carte just has "shallow" and "deep"; "derived"
+ * means a deep build trace entry derived from base ones in a way that can
+ * be verified post hoc, as opposed to one that cannot, and so is missing
+ * provenance information and more subject to all-or-nothing trust.)
+ *
+ * A `DerivedPath::Built` can be seen as a further relaxation: a key that
+ * needs multiple rounds of derivation and build trace lookups to fully
+ * resolve to an output.
+ *
+ * @todo A store path does not securely identify a derivation, since
+ * its digest is truncated. Signatures should cover the (resolved)
+ * derivation itself, not just its store path, or keys should stop
+ * referring to derivations by store path altogether.
  */
-struct DrvOutput
+struct Key
 {
     /**
      * The store path to the derivation
@@ -42,7 +71,7 @@ struct DrvOutput
     /**
      * Skips the store dir on the `drvPath`
      */
-    static DrvOutput from_string(std::string_view);
+    static Key from_string(std::string_view);
 
     /**
      * Includes the store dir on `drvPath`
@@ -52,40 +81,53 @@ struct DrvOutput
     /**
      * Includes the store dir on `drvPath`
      */
-    static DrvOutput parse(const StoreDirConfig & store, std::string_view);
+    static Key parse(const StoreDirConfig & store, std::string_view);
 
-    bool operator==(const DrvOutput &) const = default;
-    auto operator<=>(const DrvOutput &) const = default;
+    bool operator==(const Key &) const = default;
+    auto operator<=>(const Key &) const = default;
 };
 
-struct UnkeyedRealisation
+/**
+ * The value of a build trace entry: the store path the output was
+ * built to, and signatures of the entry.
+ *
+ * Note that the signature cannot be verified without the key. This type
+ * doesn't really stand on its own, but it is useful in e.g. maps where we
+ * don't want to repeat the key.
+ *
+ * @todo in the future this needs to be more rigorous. We should replace
+ * the store path with something that forces the store object to be
+ * content-addressed, and probably the whole closure too. We may also need
+ * to likewise lock down the derivation of the closure.
+ */
+struct Value
 {
     StorePath outPath;
 
     std::set<Signature> signatures;
 
-    std::string fingerprint(const DrvOutput & key) const;
+    std::string fingerprint(const Key & key) const;
 
     /**
      * Returns a signature but does not modify the stored signatures
      */
-    Signature sign(const DrvOutput & key, const Signer &) const;
+    Signature sign(const Key & key, const Signer &) const;
 
     /**
      * Inserts the new signature into the set of stored ones
      */
-    void sign(const DrvOutput & key, const Signer &);
+    void sign(const Key & key, const Signer &);
 
-    bool checkSignature(const DrvOutput & key, const PublicKeys & publicKeys, const Signature & sig) const;
+    bool checkSignature(const Key & key, const PublicKeys & publicKeys, const Signature & sig) const;
 
-    size_t checkSignatures(const DrvOutput & key, const PublicKeys & publicKeys) const;
+    size_t checkSignatures(const Key & key, const PublicKeys & publicKeys) const;
 
     /**
      * Just check the `outPath`. Signatures don't matter for this.
      * Callers must ensure that the corresponding key is the same for
      * most use-cases.
      */
-    bool isCompatibleWith(const UnkeyedRealisation & other) const
+    bool isCompatibleWith(const Value & other) const
     {
         return outPath == other.outPath;
     }
@@ -96,16 +138,42 @@ struct UnkeyedRealisation
     }
 
     // TODO sketchy that it avoids signatures
-    GENERATE_CMP(UnkeyedRealisation, me->outPath);
+    GENERATE_CMP(Value, me->outPath);
 };
 
-struct Realisation : UnkeyedRealisation
+/**
+ * An [entry](https://nix.dev/manual/nix/latest/store/build-trace.html#entry)
+ * in the build trace: a key-value pair, mapping an output of a
+ * derivation to the store object it was built to.
+ *
+ * @todo The outputs of a derivation are built together, but their
+ * entries are signed separately, one per output.
+ *
+ * @todo The signature scheme is rudimentary, not yet fit for attribution,
+ * reproducibility verification, or remote attestation.
+ *
+ * @todo This will probably converge with `BuildResult`.
+ */
+struct Entry
 {
-    DrvOutput id;
+    using Key = build_trace::Key;
+    using Value = build_trace::Value;
 
-    bool operator==(const Realisation &) const = default;
-    auto operator<=>(const Realisation &) const = default;
+    Key id;
+    Value value;
+
+    bool operator==(const Entry &) const = default;
+    auto operator<=>(const Entry &) const = default;
 };
+
+} // namespace build_trace
+
+/// Back-compat @todo get rid of
+using Realisation = build_trace::Entry;
+/// Back-compat @todo get rid of
+using DrvOutput = build_trace::Key;
+/// Back-compat @todo get rid of
+using UnkeyedRealisation = build_trace::Value;
 
 /**
  * Collection type for a single derivation's outputs' `Realisation`s.
@@ -161,23 +229,30 @@ struct RealisedPath
     auto operator<=>(const RealisedPath &) const = default;
 };
 
-class MissingRealisation final : public CloneableError<MissingRealisation, Error>
+namespace build_trace {
+
+class Missing final : public CloneableError<Missing, Error>
 {
     void anchor() override;
 
 public:
-    MissingRealisation(const StoreDirConfig & store, DrvOutput & outputId)
-        : MissingRealisation(store, outputId.drvPath, outputId.outputName)
+    Missing(const StoreDirConfig & store, Key & outputId)
+        : Missing(store, outputId.drvPath, outputId.outputName)
     {
     }
 
-    MissingRealisation(const StoreDirConfig & store, const StorePath & drvPath, const OutputName & outputName);
-    MissingRealisation(
+    Missing(const StoreDirConfig & store, const StorePath & drvPath, const OutputName & outputName);
+    Missing(
         const StoreDirConfig & store,
         const SingleDerivedPath & drvPath,
         const StorePath & drvPathResolved,
         const OutputName & outputName);
 };
+
+} // namespace build_trace
+
+/// Back-compat @todo get rid of
+using MissingRealisation = build_trace::Missing;
 
 } // namespace nix
 
@@ -192,14 +267,14 @@ struct std::hash<nix::DrvOutput>
     }
 };
 
-namespace nix {
+namespace nix::build_trace {
 
-inline std::size_t hash_value(const DrvOutput & id)
+inline std::size_t hash_value(const Key & id)
 {
-    return std::hash<DrvOutput>{}(id);
+    return std::hash<Key>{}(id);
 }
 
-} // namespace nix
+} // namespace nix::build_trace
 
 JSON_IMPL(nix::DrvOutput)
 JSON_IMPL(nix::UnkeyedRealisation)
