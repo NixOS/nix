@@ -353,12 +353,9 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
             for (auto & [outputName, _] : drv->outputs)
                 outputs.insert_or_assign(
                     outputName,
-                    InitialOutput{
-                        .known =
-                            InitialOutputStatus{
-                                .path = StorePath::random(outputPathName(drv->name, outputName)),
-                                .status = PathStatus::Absent,
-                            },
+                    InitialOutputStatus{
+                        .path = StorePath::random(outputPathName(drv->name, outputName)),
+                        .status = PathStatus::Absent,
                     });
         return outputs;
     }();
@@ -456,10 +453,10 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            them. */
         if (auto * localStore = dynamic_cast<LocalFSStore *>(&worker.store)) {
             for (auto & [_, status] : outputs) {
-                if (!status.known || status.known->isValid())
+                if (!status || status->isValid())
                     continue;
-                auto storePath = status.known->path;
-                debug("removing invalid path '%s'", worker.store.printStorePath(status.known->path));
+                auto storePath = status->path;
+                debug("removing invalid path '%s'", worker.store.printStorePath(status->path));
                 deletePath(localStore->toRealPath(storePath));
             }
         }
@@ -736,32 +733,29 @@ checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation &
         auto checked = checkOutput(worker, drvPath, drv, outputName, buildMode);
         outputs.insert_or_assign(
             outputName,
-            InitialOutput{
-                .known = checked ? std::optional{InitialOutputStatus{
-                                       .path = checked->first.outPath,
-                                       .status = checked->second,
-                                   }}
-                                 : std::nullopt,
-            });
+            checked ? InitialOutput{InitialOutputStatus{
+                          .path = checked->first.outPath,
+                          .status = checked->second,
+                      }}
+                    : std::nullopt);
     }
     return outputs;
 }
 
 bool allValid(const std::map<std::string, InitialOutput> & outputs)
 {
-    return std::ranges::all_of(
-        outputs, [](auto & output) { return output.second.known && output.second.known->isValid(); });
+    return std::ranges::all_of(outputs, [](auto & output) { return output.second && output.second->isValid(); });
 }
 
 SingleDrvOutputs validOutputs(const StorePath & drvPath, const std::map<std::string, InitialOutput> & outputs)
 {
     SingleDrvOutputs res;
     for (auto & [outputName, output] : outputs)
-        if (output.known && output.known->isValid())
+        if (output && output->isValid())
             res.emplace(
                 outputName,
                 UnkeyedRealisation{
-                    .outPath = output.known->path,
+                    .outPath = output->path,
                 });
     return res;
 }
