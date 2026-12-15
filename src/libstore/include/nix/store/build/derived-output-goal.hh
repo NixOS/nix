@@ -50,10 +50,6 @@ public:
      */
     const SingleDerivedPath::Built id;
 
-private:
-    BuildMode buildMode;
-
-public:
     DerivedOutputGoal(const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode);
 
     /**
@@ -62,7 +58,7 @@ public:
     std::optional<StorePath> outputPath;
 
 private:
-    Co<BuildResult> init();
+    Co<BuildResult> init(BuildMode buildMode);
 };
 
 } // namespace nix
