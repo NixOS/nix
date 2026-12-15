@@ -549,6 +549,13 @@ static Goal::Co<BuildResult::Success> tryToBuild(
            (unlinked) lock files. */
         outputLocks.setDeletion(true);
         outputLocks.unlock();
+
+        /* Outputs that were valid already, and so not built again, are not
+           among those the builder returned: add them, so that whoever
+           wanted one of them gets it. */
+        for (auto & [outputName, output] : validOutputs(drvPath, outputStatuses(worker, drvPath, *drv, buildMode)))
+            success.builtOutputs.try_emplace(outputName, output);
+
         co_return success;
     };
 
