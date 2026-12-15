@@ -31,6 +31,9 @@ class BuildTraceEntrySubstitutionGoal : public Goal
 
     /**
      * The concrete derivation output we're trying to find.
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
      */
     DrvOutput id;
 
