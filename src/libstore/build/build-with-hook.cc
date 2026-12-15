@@ -191,7 +191,7 @@ Goal::Co<BuildResult::Success> buildWithHook(
        Aborts if any output is not valid or corrupt, and otherwise
        returns a 'SingleDrvOutputs' structure containing all outputs.
      */
-    auto outputs = checkOutputs(worker, drvPath, drv, buildMode);
+    auto outputs = outputStatuses(worker, drvPath, drv, buildMode);
     if (!allValid(outputs))
         throw Error("some outputs are unexpectedly invalid");
 
