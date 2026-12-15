@@ -246,7 +246,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
 
     // Create a derivation goal for the CA derivation output
     // The worker should substitute the output rather than building
-    auto goal = worker.makeDerivationGoal(drvPath, make_ref<Derivation>(drv), "out", bmNormal, true);
+    auto goal = worker.makeDerivationGoal(drvPath, make_ref<Derivation>(drv), "out", bmNormal);
 
     // Run the worker
     Goals goals;
@@ -416,7 +416,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
 
     // Create a derivation goal for the root derivation output
     // The worker should substitute the output rather than building
-    auto goal = worker.makeDerivationGoal(rootDrvPath, make_ref<Derivation>(rootDrv), "out", bmNormal, false);
+    auto goal = worker.makeDerivationGoal(rootDrvPath, make_ref<Derivation>(rootDrv), "out", bmNormal);
 
     // Run the worker
     Goals goals;
@@ -446,6 +446,88 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
     // Verify the goal succeeded
     ASSERT_TRUE(upcast_goal(goal)->buildResult);
     ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
+}
+
+/**
+ * A derivation with `allowSubstitutes = false` is cheaper to build than
+ * to substitute, so its build trace entries are not looked up in
+ * substituters, only locally.
+ */
+TEST_F(WorkerSubstitutionTest, buildTraceRespectsAllowSubstitutes)
+{
+    EnableExperimentalFeature enableCA{"ca-derivations"};
+
+    auto lookUp = [&](bool allowSubstitutes) {
+        Derivation drv{
+            .outputs{
+                {
+                    "out",
+                    DerivationOutput{DerivationOutput::CAFloating{
+                        .method = ContentAddressMethod::Raw::NixArchive,
+                        .hashAlgo = HashAlgorithm::SHA256,
+                    }},
+                },
+            },
+            .env{
+                {"allowSubstitutes", allowSubstitutes ? "1" : ""},
+            },
+            .name = "test-ca-drv",
+        };
+        auto drvPath = dummyStore->writeDerivation(drv);
+
+        auto outputPath = substituter->addToStore(
+            "test-ca-drv-out",
+            SourcePath{
+                [] {
+                    auto sc = make_ref<MemorySourceAccessor>();
+                    sc->root = MemorySourceAccessor::File{MemorySourceAccessor::File::Regular{
+                        .executable = false,
+                        .contents = "I am the output of a CA derivation",
+                    }};
+                    return sc;
+                }(),
+            },
+            ContentAddressMethod::Raw::NixArchive,
+            HashAlgorithm::SHA256);
+
+        substituter->buildTrace.insert_or_assign(
+            drvPath,
+            std::map<std::string, UnkeyedRealisation>{
+                {
+                    "out",
+                    UnkeyedRealisation{
+                        .outPath = outputPath,
+                    },
+                },
+            });
+
+        Worker worker{*dummyStore, *dummyStore};
+
+        std::list<ref<Store>> substituters{substituter};
+        worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
+
+        auto goal = worker.makeDerivedBuildTraceEntrySubstitutionGoal({makeConstantStorePathRef(drvPath), "out"});
+
+        Goals goals;
+        goals.push_back(upcast_goal(goal));
+        worker.run(goals);
+
+        return std::pair{*upcast_goal(goal)->buildResult, dummyStore->queryRealisation({drvPath, "out"})};
+    };
+
+    {
+        auto [result, realisation] = lookUp(true);
+        ASSERT_TRUE(result.tryGetSuccess());
+        ASSERT_TRUE(realisation);
+    }
+
+    {
+        auto [result, realisation] = lookUp(false);
+        auto * failure = result.tryGetFailure();
+        ASSERT_TRUE(failure);
+        ASSERT_EQ(failure->status, BuildResult::Failure::NoSubstituters);
+        ASSERT_FALSE(realisation);
+    }
 }
 
 } // namespace nix

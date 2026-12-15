@@ -1,16 +1,19 @@
-#include "nix/store/build/build-trace-trampoline-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-substitution-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-goal.hh"
 #include "nix/store/build/build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/derivation/resolution.hh"
+#include "nix/store/derivation/options.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/store/derivations.hh"
 #include "nix/util/util.hh"
 
 namespace nix {
 
-void BuildTraceTrampolineGoal::anchor() {}
+void DerivedBuildTraceEntrySubstitutionGoal::anchor() {}
 
-BuildTraceTrampolineGoal::BuildTraceTrampolineGoal(const SingleDerivedPath::Built & id, Worker & worker)
+DerivedBuildTraceEntrySubstitutionGoal::DerivedBuildTraceEntrySubstitutionGoal(
+    const SingleDerivedPath::Built & id, Worker & worker)
     : Goal{worker, init()}
     , id{id}
 {
@@ -18,7 +21,7 @@ BuildTraceTrampolineGoal::BuildTraceTrampolineGoal(const SingleDerivedPath::Buil
     trace("created");
 }
 
-Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
+Goal::Co<BuildResult> DerivedBuildTraceEntrySubstitutionGoal::init()
 {
     trace("init");
 
@@ -32,10 +35,12 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
                 // Dynamic derivation case, need to resolve that first.
                 trace("need to resolve dynamic derivation first");
 
-                auto g = worker.makeBuildTraceTrampolineGoal({
-                    outputDeriving.drvPath,
-                    outputDeriving.output,
-                });
+                auto g = worker.makeDerivedBuildTraceEntryGoal(
+                    {
+                        outputDeriving.drvPath,
+                        outputDeriving.output,
+                    },
+                    bmNormal);
 
                 auto nrFailed = co_await await(Goals{upcast_goal(g)});
 
@@ -44,7 +49,8 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
                 if (nrFailed > 0)
                     throw *g->buildResult->tryGetFailure();
 
-                co_return g->outputInfo->outPath;
+                assert(g->outputPath);
+                co_return *g->outputPath;
             },
         },
         id.drvPath->raw());
@@ -128,6 +134,22 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
         /* This should be set if the goal succeeded */
         assert(g->resolvedDrv);
         key.drvPath = g->resolvedDrv->first;
+    }
+
+    /* A derivation that is cheaper to build than to substitute (see
+       `allowSubstitutes`) is not looked up in substituters, only
+       locally. Since this is a property of the derivation, every goal
+       wanting this entry agrees on it, so this goal is still shared. */
+    if (drvOpt
+        && !derivation::optionsFromStructuredAttrs(
+                worker.store, drvOpt->inputs, drvOpt->env, get(drvOpt->structuredAttrs))
+                .substitutesAllowed(worker.settings)) {
+        for (auto * store : {&worker.store, &worker.evalStore})
+            if ((outputInfo = store->queryRealisation(key)))
+                co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
+        throw noEntry(HintFmt(
+            "derivation '%s' does not allow substitutes, and has no local build trace entry",
+            worker.store.printStorePath(id2.drvPath)));
     }
 
     auto g = worker.makeBuildTraceEntrySubstitutionGoal(key);

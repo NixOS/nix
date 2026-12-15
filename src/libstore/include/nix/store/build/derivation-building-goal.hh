@@ -44,85 +44,24 @@ struct DerivationBuildingGoal : public Goal
 
 private:
 
-    /** The path of the derivation. */
+    /**
+     * The path of the derivation.
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
+     */
     const StorePath drvPath;
 
     /**
-     * The derivation to build.
-     */
-    const ref<const BasicDerivation> drv;
-
-    /**
-     * The remainder is state held during the build.
-     */
-
-    const BuildMode buildMode;
-
-    std::unique_ptr<MaintainCount<uint64_t>> mcRunningBuilds;
-
-    struct LocalBuildCapability
-    {
-        LocalStore & localStore;
-        const ExternalBuilder * externalBuilder;
-    };
-
-    /**
      * The states.
-     */
-    using Result = decltype(BuildResult::inner);
-
-    struct NeedsSlot
-    {};
-
-    using LocalBuildOutcome = std::variant<Result, NeedsSlot>;
-
-    Co<BuildResult> init();
-    /**
-     * Obtain the inputs of the derivation, returning how many could not
-     * be obtained.
-     */
-    Co<size_t> realiseInputs();
-    Co<Result> tryToBuild(BuildTimings & timings);
-    Co<Result> buildWithHook(
-        BuildTimings & timings,
-        const StorePathSet & inputPaths,
-        std::map<std::string, InitialOutput> & initialOutputs,
-        PathLocks outputLocks);
-    Co<LocalBuildOutcome> buildLocally(
-        BuildTimings & timings,
-        LocalBuildCapability localBuildCap,
-        const StorePathSet & inputPaths,
-        std::map<std::string, InitialOutput> & initialOutputs,
-        const DerivationOptions<StorePath> & drvOptions,
-        PathLocks outputLocks,
-        std::optional<AsyncSemaphore::Handle> & buildSlot);
-
-    /**
-     * Is the build hook willing to perform the build?
      *
-     * @param canBuildLocally Whether we could start a local build right
-     * now, which the hook uses to decide whether to postpone.
+     * @param drv The derivation to build.
+     *
+     * @param mcExpectedBuilds Counts this build among the expected builds
+     * until it finishes.
      */
-    HookReply tryBuildHook(const DerivationOptions<StorePath> & drvOptions, bool canBuildLocally);
-
-    BuildError logLimitExceeded();
-
-    /**
-     * Wrappers around the corresponding Store methods that first consult the
-     * derivation.  This is currently needed because when there is no drv file
-     * there also is no DB entry.
-     */
-    std::map<std::string, std::optional<StorePath>> queryPartialDerivationOutputMap();
-
-    /**
-     * Update 'initialOutputs' to determine the current status of the
-     * outputs of the derivation. Also returns a Boolean denoting
-     * whether all outputs are valid and non-corrupt, and a
-     * 'SingleDrvOutputs' structure containing the valid outputs.
-     */
-    std::pair<bool, SingleDrvOutputs> checkPathValidity(std::map<std::string, InitialOutput> & initialOutputs);
-
-    BuildError fixupBuilderFailureErrorMessage(BuilderFailureError msg, BuildLog & buildLog);
+    Co<BuildResult> init(
+        ref<const BasicDerivation> drv, BuildMode buildMode, std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds);
 };
 
 } // namespace nix

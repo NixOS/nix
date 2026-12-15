@@ -122,8 +122,8 @@ struct DerivationResolutionGoal;
 struct DerivationBuildingGoal;
 class StoreObjectSubstitutionGoal;
 class BuildTraceEntrySubstitutionGoal;
-class BuildTraceTrampolineGoal;
-class DerivedOutputGoal;
+class DerivedBuildTraceEntrySubstitutionGoal;
+class DerivedBuildTraceEntryGoal;
 
 /**
  * Workaround for not being able to declare a something like
@@ -140,12 +140,21 @@ class DerivedOutputGoal;
 GoalPtr upcast_goal(std::shared_ptr<StoreObjectSubstitutionGoal> subGoal);
 GoalPtr upcast_goal(std::shared_ptr<BuildTraceEntrySubstitutionGoal> subGoal);
 GoalPtr upcast_goal(std::shared_ptr<DerivationGoal> subGoal);
-GoalPtr upcast_goal(std::shared_ptr<BuildTraceTrampolineGoal> subGoal);
-GoalPtr upcast_goal(std::shared_ptr<DerivedOutputGoal> subGoal);
+GoalPtr upcast_goal(std::shared_ptr<DerivedBuildTraceEntrySubstitutionGoal> subGoal);
+GoalPtr upcast_goal(std::shared_ptr<DerivedBuildTraceEntryGoal> subGoal);
 
 #ifndef _WIN32 // TODO Enable building on Windows
 /* Forward definition. */
 struct HookInstance;
+
+/**
+ * Destroys a `HookInstance`, which is only a complete type where the
+ * build hook is talked to.
+ */
+struct HookInstanceDeleter
+{
+    void operator()(HookInstance * hook) const;
+};
 #endif
 
 /**
@@ -223,12 +232,23 @@ private:
     DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<DerivationTrampolineGoal>>> derivationTrampolineGoals;
 
     std::map<StorePath, std::map<OutputName, std::weak_ptr<DerivationGoal>>> derivationGoals;
-    std::map<StorePath, std::weak_ptr<DerivationResolutionGoal>> derivationResolutionGoals;
+    /**
+     * Unlike the other goals, kept once they have finished, for as long as
+     * the worker lives: resolving a derivation may build some of its
+     * inputs (impure ones, or ones not in the build trace), so it should
+     * happen once, both for looking up the derivation's outputs and for
+     * building it.
+     */
+    std::map<StorePath, std::shared_ptr<DerivationResolutionGoal>> derivationResolutionGoals;
     std::map<StorePath, std::weak_ptr<DerivationBuildingGoal>> derivationBuildingGoals;
     std::map<StorePath, std::weak_ptr<StoreObjectSubstitutionGoal>> storeObjectSubstitutionGoals;
     std::map<DrvOutput, std::weak_ptr<BuildTraceEntrySubstitutionGoal>> buildTraceEntrySubstitutionGoals;
-    DerivedPathMap<std::weak_ptr<BuildTraceTrampolineGoal>> buildTraceTrampolineGoals;
-    DerivedPathMap<std::weak_ptr<DerivedOutputGoal>> derivedOutputGoals;
+    /**
+     * Unlike the other goals, these stay here once finished, for as long
+     * as anyone holds them, so that a lookup held on to is not done again.
+     */
+    DerivedPathMap<std::weak_ptr<DerivedBuildTraceEntrySubstitutionGoal>> derivedBuildTraceEntrySubstitutionGoals;
+    DerivedPathMap<std::weak_ptr<DerivedBuildTraceEntryGoal>> derivedBuildTraceEntryGoals;
 
     /**
      * Cache for pathContentsGood().
@@ -272,7 +292,7 @@ public:
     fun<const std::list<ref<Store>> &()> getSubstituters;
 
 #ifndef _WIN32 // TODO Enable building on Windows
-    std::unique_ptr<HookInstance> hook;
+    std::unique_ptr<HookInstance, HookInstanceDeleter> hook;
 #endif
 
     uint64_t expectedBuilds = 0;
@@ -310,12 +330,7 @@ public:
         const StorePath & drvPath, const OutputsSpec & wantedOutputs, const Derivation & drv, BuildMode buildMode);
 
     std::shared_ptr<DerivationGoal> makeDerivationGoal(
-        const StorePath & drvPath,
-        ref<const Derivation> drv,
-        const OutputName & wantedOutput,
-        BuildMode buildMode,
-        bool storeDerivation,
-        std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
+        const StorePath & drvPath, ref<const Derivation> drv, const OutputName & wantedOutput, BuildMode buildMode);
 
     /**
      * @ref DerivationResolutionGoal "derivation resolution goal"
@@ -337,14 +352,16 @@ public:
     std::shared_ptr<BuildTraceEntrySubstitutionGoal> makeBuildTraceEntrySubstitutionGoal(const DrvOutput & id);
 
     /**
-     * @ref BuildTraceTrampolineGoal "build trace trampoline goal"
+     * @ref DerivedBuildTraceEntrySubstitutionGoal "derived build trace entry substitution goal"
      */
-    std::shared_ptr<BuildTraceTrampolineGoal> makeBuildTraceTrampolineGoal(const SingleDerivedPath::Built & id);
+    std::shared_ptr<DerivedBuildTraceEntrySubstitutionGoal>
+    makeDerivedBuildTraceEntrySubstitutionGoal(const SingleDerivedPath::Built & id);
 
     /**
-     * @ref DerivedOutputGoal "derived output goal"
+     * @ref DerivedBuildTraceEntryGoal "derived build trace entry goal"
      */
-    std::shared_ptr<DerivedOutputGoal> makeDerivedOutputGoal(const SingleDerivedPath::Built & id, BuildMode buildMode);
+    std::shared_ptr<DerivedBuildTraceEntryGoal>
+    makeDerivedBuildTraceEntryGoal(const SingleDerivedPath::Built & id, BuildMode buildMode);
 
     /**
      * Make a goal corresponding to the `DerivedPath`.

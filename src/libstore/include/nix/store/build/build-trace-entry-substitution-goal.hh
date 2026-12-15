@@ -13,15 +13,13 @@ class Worker;
  * Try to obtain build trace key-value pairs for a concrete derivation output.
  *
  * This goal takes a concrete `DrvOutput` (StorePath + output name) and queries
- * substituters for the realisation. For nested/dynamic derivations, use
- * `BuildTraceTrampolineGoal` which resolves the path first.
+ * substituters for the realisation. For nested/dynamic derivations, see
+ * `DerivedBuildTraceEntrySubstitutionGoal`, which gets the derivation first.
  *
  * If the output store object itself should also be substituted, that is
  * the responsibility of the caller to do so.
  *
- * It never falls back on building the output: `DerivationGoal` looks
- * up its own outputs with this goal before building them, so building
- * here would cause a cycle.
+ * It never falls back on building the output.
  */
 class BuildTraceEntrySubstitutionGoal : public Goal
 {
@@ -31,6 +29,9 @@ class BuildTraceEntrySubstitutionGoal : public Goal
 
     /**
      * The concrete derivation output we're trying to find.
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
      */
     DrvOutput id;
 

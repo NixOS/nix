@@ -34,92 +34,38 @@ struct DerivationGoal : public Goal
 {
     void anchor() override;
 
-    /** The path of the derivation. */
+    /**
+     * The path of the derivation.
+     *
+     * Together with `wantedOutput`, also the key by which the `Worker`
+     * finds this goal in its goal maps (see `Worker::removeGoal`).
+     */
     StorePath drvPath;
 
     /**
      * The specific outputs that we need to build.
+     *
+     * Together with `drvPath`, also the key by which the `Worker` finds
+     * this goal in its goal maps (see `Worker::removeGoal`).
      */
     OutputName wantedOutput;
 
-    /**
-     * @param storeDerivation See `DerivationBuildingGoal`. This is just passed along.
-     *
-     * @param inputOrigins For a resolved derivation, the deriving paths
-     * its input store paths came from (see
-     * `DerivationResolutionGoal::inputOrigins`), so that inputs which
-     * cannot be substituted can be built instead.
-     */
     DerivationGoal(
         const StorePath & drvPath,
         ref<const Derivation> drv,
         const OutputName & wantedOutput,
         Worker & worker,
-        BuildMode buildMode,
-        bool storeDerivation,
-        std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
+        BuildMode buildMode);
     ~DerivationGoal() = default;
 
 private:
 
     /**
-     * The derivation stored at drvPath.
-     */
-    ref<const Derivation> drv;
-
-    const BuildMode buildMode;
-
-    /**
-     * The remainder is state held during the build.
-     */
-
-    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds;
-
-    /**
      * The states.
+     *
+     * @param drv The derivation stored at `drvPath`.
      */
-    Co<BuildResult> init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
-
-    /**
-     * Return `std::nullopt` if the output is unknown, e.g. un unbuilt
-     * floating content-addressing derivation. Otherwise, returns a pair
-     * of a `Realisation`, containing among other things the store path
-     * of the wanted output, and a `PathStatus` with the
-     * current status of that output.
-     */
-    std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkPathValidity();
-
-    /**
-     * Aborts if any output is not valid or corrupt, and otherwise
-     * returns a 'Realisation' for the wanted output.
-     */
-    UnkeyedRealisation assertPathValidity();
-
-    Co<BuildResult> repairClosure();
-
-    /**
-     * Finish with the given outcome. `statsFrom` is the result whose
-     * statistics of the build (e.g. its start time and CPU time)
-     * to keep, if any.
-     */
-    BuildResult
-    success(BuildResult::Success::Status status, UnkeyedRealisation builtOutput, BuildResult statsFrom = {});
-
-    /**
-     * Account for having failed with @p ex, without finishing yet:
-     * for when the failure is still to be returned, along with more of
-     * a `BuildResult`.
-     */
-    void noteFailure(const BuildError & ex);
-
-    /**
-     * Finish by failing with @p ex.
-     */
-    [[noreturn]] void fail(BuildError ex)
-    {
-        noteFailure(ex);
-        throw std::move(ex);
-    }
+    Co<BuildResult> init(ref<const Derivation> drv, BuildMode buildMode);
 };
 
 } // namespace nix

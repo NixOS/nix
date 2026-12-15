@@ -21,9 +21,9 @@ Goal::Co<BuildResult> BuildTraceEntrySubstitutionGoal::init()
     trace("init");
 
     /* If the derivation already exists, we’re done */
-    if ((outputInfo = worker.store.queryRealisation(id))) {
-        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
-    }
+    for (auto * store : {&worker.store, &worker.evalStore})
+        if ((outputInfo = store->queryRealisation(id)))
+            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
 
     auto search = co_await findFromSubstituters<std::shared_ptr<const UnkeyedRealisation>>(
         worker, worker.getSubstituters(), [&](ref<Store> sub) -> Co<std::shared_ptr<const UnkeyedRealisation>> {
