@@ -11,12 +11,6 @@
 #include "nix/store/common-protocol-impl.hh" // Don't remove is actually needed
 #include "nix/store/outputs-query.hh"
 
-#include <sys/types.h>
-#include <fcntl.h>
-#include <unistd.h>
-
-#include <nlohmann/json.hpp>
-
 namespace nix {
 
 void DerivationGoal::anchor() {}
