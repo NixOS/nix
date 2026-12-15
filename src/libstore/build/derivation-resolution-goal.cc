@@ -34,6 +34,32 @@ using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<
 static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGoals(
     Worker & worker, const StorePath & drvPath, const Derivation & drv, const ResolutionInputGoals & inputGoals)
 {
+    /* A derivation that does not need resolving (see `shouldResolve`)
+       is built as it is, only with the outputs of its input derivations
+       as input sources, rather than as a derivation of its own. In
+       particular, it keeps its output paths, which resolving it would
+       compute anew. */
+    if (!shouldResolve(drv))
+        return std::make_unique<std::pair<StorePath, BasicDerivation>>(
+            drvPath, drv.mapInputs([&](const std::set<SingleDerivedPath> & inputs) {
+                StorePathSet srcs;
+                for (auto & input : inputs)
+                    std::visit(
+                        overloaded{
+                            [&](const SingleDerivedPath::Opaque & op) { srcs.insert(op.path); },
+                            [&](const SingleDerivedPath::Built & built) {
+                                /* Every input goal succeeded (see `init`), and a
+                                   `DerivedOutputGoal` that succeeds always knows its
+                                   output path. */
+                                auto mGoal = get(inputGoals, built);
+                                assert(mGoal && (*mGoal)->outputPath);
+                                srcs.insert(*(*mGoal)->outputPath);
+                            },
+                        },
+                        input.raw());
+                return srcs;
+            }));
+
     experimentalFeatureSettings.require(Xp::CaDerivations);
 
     /* We are be able to resolve this derivation based on the

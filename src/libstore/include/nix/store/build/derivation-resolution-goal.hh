@@ -19,9 +19,11 @@ class DerivedOutputGoal;
  *
  * Conceptually, we resolve all derivations. For input-addressed
  * derivations (that don't transtively depend on content-addressed
- * derivations), however, we don't actually use the resolved derivation,
- * because the output paths would appear invalid (if we tried to verify
- * them), since they are computed from the original, unresolved inputs.
+ * derivations), however, the resolved derivation is not a derivation of
+ * its own, but keeps the path of the original, which is built with its
+ * inputs resolved. As a derivation of its own, its output paths would
+ * appear invalid (if we tried to verify them), since they are computed
+ * from the original, unresolved inputs.
  *
  * That said, if we ever made the new flavor of input-addressing as described
  * in issue #9259, then the input-addressing would be based on the resolved
@@ -44,8 +46,9 @@ struct DerivationResolutionGoal : public Goal
         const StorePath & drvPath, ref<const Derivation> drv, Worker & worker, BuildMode buildMode);
 
     /**
-     * If the derivation needed to be resolved, this is resulting
-     * resolved derivations and its path.
+     * The resolved derivation and its path, once the goal succeeds. A
+     * derivation that does not need resolving (see `shouldResolve`)
+     * keeps its own path.
      */
     std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolvedDrv;
 

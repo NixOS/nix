@@ -70,15 +70,23 @@ static Goal::Co<std::optional<UnkeyedRealisation>> substitute(
     BuildMode buildMode);
 
 /**
- * Build `drv` by way of the derivation it resolves to, which a
- * `DerivationGoal` of its own builds (or substitutes). Returns the
- * result of that as one for the wanted output of `drv`, keeping the
- * statistics of the build.
+ * Resolve `drv`: find out the store paths of the outputs of its input
+ * derivations, building them if need be (see `DerivedOutputGoal`).
+ */
+static Goal::Co<std::shared_ptr<DerivationResolutionGoal>>
+resolve(Goal & goal, const StorePath & drvPath, const ref<const Derivation> & drv, BuildMode buildMode);
+
+/**
+ * Build the derivation `drv` resolves to, `drvResolved` at
+ * `pathResolved`, which a `DerivationGoal` of its own builds (or
+ * substitutes). Returns the result of that as one for the wanted output
+ * of `drv`, keeping the statistics of the build.
  */
 static Goal::Co<BuildResult> buildResolved(
     Goal & goal,
-    const StorePath & drvPath,
-    const ref<const Derivation> & drv,
+    const StorePath & pathResolved,
+    const BasicDerivation & drvResolved,
+    const std::map<StorePath, SingleDerivedPath::Built> & inputOrigins,
     const OutputName & wantedOutput,
     BuildMode buildMode);
 
@@ -162,48 +170,22 @@ Goal::Co<BuildResult> DerivationGoal::init(
         }
     }
 
+    /* Find out the store paths of our inputs. */
+    auto resolution = co_await resolve(*this, drvPath, drv, buildMode);
+    auto & [pathResolved, drvResolved] = *resolution->resolvedDrv;
+    /* Where they come from, for obtaining them below if need be. */
+    for (auto & [path, origin] : resolution->inputOrigins)
+        inputOrigins.insert_or_assign(path, origin);
+
     if (shouldResolve(*drv))
-        co_return co_await buildResolved(*this, drvPath, drv, wantedOutput, buildMode);
+        co_return co_await buildResolved(
+            *this, pathResolved, drvResolved, resolution->inputOrigins, wantedOutput, buildMode);
 
     /* Give up on substitution for the output we want, actually build this derivation */
 
-    /* Project down to the `BasicDerivation` the builder consumes,
-       adding the outputs of the input derivations to the input
-       sources. */
-    auto resolvedDrv = make_ref<const BasicDerivation>(drv->mapInputs([&](const std::set<SingleDerivedPath> & inputs) {
-        StorePathSet srcs;
-        for (auto & input : inputs)
-            std::visit(
-                overloaded{
-                    [&](const SingleDerivedPath::Opaque & op) { srcs.insert(op.path); },
-                    [&](const SingleDerivedPath::Built & built) {
-                        auto depDrvPath = std::visit(
-                            overloaded{
-                                [&](const SingleDerivedPath::Opaque & op) { return op.path; },
-                                [&](const SingleDerivedPath::Built &) -> StorePath { std::abort(); }},
-                            built.drvPath->raw());
-                        auto outMap = [&] {
-                            for (auto * drvStore : {&worker.evalStore, &worker.store})
-                                if (drvStore->isValidPath(depDrvPath))
-                                    return worker.store.queryDerivationOutputMap(depDrvPath, drvStore);
-                            assert(false);
-                        }();
-                        auto outMapPath = outMap.find(built.output);
-                        if (outMapPath == outMap.end()) {
-                            throw Error(
-                                "derivation '%s' requires non-existent output '%s' from input derivation '%s'",
-                                worker.store.printStorePath(drvPath),
-                                built.output,
-                                worker.store.printStorePath(depDrvPath));
-                        }
-                        srcs.insert(outMapPath->second);
-                        /* Where it comes from, for obtaining it below if
-                           need be. */
-                        inputOrigins.insert_or_assign(outMapPath->second, built);
-                    }},
-                input.raw());
-        return srcs;
-    }));
+    /* The `BasicDerivation` the builder consumes, with the outputs of
+       the input derivations added to the input sources. */
+    auto resolvedDrv = make_ref<const BasicDerivation>(drvResolved);
 
     /* We are going to build, so now we need the contents of our inputs.
        Resolving only needed their paths, which may have come from the
@@ -430,12 +412,8 @@ static Goal::Co<std::optional<UnkeyedRealisation>> substitute(
     co_return realisation;
 }
 
-static Goal::Co<BuildResult> buildResolved(
-    Goal & goal,
-    const StorePath & drvPath,
-    const ref<const Derivation> & drv,
-    const OutputName & wantedOutput,
-    BuildMode buildMode)
+static Goal::Co<std::shared_ptr<DerivationResolutionGoal>>
+resolve(Goal & goal, const StorePath & drvPath, const ref<const Derivation> & drv, BuildMode buildMode)
 {
     auto & worker = goal.worker;
 
@@ -449,7 +427,18 @@ static Goal::Co<BuildResult> buildResolved(
     }
 
     assert(resolutionGoal->resolvedDrv);
-    auto & [pathResolved, drvResolved] = *resolutionGoal->resolvedDrv;
+    co_return resolutionGoal;
+}
+
+static Goal::Co<BuildResult> buildResolved(
+    Goal & goal,
+    const StorePath & pathResolved,
+    const BasicDerivation & drvResolved,
+    const std::map<StorePath, SingleDerivedPath::Built> & inputOrigins,
+    const OutputName & wantedOutput,
+    BuildMode buildMode)
+{
+    auto & worker = goal.worker;
 
     auto resolvedDrvGoal = worker.makeDerivationGoal(
         pathResolved,
@@ -457,7 +446,7 @@ static Goal::Co<BuildResult> buildResolved(
         wantedOutput,
         buildMode,
         /*storeDerivation=*/true,
-        resolutionGoal->inputOrigins);
+        inputOrigins);
 
     co_await goal.await({resolvedDrvGoal});
 
