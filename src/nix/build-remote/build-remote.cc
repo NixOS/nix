@@ -414,7 +414,7 @@ static int main_build_remote(int argc, char ** argv)
                         auto i = success.builtOutputs.find(outputName);
                         assert(i != success.builtOutputs.end());
                         auto & newRealisation = i->second;
-                        missingRealisations.insert({newRealisation, thisOutputId});
+                        missingRealisations.insert({.id = thisOutputId, .value = newRealisation});
                         missingPaths.insert(newRealisation.outPath);
                     }
                 }

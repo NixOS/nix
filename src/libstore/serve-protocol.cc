@@ -249,15 +249,15 @@ Realisation ServeProto::Serialise<Realisation>::read(const StoreDirConfig & stor
     auto unkeyed = ServeProto::Serialise<UnkeyedRealisation>::read(store, conn);
 
     return Realisation{
-        std::move(unkeyed),
-        std::move(id),
+        .id = std::move(id),
+        .value = std::move(unkeyed),
     };
 }
 
 void ServeProto::Serialise<Realisation>::write(const StoreDirConfig & store, WriteConn conn, const Realisation & info)
 {
     ServeProto::write(store, conn, info.id);
-    ServeProto::write(store, conn, static_cast<const UnkeyedRealisation &>(info));
+    ServeProto::write(store, conn, info.value);
 }
 
 } // namespace nix

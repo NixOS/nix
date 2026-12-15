@@ -39,13 +39,13 @@ const SecretKey testSecretKey{
     "test-key:tU7tTvLcScf8pmz/eTV0BEtLmRsPpZfKaRcd0nCN+pysBZPHSeg61/u2oc7mIOewfuAY1V1BiX32homTaDJ2Jw=="};
 
 Realisation simple{
-    unkeyedSimple,
-    testDrvOutput,
+    .id = testDrvOutput,
+    .value = unkeyedSimple,
 };
 
 Realisation withSignature{
-    unkeyedWithSignature,
-    testDrvOutput,
+    .id = testDrvOutput,
+    .value = unkeyedWithSignature,
 };
 
 /* ----------------------------------------------------------------------------
@@ -156,7 +156,7 @@ TEST_P(RealisationSigningTest, fingerprint)
 {
     const auto & [name, realisation] = GetParam();
     writeTest(std::string{name} + "-fingerprint.txt", [&]() -> std::string {
-        return realisation.fingerprint(realisation.id);
+        return realisation.value.fingerprint(realisation.id);
     });
 }
 
@@ -166,7 +166,7 @@ TEST_P(RealisationSigningTest, sign)
 
     LocalSigner signer(SecretKey{testSecretKey});
 
-    auto sig = realisation.sign(realisation.id, signer);
+    auto sig = realisation.value.sign(realisation.id, signer);
 
     nix::writeJsonTest(*this, std::string{name} + "-sig", sig);
 }
@@ -181,7 +181,7 @@ TEST_P(RealisationSigningTest, verify)
 
     readTest(std::string{name} + "-sig.json", [&](const auto & encoded) {
         Signature sig = json::parse(encoded);
-        ASSERT_TRUE(realisation.checkSignature(realisation.id, publicKeys, sig));
+        ASSERT_TRUE(realisation.value.checkSignature(realisation.id, publicKeys, sig));
     });
 }
 
@@ -194,7 +194,7 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
     PublicKeys publicKeys;
     publicKeys.insert_or_assign(wrongPublicKey.name, wrongPublicKey);
 
-    auto r = static_cast<const UnkeyedRealisation &>(realisation);
+    auto r = realisation.value;
     LocalSigner signer(SecretKey{testSecretKey});
     r.sign(realisation.id, signer);
 
@@ -209,7 +209,7 @@ TEST_P(RealisationSigningTest, verify_rejects_tampered_outpath)
     PublicKeys publicKeys;
     publicKeys.insert_or_assign(publicKey.name, publicKey);
 
-    auto r = static_cast<const UnkeyedRealisation &>(realisation);
+    auto r = realisation.value;
     LocalSigner signer(SecretKey{testSecretKey});
     r.sign(realisation.id, signer);
 
@@ -223,7 +223,7 @@ TEST_P(RealisationSigningTest, signatures_stripped_from_fingerprint)
 {
     const auto & [name, realisation] = GetParam();
 
-    auto fp = realisation.fingerprint(realisation.id);
+    auto fp = realisation.value.fingerprint(realisation.id);
     auto parsed = json::parse(fp);
     auto obj = getObject(parsed);
     auto * value = optionalValueAt(obj, "value");

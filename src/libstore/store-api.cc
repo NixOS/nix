@@ -694,7 +694,10 @@ void Store::queryRealisation(
             switch (cacheOutcome) {
             case NarInfoDiskCache::oValid:
                 debug("Returning a cached realisation for %s", id.to_string());
-                callback(maybeCachedRealisation);
+                callback(
+                    maybeCachedRealisation ? std::shared_ptr<const UnkeyedRealisation>(
+                                                 maybeCachedRealisation, &maybeCachedRealisation->value)
+                                           : nullptr);
                 return;
             case NarInfoDiskCache::oInvalid:
                 debug("Returning a cached missing realisation for %s", id.to_string());
@@ -717,7 +720,8 @@ void Store::queryRealisation(
                                      if (diskCache) {
                                          if (info)
                                              diskCache->upsertRealisation(
-                                                 config.getReference().render(/*FIXME withParams=*/false), {*info, id});
+                                                 config.getReference().render(/*FIXME withParams=*/false),
+                                                 {.id = id, .value = *info});
                                          else
                                              diskCache->upsertAbsentRealisation(
                                                  config.getReference().render(/*FIXME withParams=*/false), id);
@@ -1317,7 +1321,7 @@ void Store::signRealisation(Realisation & realisation)
     for (auto & secretKeyFile : secretKeyFiles.get()) {
         SecretKey secretKey(readFile(secretKeyFile));
         LocalSigner signer(std::move(secretKey));
-        realisation.sign(realisation.id, signer);
+        realisation.value.sign(realisation.id, signer);
     }
 }
 

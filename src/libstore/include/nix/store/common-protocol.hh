@@ -13,8 +13,15 @@ struct Source;
 // items being serialized
 class StorePath;
 struct ContentAddress;
-struct DrvOutput;
-struct Realisation;
+
+namespace build_trace {
+struct Key;
+struct Entry;
+} // namespace build_trace
+
+using DrvOutput = build_trace::Key;
+using Realisation = build_trace::Entry;
+
 struct Signature;
 enum struct BuildResultSuccessStatus : uint8_t;
 enum struct BuildResultFailureStatus : uint8_t;

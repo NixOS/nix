@@ -1541,10 +1541,11 @@ DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> &
                 // without the `ca-derivations` experimental flag).
                 worker.store.registerDrvOutput(
                     Realisation{
-                        {
-                            .outPath = info.known->path,
-                        },
-                        drvOutput,
+                        .id = drvOutput,
+                        .value =
+                            {
+                                .outPath = info.known->path,
+                            },
                     },
                     NoCheckSigs);
             }
@@ -1552,11 +1553,8 @@ DerivationBuildingGoal::checkPathValidity(std::map<std::string, InitialOutput> &
         if (info.known && info.known->isValid())
             validOutputs.emplace(
                 i.first,
-                Realisation{
-                    {
-                        .outPath = info.known->path,
-                    },
-                    drvOutput,
+                UnkeyedRealisation{
+                    .outPath = info.known->path,
                 });
     }
 

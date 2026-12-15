@@ -114,7 +114,7 @@ RealisedPath::Set BuiltPath::toRealisedPaths(Store & store) const
                         store, p.drvPath->outPath(), outputName, nullptr, [&](const DrvOutput & drvOutput) {
                             auto realisation = store.queryRealisation(drvOutput);
                             if (realisation)
-                                res.insert(Realisation{*realisation, drvOutput});
+                                res.insert(Realisation{.id = drvOutput, .value = *realisation});
                             return realisation;
                         });
                     res.insert(outputPath);

@@ -31,10 +31,17 @@ MakeError(Unsupported, Error);
 
 MakeError(InvalidStoreReference, Error);
 
-struct UnkeyedRealisation;
-struct Realisation;
+namespace build_trace {
+struct Key;
+struct Value;
+struct Entry;
+} // namespace build_trace
+
+using DrvOutput = build_trace::Key;
+using UnkeyedRealisation = build_trace::Value;
+using Realisation = build_trace::Entry;
+
 struct RealisedPath;
-struct DrvOutput;
 
 namespace derivation {
 template<typename Inputs, typename Out>
