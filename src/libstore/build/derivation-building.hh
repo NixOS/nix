@@ -120,7 +120,7 @@ HookReply tryBuildHook(
  * registered.
  */
 std::map<std::string, InitialOutput>
-checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode);
+outputStatuses(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode);
 
 /**
  * Whether all of `outputs` are valid, and non-corrupt if repairing.
