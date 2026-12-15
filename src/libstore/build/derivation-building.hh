@@ -141,7 +141,7 @@ std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
  * The current status of every output of `drv`; see `checkOutput`.
  */
 std::map<std::string, InitialOutput>
-checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode);
+outputStatuses(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode);
 
 /**
  * Whether all of `outputs` are valid, and non-corrupt if repairing.
