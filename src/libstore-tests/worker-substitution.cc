@@ -100,7 +100,8 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     ASSERT_TRUE(dummyStore->isValidPath(pathInSubstituter));
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
@@ -173,7 +174,8 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
     ASSERT_TRUE(dummyStore->isValidPath(mainPath));
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
@@ -263,7 +265,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
     ASSERT_EQ(realisation->outPath, outputPath);
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 /**
@@ -441,7 +444,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
     ASSERT_FALSE(dummyStore->isValidPath(depOutputPath));
 
     // Verify the goal succeeded
-    ASSERT_EQ(upcast_goal(goal)->exitCode, Goal::ecSuccess);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult);
+    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
 }
 
 } // namespace nix

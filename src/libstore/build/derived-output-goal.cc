@@ -43,9 +43,6 @@ Goal::Co<BuildResult> DerivedOutputGoal::init()
     } else
         trace("no realisation found, falling back to building");
 
-    /* Reset the counter since we are starting a fresh build attempt. */
-    nrFailed = 0;
-
     /* No realisation found. Fall back to building via DerivationGoal.
        We use makeGoal which will create a DerivationTrampolineGoal,
        which handles getting the derivation and building it. */
@@ -60,7 +57,7 @@ Goal::Co<BuildResult> DerivedOutputGoal::init()
     /* Extract the output path from the build result, and make the result
        ours, so that any failure info (e.g. hash mismatch errors) is
        available for logging when we finish. */
-    auto result = buildGoal->buildResult;
+    auto result = *buildGoal->buildResult;
     if (auto * successP = result.tryGetSuccess()) {
         if (auto * realisation = get(successP->builtOutputs, id.output)) {
             outputPath = realisation->outPath;

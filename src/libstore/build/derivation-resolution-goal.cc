@@ -79,6 +79,7 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
     const Derivation & drv = *drvRef;
 
     ResolutionInputGoals inputGoals;
+    size_t nrFailed;
     {
         Goals waitees;
 
@@ -96,13 +97,13 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
                 input.raw());
         }
 
-        co_await await(std::move(waitees));
+        nrFailed = co_await await(std::move(waitees));
 
         trace("all inputs realised");
     }
 
     if (nrFailed != 0) {
-        co_return BuildResult{.inner = dependenciesFailed(worker.store, drvPath, drv, nrFailed)};
+        throw dependenciesFailed(worker.store, drvPath, drv, nrFailed);
     }
 
     for (auto & [input, goal] : inputGoals)

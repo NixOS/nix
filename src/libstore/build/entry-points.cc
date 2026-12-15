@@ -51,15 +51,15 @@ void Worker::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMo
     run(goals);
 
     StringSet failed;
-    BuildResult::Failure * failure = nullptr;
+    std::optional<BuildResult::Failure> failure;
     for (auto & i : goals) {
-        if (auto * f = i->buildResult.tryGetFailure()) {
+        if (auto * f = i->buildResult ? i->buildResult->tryGetFailure() : nullptr) {
             if (failure)
                 logError(f->info());
             else
-                failure = f;
+                failure = *f;
         }
-        if (i->exitCode != Goal::ecSuccess) {
+        if (!i->buildResult || i->buildResult->tryGetFailure()) {
             if (auto i2 = dynamic_cast<DerivationTrampolineGoal *>(i.get()))
                 failed.insert(i2->drvReq->to_string(store));
             else if (auto i2 = dynamic_cast<PathSubstitutionGoal *>(i.get()))
@@ -69,7 +69,7 @@ void Worker::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMo
 
     if (failed.size() == 1 && failure) {
         failure->withExitStatus(exitStatusFlags.failingExitStatus());
-        throw *failure;
+        throw BuildError(std::move(*failure));
     } else if (!failed.empty()) {
         auto exitStatus = exitStatusFlags.failingExitStatus();
         if (failure)
@@ -95,14 +95,13 @@ std::vector<KeyedBuildResult> Worker::buildPathsWithResults(const std::vector<De
     results.reserve(state.size());
 
     for (auto & [req, goalPtr] : state) {
-        /* Goals that were never started or were cancelled have no exit
-           code and a default buildResult with empty errorMsg. Skip them
-           to avoid reporting spurious failures with empty messages. */
-        if (!goalPtr->exitCode)
+        /* Goals that were never started or were cancelled have not
+           finished, so have no result to report. Skip them. */
+        if (!goalPtr->buildResult)
             continue;
         results.emplace_back(
             KeyedBuildResult{
-                goalPtr->buildResult,
+                *goalPtr->buildResult,
                 /* .path = */ req,
             });
     }
@@ -116,7 +115,8 @@ BuildResult Worker::buildDerivation(const StorePath & drvPath, const BasicDeriva
 
     try {
         run(Goals{goal});
-        return goal->buildResult;
+        assert(goal->buildResult);
+        return *goal->buildResult;
     } catch (Error & e) {
         return BuildResult{
             .inner = BuildResult::Failure{{
@@ -137,9 +137,10 @@ void Worker::ensurePath(const StorePath & path)
 
     run(goals);
 
-    if (goal->exitCode != Goal::ecSuccess) {
+    if (!goal->buildResult || goal->buildResult->tryGetFailure()) {
         auto exitStatus = exitStatusFlags.failingExitStatus();
-        goal->buildResult.tryThrowBuildError(exitStatus);
+        if (goal->buildResult)
+            goal->buildResult->tryThrowBuildError(exitStatus);
         throw Error(exitStatus, "path '%s' does not exist and cannot be created", store.printStorePath(path));
     }
 }
@@ -151,7 +152,7 @@ void Worker::repairPath(const StorePath & path)
 
     run(goals);
 
-    if (goal->exitCode != Goal::ecSuccess) {
+    if (!goal->buildResult || goal->buildResult->tryGetFailure()) {
         /* Since substituting the path didn't work, if we have a valid
            deriver, then rebuild the deriver. */
         auto info = store.queryPathInfo(path);

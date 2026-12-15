@@ -62,21 +62,19 @@ Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
         worker.updateProgress();
     }
 
-    co_return BuildResult{
-        .inner =
-            search.someFailed
-                ? BuildResult::Failure{{
-                      .status = BuildResult::Failure::TransientFailure,
-                      .msg = HintFmt(
-                          "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
-                          id.render(worker.store)),
-                  }}
-                : BuildResult::Failure{{
-                      .status = BuildResult::Failure::NoSubstituters,
-                      .msg = HintFmt(
-                          "derivation output '%s' is required, but there is no substituter that can provide it",
-                          id.render(worker.store)),
-                  }}};
+    throw search.someFailed
+        ? BuildResult::Failure{{
+              .status = BuildResult::Failure::TransientFailure,
+              .msg = HintFmt(
+                  "some substituters failed to provide derivation output '%s' (usually happens due to networking issues)",
+                  id.render(worker.store)),
+          }}
+        : BuildResult::Failure{{
+              .status = BuildResult::Failure::NoSubstituters,
+              .msg = HintFmt(
+                  "derivation output '%s' is required, but there is no substituter that can provide it",
+                  id.render(worker.store)),
+          }};
 }
 
 std::string DrvOutputSubstitutionGoal::key()

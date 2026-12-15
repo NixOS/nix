@@ -48,7 +48,9 @@ INSTANTIATE_TEST_SUITE_P(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = false, // Note: This field is separate from the status
                 }}},
-                .timesBuilt = 1,
+                .timings{
+                    .timesBuilt = 1,
+                },
             },
         },
         std::pair{
@@ -59,9 +61,11 @@ INSTANTIATE_TEST_SUITE_P(
                     .msg = HintFmt("no idea why"),
                     .isNonDeterministic = false,
                 }}},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                },
             },
         },
         std::pair{
@@ -84,11 +88,13 @@ INSTANTIATE_TEST_SUITE_P(
                         },
                     },
                 }},
-                .timesBuilt = 3,
-                .startTime = 30,
-                .stopTime = 50,
-                .cpuUser = std::chrono::seconds(500),
-                .cpuSystem = std::chrono::seconds(604),
+                .timings{
+                    .timesBuilt = 3,
+                    .startTime = 30,
+                    .stopTime = 50,
+                    .cpuUser = std::chrono::seconds(500),
+                    .cpuSystem = std::chrono::seconds(604),
+                },
             },
         }));
 

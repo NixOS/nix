@@ -79,11 +79,19 @@ private:
     using LocalBuildOutcome = std::variant<Result, NeedsSlot>;
 
     Co<BuildResult> init();
-    Co<void> realiseInputs();
-    Co<Result> tryToBuild();
+    /**
+     * Obtain the inputs of the derivation, returning how many could not
+     * be obtained.
+     */
+    Co<size_t> realiseInputs();
+    Co<Result> tryToBuild(BuildTimings & timings);
     Co<Result> buildWithHook(
-        const StorePathSet & inputPaths, std::map<std::string, InitialOutput> & initialOutputs, PathLocks outputLocks);
+        BuildTimings & timings,
+        const StorePathSet & inputPaths,
+        std::map<std::string, InitialOutput> & initialOutputs,
+        PathLocks outputLocks);
     Co<LocalBuildOutcome> buildLocally(
+        BuildTimings & timings,
         LocalBuildCapability localBuildCap,
         const StorePathSet & inputPaths,
         std::map<std::string, InitialOutput> & initialOutputs,
