@@ -2,6 +2,7 @@
 #include "nix/store/build/build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/derivation/resolution.hh"
+#include "nix/store/derivation/options.hh"
 #include "nix/store/derivations.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/util/util.hh"
@@ -125,6 +126,21 @@ Goal::Co<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMode)
            there is nothing to resolve, or we did, and we resolved it (and
            updated `key` accordingly) if we needed to. Now it is finally
            time to look up the underlying base entry. */
+
+        /* A derivation that is cheaper to build than to substitute (see
+           `allowSubstitutes`) is not looked up in substituters, only
+           locally. Since this is a property of the derivation, every goal
+           wanting this entry agrees on it, so this goal is still shared. */
+        if (drvOpt
+            && !derivation::optionsFromStructuredAttrs(
+                    worker.store, drvOpt->inputs, drvOpt->env, get(drvOpt->structuredAttrs))
+                    .substitutesAllowed(worker.settings)) {
+            for (auto * store : {&worker.store, &worker.evalStore})
+                if (auto info = store->queryRealisation(key))
+                    co_return info;
+            co_return nullptr;
+        }
+
         auto g = worker.makeBuildTraceEntrySubstitutionGoal(key);
 
         /* We're not writing it to the DB; that's `g`'s job. */
