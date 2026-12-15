@@ -30,6 +30,17 @@ DerivationGoal::DerivationGoal(
     trace("created");
 }
 
+namespace derivation_goal {
+
+/**
+ * Repair the closure of the wanted output of @p drv, which is itself
+ * valid (and not corrupt).
+ */
+static Goal::Co<void>
+repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
+
+} // namespace derivation_goal
+
 Goal::Co<BuildResult> DerivationGoal::init(ref<const Derivation> drv, BuildMode buildMode)
 {
     /* Finish by failing with `ex`, accounting for it in the exit status.
@@ -165,95 +176,8 @@ Goal::Co<BuildResult> DerivationGoal::init(ref<const Derivation> drv, BuildMode 
 },
                 NoCheckSigs);
 
-        if (obtained && buildMode == bmRepair) {
-
-            assert(!type(*drv).isImpure());
-
-            /* If we're repairing, we now know that our own outputs are valid.
-               Now check whether the other paths in the outputs closure are
-               good.  If not, then start derivation goals for the derivations
-               that produced those outputs. */
-
-            /* Get the output closure. */
-            auto outputs = [&] {
-                for (auto * drvStore : {&worker.evalStore, &worker.store})
-                    if (drvStore->isValidPath(drvPath))
-                        return deepQueryDerivationOutputMap(worker.store, drvPath, drvStore);
-
-                OutputPathMap res;
-                for (auto & [name, output] : outputsAndOptPaths(*drv, worker.store))
-                    res.insert_or_assign(name, *output.second);
-                return res;
-            }();
-
-            StorePathSet outputClosure;
-            if (auto * mPath = get(outputs, wantedOutput)) {
-                worker.store.computeFSClosure(*mPath, outputClosure);
-            }
-
-            /* Filter out our own outputs (which we have already checked). */
-            for (auto & i : outputs)
-                outputClosure.erase(i.second);
-
-            /* Get all dependencies of this derivation so that we know which
-               derivation is responsible for which path in the output
-               closure. */
-            StorePathSet inputClosure;
-
-            /* If we're working from an in-memory derivation with no in-store
-               `*.drv` file, we cannot do this part. */
-            if (worker.store.isValidPath(drvPath))
-                worker.store.computeFSClosure(drvPath, inputClosure);
-
-            std::map<StorePath, StorePath> outputsToDrv;
-            for (auto & i : inputClosure)
-                if (i.isDerivation()) {
-                    auto depOutputs = worker.store.queryPartialDerivationOutputMap(i, &worker.evalStore);
-                    for (auto & j : depOutputs)
-                        if (j.second)
-                            outputsToDrv.insert_or_assign(*j.second, i);
-                }
-
-            Goals waitees;
-
-            /* The derivations to rebuild, once each however many of their
-               outputs need repairing. */
-            std::set<StorePath> derivationsToRebuild;
-
-            /* Check each path (slow!). */
-            for (auto & i : outputClosure) {
-                if (worker.pathContentsGood(i))
-                    continue;
-                printError(
-                    "found corrupted or missing path '%s' in the output closure of '%s'",
-                    worker.store.printStorePath(i),
-                    worker.store.printStorePath(drvPath));
-                auto drvPath2 = outputsToDrv.find(i);
-                if (drvPath2 == outputsToDrv.end())
-                    waitees.push_back(upcast_goal(worker.makeStoreObjectSubstitutionGoal(i, Repair)));
-                else
-                    derivationsToRebuild.insert(drvPath2->second);
-            }
-
-            for (auto & deriver : derivationsToRebuild)
-                waitees.push_back(worker.makeGoal(
-                    DerivedPath::Built{
-                        .drvPath = makeConstantStorePathRef(deriver),
-                        .outputs = OutputsSpec::All{},
-                    },
-                    bmRepair));
-
-            bool haveWaitees = !waitees.empty();
-            auto nrFailed = co_await await(std::move(waitees));
-
-            if (haveWaitees) {
-                trace("closure repaired");
-                if (nrFailed > 0)
-                    throw Error(
-                        "some paths in the output closure of derivation '%s' could not be repaired",
-                        worker.store.printStorePath(drvPath));
-            }
-        }
+        if (obtained && buildMode == bmRepair)
+            co_await derivation_goal::repairClosure(*this, drvPath, *drv, wantedOutput);
 
         if (obtained)
             co_return BuildResult{
@@ -394,5 +318,102 @@ Goal::Co<BuildResult> DerivationGoal::init(ref<const Derivation> drv, BuildMode 
 
     co_return result;
 }
+
+namespace derivation_goal {
+
+static Goal::Co<void>
+repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
+{
+    auto & worker = goal.worker;
+
+    assert(!type(drv).isImpure());
+
+    /* If we're repairing, we now know that our own outputs are valid.
+       Now check whether the other paths in the outputs closure are
+       good.  If not, then start derivation goals for the derivations
+       that produced those outputs. */
+
+    /* Get the output closure. */
+    auto outputs = [&] {
+        for (auto * drvStore : {&worker.evalStore, &worker.store})
+            if (drvStore->isValidPath(drvPath))
+                return deepQueryDerivationOutputMap(worker.store, drvPath, drvStore);
+
+        OutputPathMap res;
+        for (auto & [name, output] : outputsAndOptPaths(drv, worker.store))
+            res.insert_or_assign(name, *output.second);
+        return res;
+    }();
+
+    StorePathSet outputClosure;
+    if (auto * mPath = get(outputs, wantedOutput)) {
+        worker.store.computeFSClosure(*mPath, outputClosure);
+    }
+
+    /* Filter out our own outputs (which we have already checked). */
+    for (auto & i : outputs)
+        outputClosure.erase(i.second);
+
+    /* Get all dependencies of this derivation so that we know which
+       derivation is responsible for which path in the output
+       closure. */
+    StorePathSet inputClosure;
+
+    /* If we're working from an in-memory derivation with no in-store
+       `*.drv` file, we cannot do this part. */
+    if (worker.store.isValidPath(drvPath))
+        worker.store.computeFSClosure(drvPath, inputClosure);
+
+    std::map<StorePath, StorePath> outputsToDrv;
+    for (auto & i : inputClosure)
+        if (i.isDerivation()) {
+            auto depOutputs = worker.store.queryPartialDerivationOutputMap(i, &worker.evalStore);
+            for (auto & j : depOutputs)
+                if (j.second)
+                    outputsToDrv.insert_or_assign(*j.second, i);
+        }
+
+    Goals waitees;
+
+    /* The derivations to rebuild, once each however many of their
+       outputs need repairing. */
+    std::set<StorePath> derivationsToRebuild;
+
+    /* Check each path (slow!). */
+    for (auto & i : outputClosure) {
+        if (worker.pathContentsGood(i))
+            continue;
+        printError(
+            "found corrupted or missing path '%s' in the output closure of '%s'",
+            worker.store.printStorePath(i),
+            worker.store.printStorePath(drvPath));
+        auto drvPath2 = outputsToDrv.find(i);
+        if (drvPath2 == outputsToDrv.end())
+            waitees.push_back(upcast_goal(worker.makeStoreObjectSubstitutionGoal(i, Repair)));
+        else
+            derivationsToRebuild.insert(drvPath2->second);
+    }
+
+    for (auto & deriver : derivationsToRebuild)
+        waitees.push_back(worker.makeGoal(
+            DerivedPath::Built{
+                .drvPath = makeConstantStorePathRef(deriver),
+                .outputs = OutputsSpec::All{},
+            },
+            bmRepair));
+
+    bool haveWaitees = !waitees.empty();
+    auto nrFailed = co_await goal.await(std::move(waitees));
+
+    if (haveWaitees) {
+        goal.trace("closure repaired");
+        if (nrFailed > 0)
+            throw Error(
+                "some paths in the output closure of derivation '%s' could not be repaired",
+                worker.store.printStorePath(drvPath));
+    }
+}
+
+} // namespace derivation_goal
 
 } // namespace nix
