@@ -2,7 +2,7 @@
 
 #include "nix/store/build/derivation-goal.hh"
 #include "nix/store/build/build-trace-entry-substitution-goal.hh"
-#include "nix/store/build/build-trace-trampoline-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-substitution-goal.hh"
 #include "derivation-building.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/derivation/resolution.hh"
@@ -83,81 +83,68 @@ Goal::Co<BuildResult> DerivationGoal::init(ref<const Derivation> drv, BuildMode 
     if (type(*drv).isImpure()) {
         experimentalFeatureSettings.require(Xp::ImpureDerivations);
     } else {
-        /* Where the output is, if that is known without asking
-           substituters: from the build trace of our stores, or else
-           statically. */
-        auto realisation = [&]() -> std::optional<UnkeyedRealisation> {
-            if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations))
-                for (auto * drvStore : {&worker.evalStore, &worker.store})
-                    if (auto real = drvStore->queryRealisation(DrvOutput{drvPath, wantedOutput}))
-                        return *real;
-            if (auto outPath = drv->outputs.at(wantedOutput).path(worker.store, drv->name, wantedOutput))
-                return UnkeyedRealisation{.outPath = std::move(*outPath)};
-            return std::nullopt;
-        }();
-        /* Whether it was found without the build trace goal, which
-           records what it finds itself (and for a resolved derivation,
-           under the resolved one, rather than as a "deep" entry under
-           ours). */
+        /* Where the output is, if that is known statically. */
+        std::optional<UnkeyedRealisation> realisation;
+        if (auto outPath = drv->outputs.at(wantedOutput).path(worker.store, drv->name, wantedOutput))
+            realisation = UnkeyedRealisation{.outPath = std::move(*outPath)};
+        /* Whether it was known statically, rather than found by the
+           lookup goal, which records what it finds itself (and for a
+           resolved derivation, under the resolved one, rather than as a
+           "deep" entry under ours). */
         bool foundHere = realisation.has_value();
+
+        /* The goals we waited for, kept to tell afterwards whether any
+           failure of theirs was more than a lack of substituters. */
+        Goals substGoals;
+
+        if (!realisation) {
+            /* Not known statically: from the build trace, resolving the
+               derivation first if it needs that. That goal only asks
+               substituters if the derivation allows substitutes. */
+            auto g =
+                worker.makeDerivedBuildTraceEntrySubstitutionGoal({makeConstantStorePathRef(drvPath), wantedOutput});
+            substGoals.push_back(upcast_goal(g));
+            if (co_await await(Goals{upcast_goal(g)}) == 0) {
+                assert(g->outputInfo);
+                realisation = *g->outputInfo;
+            }
+        }
 
         /* How the output was obtained without building it, if it was. */
         std::optional<BuildResult::Success::Status> obtained;
 
-        /* If it is valid already (and, when repairing, not corrupt), there
-           is nothing to do. Not when checking, which builds anyway. */
-        if (buildMode != bmCheck && realisation && worker.store.isValidPath(realisation->outPath)
+        if (realisation && worker.store.isValidPath(realisation->outPath)
             && (buildMode != bmRepair || worker.pathContentsGood(realisation->outPath))) {
-            obtained = BuildResult::Success::AlreadyValid;
-        } else if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings)) {
-            /* The substitution goals we waited for, kept to tell afterwards
-               whether any failure of theirs was more than a lack of
-               substituters. */
-            Goals substGoals;
-            if (!realisation) {
-                /* Not known statically: from the build trace, resolving the
-                   derivation first if it needs that. */
-                auto g = worker.makeBuildTraceTrampolineGoal({makeConstantStorePathRef(drvPath), wantedOutput});
-                substGoals.push_back(upcast_goal(g));
-                if (co_await await(Goals{upcast_goal(g)}) == 0) {
-                    assert(g->outputInfo);
-                    realisation = *g->outputInfo;
-                }
-            }
-
-            bool substituted = false;
-            /* Whether it was valid already, without substituting it. */
-            bool wasValid = false;
-            if (realisation) {
-                auto * cap = getDerivationCA(*drv);
-                auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
-                    realisation->outPath,
-                    buildMode == bmRepair ? Repair : NoRepair,
-                    cap ? std::optional{*cap} : std::nullopt));
-                substGoals.push_back(pathGoal);
-                substituted = co_await await(Goals{pathGoal}) == 0;
-                wasValid =
-                    substituted && pathGoal->buildResult->tryGetSuccess()->status == BuildResult::Success::AlreadyValid;
-            }
-
-            trace("all outputs substituted (maybe)");
-
-            if (substituted) {
-                /* When checking, we build anyway, now with something
-                   to check against. */
-                if (buildMode != bmCheck)
-                    obtained = buildMode == bmRepair             ? BuildResult::Success::AlreadyValid
-                               : wasValid && shouldResolve(*drv) ? BuildResult::Success::ResolvesToAlreadyValid
-                                                                 : BuildResult::Success::Substituted;
-            } else if (!worker.settings.tryFallback && std::ranges::any_of(substGoals, [](const GoalPtr & g) {
-                           auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
-                           return failure && failure->status != BuildResult::Failure::NoSubstituters;
-                       }))
-                fail(BuildError(
-                    BuildResult::Failure::TransientFailure,
-                    "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
-                    worker.store.printStorePath(drvPath)));
+            /* It is valid already (and, when repairing, not corrupt), so
+               there is nothing to do. Not when checking, which builds
+               anyway. */
+            if (buildMode != bmCheck)
+                obtained = buildMode == bmNormal && shouldResolve(*drv) ? BuildResult::Success::ResolvesToAlreadyValid
+                                                                        : BuildResult::Success::AlreadyValid;
+        } else if (realisation && worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings)) {
+            auto * cap = getDerivationCA(*drv);
+            auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
+                realisation->outPath,
+                buildMode == bmRepair ? Repair : NoRepair,
+                cap ? std::optional{*cap} : std::nullopt));
+            substGoals.push_back(pathGoal);
+            /* When checking, we build anyway, now with something to check
+               against. */
+            if (co_await await(Goals{pathGoal}) == 0 && buildMode != bmCheck)
+                obtained =
+                    buildMode == bmRepair ? BuildResult::Success::AlreadyValid : BuildResult::Success::Substituted;
         }
+
+        trace("all outputs substituted (maybe)");
+
+        if (!obtained && !worker.settings.tryFallback && std::ranges::any_of(substGoals, [](const GoalPtr & g) {
+                auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+                return failure && failure->status != BuildResult::Failure::NoSubstituters;
+            }))
+            fail(BuildError(
+                BuildResult::Failure::TransientFailure,
+                "some substitutes for the outputs of derivation '%s' failed (usually happens due to networking issues); try '--fallback' to build derivation from source ",
+                worker.store.printStorePath(drvPath)));
 
         /* Record it in the build trace, if we found it ourselves: we may
            know it because it is a static output of the derivation, and

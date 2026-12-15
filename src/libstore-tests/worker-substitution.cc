@@ -506,7 +506,7 @@ TEST_F(WorkerSubstitutionTest, buildTraceRespectsAllowSubstitutes)
         std::list<ref<Store>> substituters{substituter};
         worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
-        auto goal = worker.makeBuildTraceTrampolineGoal({makeConstantStorePathRef(drvPath), "out"});
+        auto goal = worker.makeDerivedBuildTraceEntrySubstitutionGoal({makeConstantStorePathRef(drvPath), "out"});
 
         Goals goals;
         goals.push_back(upcast_goal(goal));

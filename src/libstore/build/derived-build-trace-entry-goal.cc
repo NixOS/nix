@@ -1,13 +1,14 @@
-#include "nix/store/build/derived-output-goal.hh"
-#include "nix/store/build/build-trace-trampoline-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/util/util.hh"
 
 namespace nix {
 
-void DerivedOutputGoal::anchor() {}
+void DerivedBuildTraceEntryGoal::anchor() {}
 
-DerivedOutputGoal::DerivedOutputGoal(const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode)
+DerivedBuildTraceEntryGoal::DerivedBuildTraceEntryGoal(
+    const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode)
     : Goal{worker, init(buildMode)}
     , id{id}
 {
@@ -15,12 +16,15 @@ DerivedOutputGoal::DerivedOutputGoal(const SingleDerivedPath::Built & id, Worker
     trace("created");
 }
 
-Goal::Co<BuildResult> DerivedOutputGoal::init(BuildMode buildMode)
+Goal::Co<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMode)
 {
     trace("init");
 
-    /* Look the output path up: statically, or in the build trace. */
-    auto btGoal = worker.makeBuildTraceTrampolineGoal(id);
+    /* Look the output path up: statically, or in the build trace. The
+       lookup goal is kept until we are done, so that `DerivationGoal`,
+       which looks up its output with the same goal when we fall back on
+       building it, finds the lookup already done. */
+    auto btGoal = worker.makeDerivedBuildTraceEntrySubstitutionGoal(id);
 
     co_await await(Goals{upcast_goal(btGoal)});
 

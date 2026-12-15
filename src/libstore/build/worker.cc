@@ -8,8 +8,8 @@
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/build/derivation-building-goal.hh"
 #include "nix/store/build/derivation-trampoline-goal.hh"
-#include "nix/store/build/build-trace-trampoline-goal.hh"
-#include "nix/store/build/derived-output-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-substitution-goal.hh"
+#include "nix/store/build/derived-build-trace-entry-goal.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/signals.hh"
 #include "nix/store/globals.hh"
@@ -109,15 +109,16 @@ std::shared_ptr<BuildTraceEntrySubstitutionGoal> Worker::makeBuildTraceEntrySubs
     return initGoalIfNeeded(buildTraceEntrySubstitutionGoals[id], id, *this);
 }
 
-std::shared_ptr<BuildTraceTrampolineGoal> Worker::makeBuildTraceTrampolineGoal(const SingleDerivedPath::Built & id)
+std::shared_ptr<DerivedBuildTraceEntrySubstitutionGoal>
+Worker::makeDerivedBuildTraceEntrySubstitutionGoal(const SingleDerivedPath::Built & id)
 {
-    return initGoalIfNeeded(buildTraceTrampolineGoals.ensureSlot(id).value, id, *this);
+    return initGoalIfNeeded(derivedBuildTraceEntrySubstitutionGoals.ensureSlot(id).value, id, *this);
 }
 
-std::shared_ptr<DerivedOutputGoal>
-Worker::makeDerivedOutputGoal(const SingleDerivedPath::Built & id, BuildMode buildMode)
+std::shared_ptr<DerivedBuildTraceEntryGoal>
+Worker::makeDerivedBuildTraceEntryGoal(const SingleDerivedPath::Built & id, BuildMode buildMode)
 {
-    return initGoalIfNeeded(derivedOutputGoals.ensureSlot(id).value, id, *this, buildMode);
+    return initGoalIfNeeded(derivedBuildTraceEntryGoals.ensureSlot(id).value, id, *this, buildMode);
 }
 
 GoalPtr Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
@@ -178,10 +179,13 @@ void Worker::removeGoal(GoalPtr goal)
         eraseIfSame(storeObjectSubstitutionGoals, subGoal->getStorePath());
     } else if (auto subGoal = std::dynamic_pointer_cast<BuildTraceEntrySubstitutionGoal>(goal)) {
         eraseIfSame(buildTraceEntrySubstitutionGoals, subGoal->id);
-    } else if (auto btGoal = std::dynamic_pointer_cast<BuildTraceTrampolineGoal>(goal)) {
-        removeSlotIfSame(buildTraceTrampolineGoals, btGoal->id);
-    } else if (auto doGoal = std::dynamic_pointer_cast<DerivedOutputGoal>(goal)) {
-        removeSlotIfSame(derivedOutputGoals, doGoal->id);
+    } else if (auto btGoal = std::dynamic_pointer_cast<DerivedBuildTraceEntrySubstitutionGoal>(goal)) {
+        /* Kept once finished, for as long as anyone holds it (see
+           `derivedBuildTraceEntrySubstitutionGoals`), but not once given up on unfinished. */
+        if (!btGoal->buildResult)
+            removeSlotIfSame(derivedBuildTraceEntrySubstitutionGoals, btGoal->id);
+    } else if (auto doGoal = std::dynamic_pointer_cast<DerivedBuildTraceEntryGoal>(goal)) {
+        removeSlotIfSame(derivedBuildTraceEntryGoals, doGoal->id);
     } else {
         unreachable();
     }
@@ -298,12 +302,12 @@ GoalPtr upcast_goal(std::shared_ptr<DerivationGoal> subGoal)
     return subGoal;
 }
 
-GoalPtr upcast_goal(std::shared_ptr<BuildTraceTrampolineGoal> subGoal)
+GoalPtr upcast_goal(std::shared_ptr<DerivedBuildTraceEntrySubstitutionGoal> subGoal)
 {
     return subGoal;
 }
 
-GoalPtr upcast_goal(std::shared_ptr<DerivedOutputGoal> subGoal)
+GoalPtr upcast_goal(std::shared_ptr<DerivedBuildTraceEntryGoal> subGoal)
 {
     return subGoal;
 }

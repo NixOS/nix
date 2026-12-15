@@ -11,16 +11,25 @@ class Worker;
 class BuildTraceEntrySubstitutionGoal;
 
 /**
- * This is the "outermost" goal type relating to build trace lookups.
+ * A goal for obtaining the
+ * [derived build trace entry](https://nix.dev/manual/nix/latest/store/build-trace.html#derived)
+ * of a single derived output, without building the output.
  *
  * It handles nested `SingleDerivedPath::Built` (dynamic derivations) by
- * recursively resolving the path before delegating to
- * `BuildTraceEntrySubstitutionGoal`.
+ * getting the derivation with `DerivedBuildTraceEntryGoal`, which may
+ * build it, before delegating to `BuildTraceEntrySubstitutionGoal`,
+ * after resolving the derivation with `DerivationResolutionGoal` if it
+ * needs that.
+ *
+ * It never builds the output it looks up, only (through
+ * `DerivedBuildTraceEntryGoal` and `DerivationResolutionGoal`) its
+ * dependencies. So it can look an output up before that output is
+ * built, without building it in turn.
  *
  * This is analogous to `DerivationTrampolineGoal` which handles nested paths
  * for derivation building.
  */
-class BuildTraceTrampolineGoal : public Goal
+class DerivedBuildTraceEntrySubstitutionGoal : public Goal
 {
     void anchor() override;
 
@@ -34,7 +43,7 @@ public:
      */
     const SingleDerivedPath::Built id;
 
-    BuildTraceTrampolineGoal(const SingleDerivedPath::Built & id, Worker & worker);
+    DerivedBuildTraceEntrySubstitutionGoal(const SingleDerivedPath::Built & id, Worker & worker);
 
     /**
      * The realisation corresponding to the given output id.
