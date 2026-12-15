@@ -76,6 +76,9 @@ private:
 
     /**
      * The path of the derivation.
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
      */
     StorePath drvPath;
 

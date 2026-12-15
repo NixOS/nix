@@ -43,6 +43,9 @@ public:
     /**
      * The output deriving path we're trying to realise.
      * This can be nested (dynamic derivations).
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
      */
     const SingleDerivedPath::Built id;
 

@@ -11,6 +11,9 @@ class StoreObjectSubstitutionGoal : public Goal
 {
     /**
      * The store path that should be realised through a substitute.
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
      */
     StorePath storePath;
 
