@@ -1,7 +1,7 @@
 #include <algorithm>
 
 #include "nix/store/build/worker.hh"
-#include "nix/store/build/substitution-goal.hh"
+#include "nix/store/build/store-object-substitution-goal.hh"
 #include "substituters.hh"
 #include "nix/store/nar-info.hh"
 #include "nix/store/worker-settings.hh"
@@ -34,7 +34,7 @@ Goal::Co<SubstitutionResult> tryToRun(
 
 } // namespace
 
-PathSubstitutionGoal::PathSubstitutionGoal(
+StoreObjectSubstitutionGoal::StoreObjectSubstitutionGoal(
     const StorePath & storePath, Worker & worker, RepairFlag repair, std::optional<ContentAddress> ca)
     : Goal(worker, substitute(repair, std::move(ca)))
     , storePath(storePath)
@@ -43,9 +43,9 @@ PathSubstitutionGoal::PathSubstitutionGoal(
     trace("created");
 }
 
-PathSubstitutionGoal::~PathSubstitutionGoal() {}
+StoreObjectSubstitutionGoal::~StoreObjectSubstitutionGoal() {}
 
-Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
+Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
 {
     trace("init");
 
@@ -134,7 +134,7 @@ Goal::Co<BuildResult> PathSubstitutionGoal::substitute(RepairFlag repair, std::o
            paths referenced by this one. */
         for (auto & i : info->references)
             if (i != storePath) /* ignore self-references */
-                waitees.push_back(worker.makePathSubstitutionGoal(i));
+                waitees.push_back(worker.makeStoreObjectSubstitutionGoal(i));
 
         auto refGoals = waitees;
         if (co_await await(std::move(waitees)) > 0) {

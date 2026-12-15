@@ -120,8 +120,8 @@ struct DerivationTrampolineGoal;
 struct DerivationGoal;
 struct DerivationResolutionGoal;
 struct DerivationBuildingGoal;
-class PathSubstitutionGoal;
-class DrvOutputSubstitutionGoal;
+class StoreObjectSubstitutionGoal;
+class BuildTraceEntrySubstitutionGoal;
 class BuildTraceTrampolineGoal;
 class DerivedOutputGoal;
 
@@ -129,16 +129,16 @@ class DerivedOutputGoal;
  * Workaround for not being able to declare a something like
  *
  * ```c++
- * class PathSubstitutionGoal : public Goal;
+ * class StoreObjectSubstitutionGoal : public Goal;
  * ```
  * even when Goal is a complete type.
  *
  * This is still a static cast. The purpose of exporting it is to define it in
- * a place where `PathSubstitutionGoal` is concrete, and use it in a place where it
+ * a place where `StoreObjectSubstitutionGoal` is concrete, and use it in a place where it
  * is opaque.
  */
-GoalPtr upcast_goal(std::shared_ptr<PathSubstitutionGoal> subGoal);
-GoalPtr upcast_goal(std::shared_ptr<DrvOutputSubstitutionGoal> subGoal);
+GoalPtr upcast_goal(std::shared_ptr<StoreObjectSubstitutionGoal> subGoal);
+GoalPtr upcast_goal(std::shared_ptr<BuildTraceEntrySubstitutionGoal> subGoal);
 GoalPtr upcast_goal(std::shared_ptr<DerivationGoal> subGoal);
 GoalPtr upcast_goal(std::shared_ptr<BuildTraceTrampolineGoal> subGoal);
 GoalPtr upcast_goal(std::shared_ptr<DerivedOutputGoal> subGoal);
@@ -225,8 +225,8 @@ private:
     std::map<StorePath, std::map<OutputName, std::weak_ptr<DerivationGoal>>> derivationGoals;
     std::map<StorePath, std::weak_ptr<DerivationResolutionGoal>> derivationResolutionGoals;
     std::map<StorePath, std::weak_ptr<DerivationBuildingGoal>> derivationBuildingGoals;
-    std::map<StorePath, std::weak_ptr<PathSubstitutionGoal>> substitutionGoals;
-    std::map<DrvOutput, std::weak_ptr<DrvOutputSubstitutionGoal>> drvOutputSubstitutionGoals;
+    std::map<StorePath, std::weak_ptr<StoreObjectSubstitutionGoal>> storeObjectSubstitutionGoals;
+    std::map<DrvOutput, std::weak_ptr<BuildTraceEntrySubstitutionGoal>> buildTraceEntrySubstitutionGoals;
     DerivedPathMap<std::weak_ptr<BuildTraceTrampolineGoal>> buildTraceTrampolineGoals;
     DerivedPathMap<std::weak_ptr<DerivedOutputGoal>> derivedOutputGoals;
 
@@ -330,11 +330,11 @@ public:
     makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode);
 
     /**
-     * @ref PathSubstitutionGoal "substitution goal"
+     * @ref StoreObjectSubstitutionGoal "substitution goal"
      */
-    std::shared_ptr<PathSubstitutionGoal> makePathSubstitutionGoal(
+    std::shared_ptr<StoreObjectSubstitutionGoal> makeStoreObjectSubstitutionGoal(
         const StorePath & storePath, RepairFlag repair = NoRepair, std::optional<ContentAddress> ca = std::nullopt);
-    std::shared_ptr<DrvOutputSubstitutionGoal> makeDrvOutputSubstitutionGoal(const DrvOutput & id);
+    std::shared_ptr<BuildTraceEntrySubstitutionGoal> makeBuildTraceEntrySubstitutionGoal(const DrvOutput & id);
 
     /**
      * @ref BuildTraceTrampolineGoal "build trace trampoline goal"
@@ -350,7 +350,7 @@ public:
      * Make a goal corresponding to the `DerivedPath`.
      *
      * It will be a `DerivationGoal` for a `DerivedPath::Built` or
-     * a `PathSubstitutionGoal` for a `DerivedPath::Opaque`.
+     * a `StoreObjectSubstitutionGoal` for a `DerivedPath::Opaque`.
      */
     GoalPtr makeGoal(const DerivedPath & req, BuildMode buildMode = bmNormal);
 

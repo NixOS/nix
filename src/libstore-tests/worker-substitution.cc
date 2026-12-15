@@ -85,7 +85,7 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
     // Create a substitution goal for the path
-    auto goal = worker.makePathSubstitutionGoal(pathInSubstituter);
+    auto goal = worker.makeStoreObjectSubstitutionGoal(pathInSubstituter);
 
     // Run the worker with -j0 semantics (no local builds, only substitution)
     // The worker.run() takes a set of goals
@@ -159,7 +159,7 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
 
     // Create a substitution goal for the main path only
     // The worker should automatically substitute the dependency as well
-    auto goal = worker.makePathSubstitutionGoal(mainPath);
+    auto goal = worker.makeStoreObjectSubstitutionGoal(mainPath);
 
     // Run the worker
     Goals goals;

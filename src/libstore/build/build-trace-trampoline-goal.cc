@@ -1,5 +1,5 @@
 #include "nix/store/build/build-trace-trampoline-goal.hh"
-#include "nix/store/build/drv-output-substitution-goal.hh"
+#include "nix/store/build/build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/derivation/resolution.hh"
 #include "nix/store/build/worker.hh"
@@ -130,7 +130,7 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
         key.drvPath = g->resolvedDrv->first;
     }
 
-    auto g = worker.makeDrvOutputSubstitutionGoal(key);
+    auto g = worker.makeBuildTraceEntrySubstitutionGoal(key);
 
     co_await await(Goals{upcast_goal(g)});
 

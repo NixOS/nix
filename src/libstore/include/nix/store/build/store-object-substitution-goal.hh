@@ -7,7 +7,7 @@
 
 namespace nix {
 
-class PathSubstitutionGoal : public Goal
+class StoreObjectSubstitutionGoal : public Goal
 {
     /**
      * The store path that should be realised through a substitute.
@@ -21,13 +21,13 @@ class PathSubstitutionGoal : public Goal
     Co<BuildResult> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
 
 public:
-    PathSubstitutionGoal(
+    StoreObjectSubstitutionGoal(
         const StorePath & storePath,
         Worker & worker,
         RepairFlag repair = NoRepair,
         std::optional<ContentAddress> ca = std::nullopt);
 
-    ~PathSubstitutionGoal();
+    ~StoreObjectSubstitutionGoal();
 
     const StorePath & getStorePath() const &
     {

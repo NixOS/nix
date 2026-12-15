@@ -1,14 +1,14 @@
 #include "substituters.hh"
 
-#include "nix/store/build/drv-output-substitution-goal.hh"
+#include "nix/store/build/build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/util/callback.hh"
 
 namespace nix {
 
-void DrvOutputSubstitutionGoal::anchor() {}
+void BuildTraceEntrySubstitutionGoal::anchor() {}
 
-DrvOutputSubstitutionGoal::DrvOutputSubstitutionGoal(const DrvOutput & id, Worker & worker)
+BuildTraceEntrySubstitutionGoal::BuildTraceEntrySubstitutionGoal(const DrvOutput & id, Worker & worker)
     : Goal(worker, init())
     , id(id)
 {
@@ -16,7 +16,7 @@ DrvOutputSubstitutionGoal::DrvOutputSubstitutionGoal(const DrvOutput & id, Worke
     trace("created");
 }
 
-Goal::Co<BuildResult> DrvOutputSubstitutionGoal::init()
+Goal::Co<BuildResult> BuildTraceEntrySubstitutionGoal::init()
 {
     trace("init");
 
