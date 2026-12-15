@@ -445,7 +445,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
             outputLocks.unlock();
             co_return BuildResult::Success{
                 .status = BuildResult::Success::AlreadyValid,
-                .builtOutputs = validOutputs(drvPath, outputs),
+                .builtOutputs = validOutputs(outputs),
             };
         }
 
@@ -477,9 +477,8 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            In order to make that work, in the check case just load the
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
-        for (auto & [_, output] : buildMode == bmCheck
-                                      ? validOutputs(drvPath, outputStatuses(worker, drvPath, *drv, buildMode))
-                                      : success.builtOutputs) {
+        for (auto & [_, output] : buildMode == bmCheck ? validOutputs(outputStatuses(worker, drvPath, *drv, buildMode))
+                                                       : success.builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
             outputPaths.insert(output.outPath);
@@ -747,7 +746,7 @@ bool allValid(const std::map<std::string, InitialOutput> & outputs)
     return std::ranges::all_of(outputs, [](auto & output) { return output.second && output.second->isValid(); });
 }
 
-SingleDrvOutputs validOutputs(const StorePath & drvPath, const std::map<std::string, InitialOutput> & outputs)
+SingleDrvOutputs validOutputs(const std::map<std::string, InitialOutput> & outputs)
 {
     SingleDrvOutputs res;
     for (auto & [outputName, output] : outputs)

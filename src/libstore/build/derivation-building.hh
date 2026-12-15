@@ -151,7 +151,7 @@ bool allValid(const std::map<std::string, InitialOutput> & outputs);
 /**
  * Those of `outputs` that are valid, as outputs of `drvPath`.
  */
-SingleDrvOutputs validOutputs(const StorePath & drvPath, const std::map<std::string, InitialOutput> & outputs);
+SingleDrvOutputs validOutputs(const std::map<std::string, InitialOutput> & outputs);
 
 BuildError fixupBuilderFailureErrorMessage(
     const StoreDirConfig & store,
