@@ -10,15 +10,30 @@ class Store;
 namespace derivation {
 
 /**
+ * Whether `drv` has any input derivations, rather than only input
+ * sources. If not, there is nothing to resolve: its inputs are store
+ * paths already.
+ *
+ * In an ideal world, this would coincide with @ref shouldResolve,
+ * without @ref shouldResolve having to handle those other cases.
+ */
+bool hasInputDrvs(const Full & drv);
+
+/**
  * Determine whether this derivation should be resolved before building.
  *
- * Resolution is needed when:
- * - Input-addressed derivations are deferred (depend on CA derivations)
- * - Content-addressed derivations have input drvs and are either:
- *   - Floating (non-fixed), which must always be resolved
- *   - Fixed, which can optionally be resolved when ca-derivations is enabled
- * - Impure derivations always need resolution
- * - Any input derivations have outputs from dynamic derivations
+ * Only a derivation with input derivations (see @ref hasInputDrvs) is
+ * resolved, and then when:
+ * - it is input-addressed and deferred (depends on a content-addressing
+ *   derivation)
+ * - it is content-addressing, and either:
+ *   - floating, which must always be resolved
+ *   - fixed, when `ca-derivations` is enabled, which is good for avoiding
+ *     unnecessary rebuilds
+ * - it is impure
+ * - any of its inputs are outputs of dynamic derivations
+ *
+ * @see DerivationResolutionGoal
  */
 bool shouldResolve(const Full & drv);
 
@@ -50,6 +65,13 @@ std::optional<Basic> tryResolve(
  * derivation is already resolved.
  */
 Full unresolve(const Basic & drv);
+
+/**
+ * The other way round: `drv` as a `Basic` derivation, if it has no input
+ * derivations (see @ref hasInputDrvs), so that there is nothing to
+ * resolve; otherwise null.
+ */
+std::unique_ptr<Basic> tryToBasic(const Full & drv);
 
 } // namespace derivation
 

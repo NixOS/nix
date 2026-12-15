@@ -37,7 +37,7 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
     Worker & worker, const StorePath & drvPath, const Derivation & drv, const ResolutionInputGoals & inputGoals)
 {
     /* A derivation that does not need resolving (see `shouldResolve`)
-       is built as it is, only with the outputs of its input derivations
+       is resolved in place: built as it is, only with the outputs of its input derivations
        as input sources, rather than as a derivation of its own. In
        particular, it keeps its output paths, which resolving it would
        compute anew. */
