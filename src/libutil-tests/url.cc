@@ -1437,6 +1437,17 @@ TEST(nix, isValidSchemeName)
     ASSERT_FALSE(isValidSchemeName("http "));
 }
 
+TEST(VerbatimURL, lastPathSegment)
+{
+    auto last = [](std::string s) { return VerbatimURL(std::move(s)).lastPathSegment(); };
+    EXPECT_EQ(last("https://example.org/foo/bar.tar.gz"), "bar.tar.gz");
+    EXPECT_EQ(last("https://example.org/foo/bar/"), "bar");
+    EXPECT_EQ(last("https://example.org"), std::nullopt);
+    // Unparsable URLs fall back to baseNameOf().
+    EXPECT_EQ(last("link-656"), "link-656");
+    EXPECT_EQ(last("some/relative/path-with-a-long-name-that-is-not-sso"), "path-with-a-long-name-that-is-not-sso");
+}
+
 /* ----------------------------------------------------------------------------
  * pathToUrlPath / urlPathToPath
  * --------------------------------------------------------------------------*/
