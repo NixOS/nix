@@ -63,22 +63,19 @@ struct DerivationGoal : public Goal
 private:
 
     /**
-     * The derivation stored at drvPath.
-     */
-    ref<const Derivation> drv;
-
-    const BuildMode buildMode;
-
-    /**
-     * The remainder is state held during the build.
-     */
-
-    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds;
-
-    /**
      * The states.
+     *
+     * @param drv The derivation stored at `drvPath`.
+     *
+     * @param mcExpectedBuilds Counts this goal among the expected builds
+     * until it finishes.
      */
-    Co<BuildResult> init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
+    Co<BuildResult> init(
+        ref<const Derivation> drv,
+        BuildMode buildMode,
+        bool storeDerivation,
+        std::map<StorePath, SingleDerivedPath::Built> inputOrigins,
+        std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds);
 };
 
 } // namespace nix
