@@ -354,8 +354,8 @@ AutoCloseFD WindowsDerivationBuilderImpl::startBuild()
 
     /* Clear anything a previous failed build left at the output paths. */
     for (auto & [name, status] : initialOutputs)
-        if (status.known)
-            deleteStalePath(store->toRealPath(status.known->path));
+        if (status)
+            deleteStalePath(store->toRealPath(status->path));
 
     miscMethods->openLogFile();
 

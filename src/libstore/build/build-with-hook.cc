@@ -110,7 +110,7 @@ asio::awaitable<BuildResult::Success> buildWithHook(
         StringSet missingOutputs;
         for (auto & [outputName, status] : initialOutputs) {
             // XXX: Does this include known CA outputs?
-            if (buildMode != bmCheck && status.known && status.known->isValid())
+            if (buildMode != bmCheck && status && status->isValid())
                 continue;
             missingOutputs.insert(outputName);
         }

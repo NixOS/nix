@@ -167,10 +167,9 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
         auto & initialInfo = *initialOutput;
 
         /* Don't register if already valid, and not checking */
-        bool wanted = buildMode == bmCheck || !(initialInfo.known && initialInfo.known->isValid());
+        bool wanted = buildMode == bmCheck || !(initialInfo && initialInfo->isValid());
         if (!wanted) {
-            outputReferencesIfUnregistered.insert_or_assign(
-                outputName, AlreadyRegistered{.path = initialInfo.known->path});
+            outputReferencesIfUnregistered.insert_or_assign(outputName, AlreadyRegistered{.path = initialInfo->path});
             continue;
         }
 

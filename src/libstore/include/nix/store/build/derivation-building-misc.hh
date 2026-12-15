@@ -53,10 +53,11 @@ struct InitialOutputStatus
     }
 };
 
-struct InitialOutput
-{
-    std::optional<InitialOutputStatus> known;
-};
+/**
+ * What is known of an output before building it: its path and status,
+ * if its path is known at all.
+ */
+using InitialOutput = std::optional<InitialOutputStatus>;
 
 /**
  * Format the known outputs of a derivation for use in error messages.
