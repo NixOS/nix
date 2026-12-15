@@ -77,28 +77,19 @@ std::shared_ptr<DerivationTrampolineGoal> Worker::makeDerivationTrampolineGoal(
 }
 
 std::shared_ptr<DerivationGoal> Worker::makeDerivationGoal(
-    const StorePath & drvPath,
-    ref<const Derivation> drv,
-    const OutputName & wantedOutput,
-    BuildMode buildMode,
-    bool storeDerivation,
-    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
+    const StorePath & drvPath, ref<const Derivation> drv, const OutputName & wantedOutput, BuildMode buildMode)
 {
     return initGoalIfNeeded(
-        derivationGoals[drvPath][wantedOutput],
-        drvPath,
-        std::move(drv),
-        wantedOutput,
-        *this,
-        buildMode,
-        storeDerivation,
-        std::move(inputOrigins));
+        derivationGoals[drvPath][wantedOutput], drvPath, std::move(drv), wantedOutput, *this, buildMode);
 }
 
 std::shared_ptr<DerivationResolutionGoal>
 Worker::makeDerivationResolutionGoal(const StorePath & drvPath, ref<const Derivation> drv, BuildMode buildMode)
 {
-    return initGoalIfNeeded(derivationResolutionGoals[drvPath], drvPath, drv, *this, buildMode);
+    auto & goal = derivationResolutionGoals[drvPath];
+    if (!goal)
+        goal = std::make_shared<DerivationResolutionGoal>(drvPath, drv, *this, buildMode);
+    return goal;
 }
 
 std::shared_ptr<DerivationBuildingGoal>
@@ -175,7 +166,12 @@ void Worker::removeGoal(GoalPtr goal)
                 derivationGoals.erase(it);
         }
     } else if (auto drvResolutionGoal = std::dynamic_pointer_cast<DerivationResolutionGoal>(goal)) {
-        eraseIfSame(derivationResolutionGoals, drvResolutionGoal->drvPath);
+        /* Kept once finished (see `derivationResolutionGoals`), but not
+           once given up on unfinished. */
+        if (!drvResolutionGoal->buildResult)
+            if (auto it = derivationResolutionGoals.find(drvResolutionGoal->drvPath);
+                it != derivationResolutionGoals.end() && it->second == drvResolutionGoal)
+                derivationResolutionGoals.erase(it);
     } else if (auto drvBuildingGoal = std::dynamic_pointer_cast<DerivationBuildingGoal>(goal)) {
         eraseIfSame(derivationBuildingGoals, drvBuildingGoal->drvPath);
     } else if (auto subGoal = std::dynamic_pointer_cast<StoreObjectSubstitutionGoal>(goal)) {

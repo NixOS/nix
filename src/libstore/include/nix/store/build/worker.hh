@@ -232,7 +232,14 @@ private:
     DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<DerivationTrampolineGoal>>> derivationTrampolineGoals;
 
     std::map<StorePath, std::map<OutputName, std::weak_ptr<DerivationGoal>>> derivationGoals;
-    std::map<StorePath, std::weak_ptr<DerivationResolutionGoal>> derivationResolutionGoals;
+    /**
+     * Unlike the other goals, kept once they have finished, for as long as
+     * the worker lives: resolving a derivation may build some of its
+     * inputs (impure ones, or ones not in the build trace), so it should
+     * happen once, both for looking up the derivation's outputs and for
+     * building it.
+     */
+    std::map<StorePath, std::shared_ptr<DerivationResolutionGoal>> derivationResolutionGoals;
     std::map<StorePath, std::weak_ptr<DerivationBuildingGoal>> derivationBuildingGoals;
     std::map<StorePath, std::weak_ptr<StoreObjectSubstitutionGoal>> storeObjectSubstitutionGoals;
     std::map<DrvOutput, std::weak_ptr<BuildTraceEntrySubstitutionGoal>> buildTraceEntrySubstitutionGoals;
@@ -319,12 +326,7 @@ public:
         const StorePath & drvPath, const OutputsSpec & wantedOutputs, const Derivation & drv, BuildMode buildMode);
 
     std::shared_ptr<DerivationGoal> makeDerivationGoal(
-        const StorePath & drvPath,
-        ref<const Derivation> drv,
-        const OutputName & wantedOutput,
-        BuildMode buildMode,
-        bool storeDerivation,
-        std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
+        const StorePath & drvPath, ref<const Derivation> drv, const OutputName & wantedOutput, BuildMode buildMode);
 
     /**
      * @ref DerivationResolutionGoal "derivation resolution goal"
