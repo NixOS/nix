@@ -82,29 +82,34 @@ static Goal::Co<BuildResult> buildResolved(
     const OutputName & wantedOutput,
     BuildMode buildMode);
 
+/**
+ * Finish by failing with `ex`, accounting for it in the exit status.
+ * (Builds are counted by `DerivationBuildingGoal`, which does them.)
+ */
+[[noreturn]] static void fail(Worker & worker, BuildError ex)
+{
+    worker.exitStatusFlags.updateFromStatus(ex.status);
+    throw std::move(ex);
+}
+
 Goal::Co<BuildResult> DerivationGoal::init(
     ref<const Derivation> drv,
     BuildMode buildMode,
     bool storeDerivation,
     std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
-    /* Finish by failing with `ex`, accounting for it in the exit status.
-       (Builds are counted by `DerivationBuildingGoal`, which does them.) */
-    auto fail = [&](BuildError ex) {
-        worker.exitStatusFlags.updateFromStatus(ex.status);
-        throw std::move(ex);
-    };
-
     trace("have derivation");
 
     /* The wanted output comes from the request for it, so the derivation
        might not have it. */
     if (!drv->outputs.contains(wantedOutput))
-        fail(BuildError(
-            BuildResult::Failure::MiscFailure,
-            "derivation '%s' does not have wanted output '%s'",
-            worker.store.printStorePath(drvPath),
-            wantedOutput));
+        fail(
+            worker,
+            BuildError(
+                BuildResult::Failure::MiscFailure,
+                "derivation '%s' does not have wanted output '%s'",
+                worker.store.printStorePath(drvPath),
+                wantedOutput));
 
     auto drvOptions = [&]() -> DerivationOptions<SingleDerivedPath> {
         try {
@@ -147,7 +152,7 @@ Goal::Co<BuildResult> DerivationGoal::init(
                                 .builtOutputs = {{wantedOutput, *substituted}},
                             }};
         } catch (BuildError & e) {
-            fail(std::move(e));
+            fail(worker, std::move(e));
         }
 
         if (buildMode == bmCheck) {
@@ -168,7 +173,7 @@ Goal::Co<BuildResult> DerivationGoal::init(
                `DependencyFailed`, which does not affect it. */
             co_return co_await buildResolved(*this, drvPath, drv, wantedOutput, buildMode);
         } catch (BuildError & e) {
-            fail(std::move(e));
+            fail(worker, std::move(e));
         }
     }
 
@@ -238,7 +243,7 @@ Goal::Co<BuildResult> DerivationGoal::init(
         /* Counted as elsewhere: inputs that were cancelled because
            another one failed first do not count. */
         if (nrFailed != 0) {
-            fail(dependenciesFailed(worker.store, drvPath, *drv, nrFailed));
+            fail(worker, dependenciesFailed(worker.store, drvPath, *drv, nrFailed));
         }
 
         /* An input obtained this way always comes back with the path it
