@@ -2,6 +2,7 @@
 #include "nix/store/build/build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/derivation/resolution.hh"
+#include "nix/store/derivation/options.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/store/derivations.hh"
 #include "nix/util/util.hh"
@@ -128,6 +129,21 @@ Goal::Co<BuildResult> BuildTraceTrampolineGoal::init()
         /* This should be set if the goal succeeded */
         assert(g->resolvedDrv);
         key.drvPath = g->resolvedDrv->first;
+    }
+
+    /* A derivation that is cheaper to build than to substitute (see
+       `allowSubstitutes`) is not looked up in substituters, only
+       locally. Since this is a property of the derivation, every goal
+       wanting this entry agrees on it, so this goal is still shared. */
+    if (drvOpt
+        && !derivation::optionsFromStructuredAttrs(
+                worker.store, drvOpt->inputs, drvOpt->env, get(drvOpt->structuredAttrs))
+                .substitutesAllowed(worker.settings)) {
+        if ((outputInfo = worker.store.queryRealisation(key)))
+            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
+        throw noEntry(HintFmt(
+            "derivation '%s' does not allow substitutes, and has no local build trace entry",
+            worker.store.printStorePath(id2.drvPath)));
     }
 
     auto g = worker.makeBuildTraceEntrySubstitutionGoal(key);
