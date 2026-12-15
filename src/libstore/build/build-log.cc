@@ -69,6 +69,8 @@ void BuildLog::onLine(std::string_view line)
     }
 }
 
+namespace build_log {
+
 /**
  * Whether a read error means that the child has closed its end.
  */
@@ -87,6 +89,8 @@ static bool isChildEOF(const boost::system::error_code & ec)
 #endif
                boost::system::system_category());
 }
+
+} // namespace build_log
 
 /**
  * Read some output from one of a child process's pipes into `buf`,
@@ -122,7 +126,7 @@ asio::awaitable<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buff
         throw boost::system::system_error(ec);
     }
 
-    if (isChildEOF(ec))
+    if (build_log::isChildEOF(ec))
         co_return 0;
 
     throw SystemError(ec, "reading from child process");
