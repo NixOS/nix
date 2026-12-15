@@ -437,7 +437,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            omitted, but that would be less efficient.)  Note that since we
            now hold the locks on the output paths, no other process can
            build this derivation, so no further checks are necessary. */
-        auto outputs = type(*drv).isImpure() ? impureOutputs : checkOutputs(worker, drvPath, *drv, buildMode);
+        auto outputs = type(*drv).isImpure() ? impureOutputs : outputStatuses(worker, drvPath, *drv, buildMode);
 
         if (buildMode != bmCheck && allValid(outputs)) {
             debug("skipping build of derivation '%s', someone beat us to it", worker.store.printStorePath(drvPath));
@@ -478,7 +478,7 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
         for (auto & [_, output] : buildMode == bmCheck
-                                      ? validOutputs(drvPath, checkOutputs(worker, drvPath, *drv, buildMode))
+                                      ? validOutputs(drvPath, outputStatuses(worker, drvPath, *drv, buildMode))
                                       : success.builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
@@ -726,7 +726,7 @@ std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
 }
 
 std::map<std::string, InitialOutput>
-checkOutputs(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
+outputStatuses(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
     std::map<std::string, InitialOutput> outputs;
     for (auto & [outputName, _] : drv.outputs) {
