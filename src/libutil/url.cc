@@ -787,11 +787,13 @@ std::optional<std::string> VerbatimURL::lastPathSegment() const
             return std::nullopt;
         return segments.back();
     } catch (BadURL &) {
-        // Fall back to baseNameOf for unparsable URLs
-        auto name = baseNameOf(to_string());
+        // Fall back to baseNameOf for unparsable URLs. Note that
+        // `baseNameOf()` returns a view into the temporary, so copy
+        // it before the temporary is destroyed.
+        std::string name{baseNameOf(to_string())};
         if (name.empty())
             return std::nullopt;
-        return std::string{name};
+        return name;
     }
 }
 
