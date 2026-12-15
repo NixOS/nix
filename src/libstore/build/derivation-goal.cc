@@ -1,7 +1,7 @@
 #include <algorithm>
 
 #include "nix/store/build/derivation-goal.hh"
-#include "nix/store/build/drv-output-substitution-goal.hh"
+#include "nix/store/build/build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/derivation-building-goal.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/derivation/resolution.hh"
@@ -100,13 +100,13 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
         if (worker.settings.useSubstitutes && drvOptions.substitutesAllowed(worker.settings)) {
             if (!checkResult) {
                 DrvOutput id{drvPath, wantedOutput};
-                auto g = worker.makeDrvOutputSubstitutionGoal(id);
+                auto g = worker.makeBuildTraceEntrySubstitutionGoal(id);
                 substGoals.push_back(g);
                 auto nrFailed = co_await await(Goals{g});
 
                 if (nrFailed == 0) {
                     assert(g->outputInfo);
-                    auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(g->outputInfo->outPath));
+                    auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(g->outputInfo->outPath));
                     substGoals.push_back(pathGoal);
                     bool pathFailed = co_await await(Goals{pathGoal}) > 0;
 
@@ -117,7 +117,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                 }
             } else {
                 auto * cap = getDerivationCA(*drv);
-                auto pathGoal = upcast_goal(worker.makePathSubstitutionGoal(
+                auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
                     checkResult->first.outPath,
                     buildMode == bmRepair ? Repair : NoRepair,
                     cap ? std::optional{*cap} : std::nullopt));
@@ -446,7 +446,7 @@ Goal::Co<BuildResult> DerivationGoal::repairClosure()
             worker.store.printStorePath(drvPath));
         auto drvPath2 = outputsToDrv.find(i);
         if (drvPath2 == outputsToDrv.end())
-            waitees.push_back(upcast_goal(worker.makePathSubstitutionGoal(i, Repair)));
+            waitees.push_back(upcast_goal(worker.makeStoreObjectSubstitutionGoal(i, Repair)));
         else
             derivationsToRebuild.insert(drvPath2->second);
     }

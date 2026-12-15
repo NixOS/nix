@@ -30,7 +30,7 @@ class Worker;
  * safe because this goal is only used for a derivation's inputs.
  *
  * (In contrast, the goals that only look the build trace up must not build:
- * `DerivationGoal` looks up its own outputs with `DrvOutputSubstitutionGoal`
+ * `DerivationGoal` looks up its own outputs with `BuildTraceEntrySubstitutionGoal`
  * before building them, so building there would cause a cycle.)
  *
  * Only such a build obtains the store object itself. When the output is

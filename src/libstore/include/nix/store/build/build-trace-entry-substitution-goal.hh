@@ -22,12 +22,8 @@ class Worker;
  * It never falls back on building the output: `DerivationGoal` looks
  * up its own outputs with this goal before building them, so building
  * here would cause a cycle.
- *
- * @todo rename this `BuildTraceGoal` (hence `BuildTraceTrampolineGoal`'s
- * name), which will make sense especially once `Realisation` is renamed
- * to `BuildTraceEntry`.
  */
-class DrvOutputSubstitutionGoal : public Goal
+class BuildTraceEntrySubstitutionGoal : public Goal
 {
     void anchor() override;
 
@@ -39,7 +35,7 @@ class DrvOutputSubstitutionGoal : public Goal
     DrvOutput id;
 
 public:
-    DrvOutputSubstitutionGoal(const DrvOutput & id, Worker & worker);
+    BuildTraceEntrySubstitutionGoal(const DrvOutput & id, Worker & worker);
 
     /**
      * The realisation corresponding to the given output id.

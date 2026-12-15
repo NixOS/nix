@@ -36,7 +36,7 @@ extend-glob = ["args.cc"] # field of `glob_t`
 extend-identifiers = { gl_pathc = "gl_pathc" }
 
 [type.allow-thr]
-extend-glob = ["thread-pool.cc", "substitution-goal.cc", "substitution-goal.hh"] # std::thread variable name
+extend-glob = ["thread-pool.cc"] # std::thread variable name
 extend-identifiers = { thr = "thr" }
 
 [type.allow-abd]

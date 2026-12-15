@@ -8,15 +8,14 @@
 namespace nix {
 
 class Worker;
-class DrvOutputSubstitutionGoal;
+class BuildTraceEntrySubstitutionGoal;
 
 /**
  * This is the "outermost" goal type relating to build trace lookups.
  *
  * It handles nested `SingleDerivedPath::Built` (dynamic derivations) by
  * recursively resolving the path before delegating to
- * `DrvOutputSubstitutionGoal` (which should be renamed to
- * `BuildTraceGoal`, hence this goal's name).
+ * `BuildTraceEntrySubstitutionGoal`.
  *
  * This is analogous to `DerivationTrampolineGoal` which handles nested paths
  * for derivation building.

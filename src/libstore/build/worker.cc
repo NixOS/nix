@@ -2,8 +2,8 @@
 #include "nix/store/machines.hh"
 #include "nix/store/store-open.hh"
 #include "nix/store/build/worker.hh"
-#include "nix/store/build/substitution-goal.hh"
-#include "nix/store/build/drv-output-substitution-goal.hh"
+#include "nix/store/build/store-object-substitution-goal.hh"
+#include "nix/store/build/build-trace-entry-substitution-goal.hh"
 #include "nix/store/build/derivation-goal.hh"
 #include "nix/store/build/derivation-resolution-goal.hh"
 #include "nix/store/build/derivation-building-goal.hh"
@@ -110,15 +110,15 @@ Worker::makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDer
     return initGoalIfNeeded(derivationBuildingGoals[drvPath], drvPath, std::move(drv), *this, buildMode);
 }
 
-std::shared_ptr<PathSubstitutionGoal>
-Worker::makePathSubstitutionGoal(const StorePath & path, RepairFlag repair, std::optional<ContentAddress> ca)
+std::shared_ptr<StoreObjectSubstitutionGoal>
+Worker::makeStoreObjectSubstitutionGoal(const StorePath & path, RepairFlag repair, std::optional<ContentAddress> ca)
 {
-    return initGoalIfNeeded(substitutionGoals[path], path, *this, repair, ca);
+    return initGoalIfNeeded(storeObjectSubstitutionGoals[path], path, *this, repair, ca);
 }
 
-std::shared_ptr<DrvOutputSubstitutionGoal> Worker::makeDrvOutputSubstitutionGoal(const DrvOutput & id)
+std::shared_ptr<BuildTraceEntrySubstitutionGoal> Worker::makeBuildTraceEntrySubstitutionGoal(const DrvOutput & id)
 {
-    return initGoalIfNeeded(drvOutputSubstitutionGoals[id], id, *this);
+    return initGoalIfNeeded(buildTraceEntrySubstitutionGoals[id], id, *this);
 }
 
 std::shared_ptr<BuildTraceTrampolineGoal> Worker::makeBuildTraceTrampolineGoal(const SingleDerivedPath::Built & id)
@@ -140,7 +140,7 @@ GoalPtr Worker::makeGoal(const DerivedPath & req, BuildMode buildMode)
                 return makeDerivationTrampolineGoal(bfd.drvPath, bfd.outputs, buildMode);
             },
             [&](const DerivedPath::Opaque & bo) -> GoalPtr {
-                return makePathSubstitutionGoal(bo.path, buildMode == bmRepair ? Repair : NoRepair);
+                return makeStoreObjectSubstitutionGoal(bo.path, buildMode == bmRepair ? Repair : NoRepair);
             },
         },
         req.raw());
@@ -181,10 +181,10 @@ void Worker::removeGoal(GoalPtr goal)
         eraseIfSame(derivationResolutionGoals, drvResolutionGoal->drvPath);
     } else if (auto drvBuildingGoal = std::dynamic_pointer_cast<DerivationBuildingGoal>(goal)) {
         eraseIfSame(derivationBuildingGoals, drvBuildingGoal->drvPath);
-    } else if (auto subGoal = std::dynamic_pointer_cast<PathSubstitutionGoal>(goal)) {
-        eraseIfSame(substitutionGoals, subGoal->getStorePath());
-    } else if (auto subGoal = std::dynamic_pointer_cast<DrvOutputSubstitutionGoal>(goal)) {
-        eraseIfSame(drvOutputSubstitutionGoals, subGoal->id);
+    } else if (auto subGoal = std::dynamic_pointer_cast<StoreObjectSubstitutionGoal>(goal)) {
+        eraseIfSame(storeObjectSubstitutionGoals, subGoal->getStorePath());
+    } else if (auto subGoal = std::dynamic_pointer_cast<BuildTraceEntrySubstitutionGoal>(goal)) {
+        eraseIfSame(buildTraceEntrySubstitutionGoals, subGoal->id);
     } else if (auto btGoal = std::dynamic_pointer_cast<BuildTraceTrampolineGoal>(goal)) {
         removeSlotIfSame(buildTraceTrampolineGoals, btGoal->id);
     } else if (auto doGoal = std::dynamic_pointer_cast<DerivedOutputGoal>(goal)) {
@@ -290,12 +290,12 @@ void Worker::markContentsGood(const StorePath & path)
     pathContentsGoodCache.insert_or_assign(path, true);
 }
 
-GoalPtr upcast_goal(std::shared_ptr<PathSubstitutionGoal> subGoal)
+GoalPtr upcast_goal(std::shared_ptr<StoreObjectSubstitutionGoal> subGoal)
 {
     return subGoal;
 }
 
-GoalPtr upcast_goal(std::shared_ptr<DrvOutputSubstitutionGoal> subGoal)
+GoalPtr upcast_goal(std::shared_ptr<BuildTraceEntrySubstitutionGoal> subGoal)
 {
     return subGoal;
 }

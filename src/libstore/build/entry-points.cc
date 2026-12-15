@@ -1,7 +1,7 @@
 #include "nix/store/derivations.hh"
 #include "nix/store/derivation/resolution.hh"
 #include "nix/store/build/worker.hh"
-#include "nix/store/build/substitution-goal.hh"
+#include "nix/store/build/store-object-substitution-goal.hh"
 #include "nix/store/build/derivation-trampoline-goal.hh"
 #include "nix/util/strings.hh"
 #include <memory>
@@ -65,7 +65,7 @@ void Worker::buildPaths(const std::vector<DerivedPath> & reqs, BuildMode buildMo
         if (!i->buildResult || i->buildResult->tryGetFailure()) {
             if (auto i2 = dynamic_cast<DerivationTrampolineGoal *>(i.get()))
                 failed.insert(i2->drvReq->to_string(store));
-            else if (auto i2 = dynamic_cast<PathSubstitutionGoal *>(i.get()))
+            else if (auto i2 = dynamic_cast<StoreObjectSubstitutionGoal *>(i.get()))
                 failed.insert(store.printStorePath(i2->getStorePath()));
         }
     }
@@ -140,7 +140,7 @@ void Worker::ensurePath(const StorePath & path)
     if (store.isValidPath(path))
         return;
 
-    GoalPtr goal = makePathSubstitutionGoal(path);
+    GoalPtr goal = makeStoreObjectSubstitutionGoal(path);
     Goals goals = {goal};
 
     run(goals);
@@ -155,7 +155,7 @@ void Worker::ensurePath(const StorePath & path)
 
 void Worker::repairPath(const StorePath & path)
 {
-    GoalPtr goal = makePathSubstitutionGoal(path, Repair);
+    GoalPtr goal = makeStoreObjectSubstitutionGoal(path, Repair);
     Goals goals = {goal};
 
     run(goals);

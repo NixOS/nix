@@ -20,8 +20,8 @@ using std::map;
  * those succeed, the derivation is attempted to be built.
  *
  * This is a purely "administrative" goal type, which doesn't do any
- * "real work" of substituting (that would be `PathSubstitutionGoal` or
- * `DrvOutputSubstitutionGoal`) or building (that would be a
+ * "real work" of substituting (that would be `StoreObjectSubstitutionGoal` or
+ * `BuildTraceEntrySubstitutionGoal`) or building (that would be a
  * `DerivationBuildingGoal`). This goal type creates those types of
  * goals to attempt each way of realisation a derivation; they are tried
  * sequentially in order of preference.
