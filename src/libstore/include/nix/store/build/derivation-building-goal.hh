@@ -48,20 +48,11 @@ private:
     const StorePath drvPath;
 
     /**
-     * The derivation to build.
-     */
-    const ref<const BasicDerivation> drv;
-
-    /**
-     * The remainder is state held during the build.
-     */
-
-    const BuildMode buildMode;
-
-    /**
      * The states.
+     *
+     * @param drv The derivation to build.
      */
-    Co<BuildResult> init();
+    Co<BuildResult> init(ref<const BasicDerivation> drv, BuildMode buildMode);
 };
 
 } // namespace nix
