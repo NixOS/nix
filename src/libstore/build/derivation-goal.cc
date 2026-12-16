@@ -248,7 +248,7 @@ DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath
                             for (auto * drvStore : {&worker.evalStore, &worker.store})
                                 if (drvStore->isValidPath(depDrvPath))
                                     return worker.store.queryDerivationOutputMap(depDrvPath, drvStore);
-                            assert(false);
+                            unreachable();
                         }();
                         auto outMapPath = outMap.find(built.output);
                         if (outMapPath == outMap.end()) {

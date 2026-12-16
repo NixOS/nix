@@ -412,7 +412,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
                     return git::dumpHash(outputHash.hashAlgo, {makeFSSourceAccessor(actualPath), CanonPath::root}).hash;
                 }
                 }
-                assert(false);
+                unreachable();
             }();
 
             auto newInfo0 = ValidPathInfo::makeFromCA(
@@ -500,7 +500,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
                 [&](const DerivationOutput::Deferred &) -> ValidPathInfo {
                     // No derivation should reach that point without having been
                     // rewritten first
-                    assert(false);
+                    unreachable();
                 },
 
                 [&](const DerivationOutput::Impure & doi) {

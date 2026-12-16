@@ -18,7 +18,7 @@ std::string_view makeFileIngestionPrefix(FileIngestionMethod m)
         experimentalFeatureSettings.require(Xp::GitHashing);
         return "git:";
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -32,7 +32,7 @@ std::string_view ContentAddressMethod::render() const
     case ContentAddressMethod::Raw::Git:
         return renderFileIngestionMethod(getFileIngestionMethod());
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -55,7 +55,7 @@ static ContentAddressMethod fileIngestionMethodToContentAddressMethod(FileIngest
     case FileIngestionMethod::Git:
         return ContentAddressMethod::Raw::Git;
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -77,7 +77,7 @@ std::string_view ContentAddressMethod::renderPrefix() const
     case ContentAddressMethod::Raw::Git:
         return makeFileIngestionPrefix(getFileIngestionMethod());
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -109,7 +109,7 @@ static std::string renderPrefixModern(const ContentAddressMethod & ca)
     case ContentAddressMethod::Raw::Git:
         return "fixed:" + makeFileIngestionPrefix(ca.getFileIngestionMethod());
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -130,7 +130,7 @@ FileIngestionMethod ContentAddressMethod::getFileIngestionMethod() const
     case ContentAddressMethod::Raw::Text:
         return FileIngestionMethod::Flat;
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -144,7 +144,7 @@ FileSerialisationMethod ContentAddressMethod::getFileSerialisationMethod() const
     case ContentAddressMethod::Raw::Git:
         return FileSerialisationMethod::NixArchive;
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -265,7 +265,7 @@ ContentAddressWithReferences ContentAddressWithReferences::withoutRefs(const Con
             .references = {},
         };
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -289,7 +289,7 @@ ContentAddressWithReferences::fromParts(ContentAddressMethod method, Hash hash, 
             .references = std::move(refs),
         };
     default:
-        assert(false);
+        unreachable();
     }
 }
 

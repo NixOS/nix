@@ -100,7 +100,7 @@ void WorkerProto::Serialise<BuildMode>::write(
         conn.to << uint8_t{2};
         break;
     default:
-        assert(false);
+        unreachable();
     };
 }
 
@@ -140,7 +140,7 @@ void WorkerProto::Serialise<GCAction>::write(
         conn.to << unsigned{3};
         break;
     default:
-        assert(false);
+        unreachable();
     }
 }
 
@@ -174,7 +174,7 @@ void WorkerProto::Serialise<std::optional<TrustedFlag>>::write(
             conn.to << uint8_t{2};
             break;
         default:
-            assert(false);
+            unreachable();
         };
     }
 }
