@@ -22,6 +22,6 @@ export NIX_DAEMON_SOCKET_PATH=$sock
 startDaemon
 
 out=$(nix --extra-experimental-features nix-command store ping 2>&1)
-echo "$out" | grep -q 'Store URL' || fail "unexpected ping output: $out"
+echo "$out" | grepQuiet 'Store URL' || fail "unexpected ping output: $out"
 
 killDaemon
