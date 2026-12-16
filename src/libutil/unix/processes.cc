@@ -2,6 +2,7 @@
 #include "nix/util/environment-variables.hh"
 #include "nix/util/executable-path.hh"
 #include "nix/util/fmt.hh"
+#include "nix/util/serialise.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/processes.hh"
 #include "nix/util/finally.hh"
@@ -190,16 +191,81 @@ void killUser(uid_t uid, gid_t gid)
        we have pidfd_open facilities and integration with the event loop.
        Also we should improve error reporting facilities for exec helpers. */
 
+#if UTIL_EMBED_EXEC_HELPERS
+    /* Embedding, useful for single-binary static installations. In this case we use fileless execution. */
+
+#  ifndef __linux__
+#    error "embedding exec helpers is only supported on Linux"
+#  endif
+
+    /* Initialised once, but lazily on first use. */
+    static AutoCloseFD fd = [] {
+        static const unsigned char helper[] = {
+#  embed "kill-current-user"
+        };
+
+        /* TODO: Factor out this code when it becomes useful in more places. */
+
+/* Polyfill for musl. Apparently 6.3 is too new for it. */
+#  ifndef MFD_EXEC
+#    define MFD_EXEC 0x10U
+#  endif
+
+        static constexpr const char * fdname = "kill-current-user";
+        unsigned flags = MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC;
+
+        AutoCloseFD fd = ::memfd_create(fdname, flags);
+        if (!fd) {
+            if (errno == EINVAL) {
+                /* Try again without MFD_EXEC. */
+                flags &= ~MFD_EXEC;
+                fd = ::memfd_create(fdname, flags);
+            }
+            /* Maybe the retry helped. */
+            if (!fd)
+                throw SysError("memfd_create failed");
+        }
+
+        if (::ftruncate(fd.get(), sizeof(helper)) == -1)
+            throw SysError("truncating a memfd");
+
+        /* Copy the exec helper into the fd. */
+
+        {
+            FdSink sink(fd.get());
+            StringSource source(std::string_view(reinterpret_cast<const char *>(helper), sizeof(helper)));
+            source.drainInto(sink);
+            sink.flush();
+        }
+
+        /* And seal it now, so that it can't ever be modified. */
+
+        if (::fcntl(fd.get(), F_ADD_SEALS, F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_WRITE | F_SEAL_SEAL) == -1)
+            throw SysError("sealing memfd");
+
+        return fd;
+    }();
+
+    static const std::filesystem::path program = "/proc/self/fd/0";
+    static const std::array<FdRedirection, 1> fdr = {
+        /* Just need to avoid closing the fd before exec. stdin is never used. */
+        FdRedirection{.from = fd.get(), .to = FdRedirection::stdInput},
+    };
+#else
+    static const std::filesystem::path program = UTIL_LIBEXEC_DIR "/kill-current-user";
+    static constexpr std::span<FdRedirection> fdr = {};
+#endif
+
     Pid pid = spawnProgram(
         {
-            .program = UTIL_LIBEXEC_DIR "/kill-current-user",
+            .program = program,
             .lookupPath = false,
             .uid = uid,
             .gid = gid,
             /* No environment at all. Nothing is affected by it in the child. */
             .environment = OsStringMap{},
         },
-        /*fdr=*/{});
+        fdr);
     int status = pid.wait();
     if (!statusOk(status))
         throw Error("cannot kill processes for uid '%1%': %2%", uid, statusToString(status));

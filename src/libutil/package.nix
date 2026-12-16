@@ -54,7 +54,7 @@ mkMesonLibrary (finalAttrs: {
   outputs = [
     "out"
   ]
-  ++ lib.optional (!stdenv.hostPlatform.isWindows) "exec";
+  ++ lib.optional (!stdenv.hostPlatform.isWindows && !stdenv.hostPlatform.isStatic) "exec";
 
   buildInputs = [
     brotli
@@ -72,10 +72,13 @@ mkMesonLibrary (finalAttrs: {
 
   mesonFlags = [
     (lib.mesonEnable "cpuid" stdenv.hostPlatform.isx86_64)
+    (lib.mesonBool "embed-exec-helpers" stdenv.hostPlatform.isStatic)
   ]
   # Put the libexec helpers into a separate output to avoid pulling
   # in the shared objects into the nix-cli closure.
-  ++ lib.optional (!stdenv.hostPlatform.isWindows) "--libexecdir=${placeholder "exec"}/libexec";
+  ++ lib.optional (
+    !stdenv.hostPlatform.isWindows && !stdenv.hostPlatform.isStatic
+  ) "--libexecdir=${placeholder "exec"}/libexec";
 
   meta = {
     platforms = lib.platforms.unix ++ lib.platforms.windows;

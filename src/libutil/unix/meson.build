@@ -69,16 +69,6 @@ configdata_unix.set(
   description : 'Optionally used for optimised file copying',
 )
 
-fs = import('fs')
-prefix = get_option('prefix')
-util_libexecdir = get_option('libexecdir') / 'nix'
-
-if not fs.is_absolute(util_libexecdir)
-  util_libexecdir = prefix / util_libexecdir
-endif
-
-configdata_unix.set_quoted('UTIL_LIBEXEC_DIR', util_libexecdir)
-
 subdir('libexec')
 
 config_unix_priv_h = configure_file(
