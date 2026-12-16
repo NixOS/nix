@@ -1,6 +1,7 @@
 #include "nix/util/file-system-at.hh"
 #include "nix/util/file-system.hh"
 #include "nix/util/signals.hh"
+#include "nix/util/serialise.hh"
 #include "nix/util/source-accessor.hh"
 #include "nix/util/strings.hh"
 #include "nix/util/system-error.hh"
@@ -11,6 +12,7 @@
 
 #if defined(__linux__)
 #  include <sys/syscall.h> /* pull __NR_* definitions */
+#  include <sys/mman.h>
 #endif
 
 #if defined(__linux__) && defined(__NR_openat2)
@@ -391,5 +393,48 @@ std::optional<PosixStat> maybeFstatat(Descriptor dirFd, const OsCanonPath & path
     }
     return st;
 }
+
+#ifdef __linux__
+
+AutoCloseFD linux::makeExecutableMemfd(std::span<const std::byte> bytes, const char * name)
+{
+/* Polyfill for musl. Apparently 6.3 is too new for it. */
+#  ifndef MFD_EXEC
+#    define MFD_EXEC 0x10U
+#  endif
+
+    unsigned flags = MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC;
+
+    AutoCloseFD fd = ::memfd_create(name, flags);
+    if (!fd) {
+        if (errno == EINVAL) {
+            /* Try again without MFD_EXEC. */
+            flags &= ~MFD_EXEC;
+            fd = ::memfd_create(name, flags);
+        }
+        /* Maybe the retry helped. */
+        if (!fd)
+            throw SysError("memfd_create failed");
+    }
+
+    if (::ftruncate(fd.get(), bytes.size()) == -1)
+        throw SysError("truncating a memfd");
+
+    /* Copy the exec helper into the fd. */
+
+    FdSink sink(fd.get());
+    StringSource source(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()));
+    source.drainInto(sink);
+    sink.flush();
+
+    /* And seal it now, so that it can't ever be modified. */
+
+    if (::fcntl(fd.get(), F_ADD_SEALS, F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_WRITE | F_SEAL_SEAL) == -1)
+        throw SysError("sealing memfd");
+
+    return fd;
+}
+
+#endif // __linux__
 
 } // namespace nix

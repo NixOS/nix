@@ -23,6 +23,7 @@
 #include "nix/util/system-error.hh"
 
 #include <optional>
+#include <span>
 #include <system_error>
 
 #ifdef _WIN32
@@ -240,6 +241,11 @@ namespace linux {
  */
 std::optional<Result<AutoCloseFD, NativeError>>
 openat2(Descriptor dirFd, const char * path, uint64_t flags, uint64_t mode, uint64_t resolve);
+
+/**
+ * Create an executable memfd from bytes.
+ */
+AutoCloseFD makeExecutableMemfd(std::span<const std::byte> bytes, const char * name);
 
 } // namespace linux
 #endif
