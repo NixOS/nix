@@ -55,6 +55,8 @@ deps_public += nlohmann_json
 sqlite = dependency('sqlite3', 'sqlite', version : '>= 3.35')
 deps_private += sqlite
 
+deps_private += dependency('libfyaml', version : '=1.0.0', include_type : 'system')
+
 bdw_gc_required = get_option('gc').disable_if(
   'address' in get_option('b_sanitize'),
   error_message : 'Building with Boehm GC and ASAN is not supported',
