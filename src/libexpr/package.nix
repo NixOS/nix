@@ -15,6 +15,7 @@
   nlohmann_json,
   sqlite,
   toml11,
+  libfyaml,
   libcpuid,
 
   # Configuration Options
@@ -67,6 +68,7 @@ mkMesonLibrary (finalAttrs: {
   buildInputs = [
     sqlite
     toml11
+    libfyaml
   ]
   ++ lib.optional stdenv.hostPlatform.isx86_64 libcpuid;
 
