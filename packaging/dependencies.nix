@@ -45,23 +45,27 @@ scope: {
       );
   };
 
-  # Boost 1.93 is still in beta, so Nixpkgs doesn't have it yet. This
-  # mirrors how Nixpkgs builds its `boostNNN` attributes: `b2` is built
-  # from the same source as the libraries.
-  #
   boost193 = lib.fix (
     self:
-    # TODO Before the next Nix release, upstream `boost193` (the final
-    # 1.93.0) to Nixpkgs and use `pkgs.boost193` instead of this.
+    # TODO: Backport https://github.com/NixOS/nixpkgs/pull/601518 to 26.11 maybe.
     pkgs.callPackage (pkgs.path + "/pkgs/development/libraries/boost/generic.nix") {
       boost-build = pkgs.buildPackages.boost-build.override {
         useBoost = self;
       };
       version = "1.93.0";
-      src = pkgs.fetchurl {
-        url = "https://archives.boost.io/beta/1.93.0.beta1/source/boost_1_93_0_b1.tar.bz2";
-        # SHA256 from https://archives.boost.io/beta/1.93.0.beta1/source/boost_1_93_0_b1.tar.bz2.json
-        sha256 = "d195115f488cf1a30670a005967f28a933471f00151e4eef37b63e085f60528d";
+      src = pkgs.applyPatches {
+        src = pkgs.fetchurl {
+          url = "https://archives.boost.io/release/1.93.0/source/boost_1_93_0.tar.bz2";
+          hash = "sha256-85ipJxw2PHprtR9Xc025Im3YqJviutZ5K6kGyeWw/rs=";
+        };
+        patches = [
+          # Fix build with musl.
+          (pkgs.fetchpatch {
+            url = "https://github.com/boostorg/serialization/commit/3e4f164ed226215bf2772a4f04a621a516d7978c.patch";
+            relative = "include";
+            hash = "sha256-p9Zn8If+ZmWqS1FyaRSv8NaclRZtcq3f9QWAYbWuqww=";
+          })
+        ];
       };
     }
   );
