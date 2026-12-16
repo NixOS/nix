@@ -190,10 +190,30 @@ class YAMLReader
             fail("expected a scalar, sequence or mapping");
     }
 
+    void document(Value & v)
+    {
+        if (event->type != FYET_DOCUMENT_START)
+            fail("expected document start");
+        auto doc = event->document_start.document_state;
+        if (fy_document_state_version_explicit(doc) || fy_document_state_tags_explicit(doc))
+            fail("YAML and TAG directives are unsupported");
+        next();
+        node(v, 0);
+        if (next() != FYET_DOCUMENT_END)
+            fail("expected document end");
+    }
+
+    static fy_parser * createParser()
+    {
+        fy_parse_cfg cfg{};
+        cfg.flags = fy_parse_cfg_flags(FYPCF_QUIET | FYPCF_DEFAULT_VERSION_1_2 | FYPCF_JSON_NONE);
+        return fy_parser_create(&cfg);
+    }
+
 public:
-    YAMLReader(EvalState & state, const fy_parse_cfg & cfg)
+    YAMLReader(EvalState & state, std::string_view input)
         : state(state)
-        , parser(fy_parser_create(&cfg), fy_parser_destroy)
+        , parser(createParser(), fy_parser_destroy)
         , diag(parser ? fy_parser_get_diag(parser.get()) : nullptr, fy_diag_unref)
         , event(nullptr, FreeEvent{parser.get()})
     {
@@ -206,50 +226,51 @@ public:
         config.output_fn = [](fy_diag *, void *, const char *, size_t) {};
         fy_diag_set_cfg(diag.get(), &config);
         fy_diag_set_collect_errors(diag.get(), true);
-    }
 
-    void parse(std::string_view input, Value & v)
-    {
         if (fy_parser_set_string(parser.get(), input.data(), input.size()))
             fail("cannot read input");
         if (next() != FYET_STREAM_START)
             fail("expected stream start");
+    }
 
+    void parse(Value & v)
+    {
+        if (next() == FYET_STREAM_END)
+            fail("expected exactly one document, got none");
+        document(v);
+        if (next() != FYET_STREAM_END)
+            fail("expected exactly one document, use builtins.fromYAMLAll for multiple documents");
+    }
+
+    void parseAll(Value & v)
+    {
         ValueVector documents;
         while (next() != FYET_STREAM_END) {
-            if (event->type != FYET_DOCUMENT_START)
-                fail("expected document start");
-            auto doc = event->document_start.document_state;
-            if (fy_document_state_version_explicit(doc) || fy_document_state_tags_explicit(doc))
-                fail("YAML and TAG directives are unsupported");
-            next();
             documents.push_back(state.allocValue());
-            node(*documents.back(), 0);
-            if (next() != FYET_DOCUMENT_END)
-                fail("expected document end");
+            document(*documents.back());
         }
-        if (documents.empty())
-            fail("expected at least one document");
-        if (documents.size() == 1)
-            v = *documents.front();
-        else
-            makeList(v, documents);
+        makeList(v, documents);
     }
 };
 
 void prim_fromYAML(EvalState & state, CallSite, Value * const * args, Value & v)
 {
     auto input = state.forceStringNoCtx(*args[0], noPos, "while evaluating the argument passed to builtins.fromYAML");
-    fy_parse_cfg cfg{};
-    cfg.flags = fy_parse_cfg_flags(FYPCF_QUIET | FYPCF_DEFAULT_VERSION_1_2 | FYPCF_JSON_NONE);
-    YAMLReader(state, cfg).parse(input, v);
+    YAMLReader(state, input).parse(v);
+}
+
+void prim_fromYAMLAll(EvalState & state, CallSite, Value * const * args, Value & v)
+{
+    auto input =
+        state.forceStringNoCtx(*args[0], noPos, "while evaluating the argument passed to builtins.fromYAMLAll");
+    YAMLReader(state, input).parseAll(v);
 }
 
 RegisterPrimOp primop_fromYAML({
     .name = "__fromYAML",
     .args = {"e"},
     .doc = R"(
-      Parse a string *e* containing a subset of YAML 1.2.
+      Parse exactly one document from a string *e* using a subset of YAML 1.2.
 
       ```nix
       builtins.fromYAML "items: [true, 'true', yes]"
@@ -261,15 +282,32 @@ RegisterPrimOp primop_fromYAML({
       unique strings, so quote keys such as `true` or `42` to keep them as strings.
       Quoted and block scalars always produce strings.
 
-      A single document returns its value directly. Multiple documents return a list
-      of their values in order. For example, `"[a, b]"` and `"a\n---\nb"` both
-      produce `[ "a" "b" ]`.
+      For streams with zero or multiple documents, use [`builtins.fromYAMLAll`](#builtins-fromYAMLAll).
 
-      Empty streams, empty documents, anchors, aliases, merge keys, explicit tags
-      and directives are unsupported. Each document can contain up to 64 levels
+      Empty documents, anchors, aliases, merge keys, explicit tags and directives
+      are unsupported. Each document can contain up to 64 levels
       of nested mappings and sequences.
     )",
     .impl = prim_fromYAML,
+    .experimentalFeature = Xp::FromYaml,
+});
+
+RegisterPrimOp primop_fromYAMLAll({
+    .name = "__fromYAMLAll",
+    .args = {"e"},
+    .doc = R"(
+      Parse a YAML stream *e* and return a list of its documents in source order.
+      Each document follows the same rules as [`builtins.fromYAML`](#builtins-fromYAML).
+
+      ```nix
+      builtins.fromYAMLAll ""          # [ ]
+      builtins.fromYAMLAll "[a, b]"    # [ [ "a" "b" ] ]
+      builtins.fromYAMLAll "a\n---\nb" # [ "a" "b" ]
+      ```
+
+      An empty or invalid document fails the entire call.
+    )",
+    .impl = prim_fromYAMLAll,
     .experimentalFeature = Xp::FromYaml,
 });
 

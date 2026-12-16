@@ -26,14 +26,17 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size)
     static fetchers::Settings fetchSettings;
     static EvalSettings settings{readOnly};
     static EvalState state({}, openStore("dummy://"), fetchSettings, settings, nullptr);
-    auto & parse = state.getBuiltin("fromYAML");
-    Value arg, result;
+    Value arg;
     arg.mkString(input, state.mem);
-    try {
-        state.callFunction(parse, arg, result, noPos);
-    } catch (const EvalError &) {
-        return 0;
+    for (auto name : {"fromYAML", "fromYAMLAll"}) {
+        auto & parse = state.getBuiltin(name);
+        Value result;
+        try {
+            state.callFunction(parse, arg, result, noPos);
+        } catch (const EvalError &) {
+            continue;
+        }
+        state.forceValueDeep(result);
     }
-    state.forceValueDeep(result);
     return 0;
 }
