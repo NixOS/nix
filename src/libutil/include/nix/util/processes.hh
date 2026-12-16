@@ -158,8 +158,8 @@ struct SpawnOptions
     std::filesystem::path program;
     bool lookupPath = true;
     OsStrings args;
-#ifndef _WIN32
     std::optional<std::string> argv0;
+#ifndef _WIN32
     std::optional<uid_t> uid;
     std::optional<uid_t> gid;
 #endif

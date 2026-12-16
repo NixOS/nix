@@ -530,10 +530,10 @@ static void daemonLoop(
                         .program = *selfProgramPath,
                         .lookupPath = false,
                         .args = std::move(args),
-#ifndef _WIN32
                         // For debugging, stuff the pid into argv[0]. The cli considers everything after the last
                         // dot to be the "extension". (Ab)use that feature.
                         .argv0 = fmt("nix-daemon.worker%s", peer.pid ? fmt("-%d", *peer.pid) : ""),
+#ifndef _WIN32
                         .chdir = OS_STR("/"),
 #endif
                         .environment = workerEnv,

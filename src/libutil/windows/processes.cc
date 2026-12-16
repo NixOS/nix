@@ -202,7 +202,10 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
         envline += (envVar.first + L'=' + envVar.second + L'\0');
     }
 
-    OsString cmdline = windowsEscape(options.program.native(), false);
+    /* As with `execve`, `argv0` is only what the child sees as its
+       first argument; which executable runs is still `program`, so
+       it is then passed separately as the application name. */
+    OsString cmdline = windowsEscape(options.argv0 ? string_to_os_string(*options.argv0) : options.program.native(), false);
     for (const auto & arg : options.args) {
         // TODO: This isn't the right way to escape windows command
         // See https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw
@@ -212,8 +215,8 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
 
     PROCESS_INFORMATION procInfo = {0};
     if (CreateProcessW(
-            // EXE path is provided in the cmdline
-            NULL,
+            // Otherwise the EXE path is provided in the cmdline
+            options.argv0 ? options.program.c_str() : NULL,
             cmdline.data(),
             NULL,
             NULL,
