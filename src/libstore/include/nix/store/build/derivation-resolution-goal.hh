@@ -55,6 +55,10 @@ inline const BuildResult::Failure * goalFailure(const DerivationResolutionResult
  * `Derivation::tryResolve`) simplifies its inputs, replacing
  * `inputDrvs` with `inputSrcs`.
  *
+ * It implements the [derivation rule](https://nix.dev/manual/nix/latest/store/resolution.html#big-step-derivation)
+ * of big-step resolution, resolving each input with
+ * @ref deriveBuildTraceEntry.
+ *
  * Conceptually, we resolve all derivations. For input-addressed
  * derivations (that don't transtively depend on content-addressed
  * derivations), however, we don't actually use the resolved derivation,
