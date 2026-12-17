@@ -13,6 +13,9 @@ class Worker;
  * Try to obtain a base (not derived)
  * @ref build_trace::Entry "build trace entry" for the given key.
  *
+ * This is the build trace lookup of the
+ * [output path resolution](https://nix.dev/manual/nix/latest/store/resolution.html#rule-output-path) rule.
+ *
  * This goal takes a concrete `build_trace::Key` (a derivation's store path
  * and output name), and looks up its `build_trace::Value`, locally and
  * then from substituters. For nested/dynamic derivations, see

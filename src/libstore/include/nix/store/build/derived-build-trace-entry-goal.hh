@@ -14,6 +14,9 @@ class Worker;
  * [derived build trace entry](https://nix.dev/manual/nix/latest/store/build-trace.html#derived)
  * of a single derived output, building the output if need be.
  *
+ * It implements the [output rule](https://nix.dev/manual/nix/latest/store/resolution.html#big-step-output) of
+ * big-step resolution, one step for each premise.
+ *
  * It handles nested `SingleDerivedPath::Built` (dynamic derivations) by
  * getting the derivation with this goal in turn, which may build it. It
  * then looks the entry up: statically, or with
