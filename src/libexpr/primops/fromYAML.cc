@@ -7,6 +7,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <fast_float/fast_float.h>
 #include <libfyaml/libfyaml-core.h>
 
 namespace nix {
@@ -104,7 +105,7 @@ class YAMLReader
         }
         if (magnitude.find_first_of(".0123456789") == 0) {
             NixFloat f;
-            auto [ptr, ec] = std::from_chars(number.data(), end, f, std::chars_format::general);
+            auto [ptr, ec] = fast_float::from_chars(number.data(), end, f);
             if (ptr == end) {
                 if (ec != std::errc{} || !std::isfinite(f) || std::fpclassify(f) == FP_SUBNORMAL)
                     fail("floating-point number out of range");

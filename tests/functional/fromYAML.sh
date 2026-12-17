@@ -35,6 +35,7 @@ assert manifest == {
 assert parse "[null, Null, ~, FALSE, True, yes, on, 2026-12-12]" == [ null null null false true "yes" "on" "2026-12-12" ];
 assert parse "[0x10, 0o10, +012, -2, 1e2, .5, 3.]" == [ 16 8 12 (-2) 100 0.5 3 ];
 assert builtins.isFloat (parse "1e2") && builtins.isInt (parse "0x10");
+assert parse "[+.5, -1.25E+2, 1e, 1.2.3, 0x1p2]" == [ 0.5 (-125.0) "1e" "1.2.3" "0x1p2" ];
 assert parse "9223372036854775807" == 9223372036854775807;
 assert parse "-9223372036854775808" == (-9223372036854775807 - 1);
 assert parse "['null', 'true', '1', '', 0.1.16]" == [ "null" "true" "1" "" "0.1.16" ];
@@ -96,6 +97,7 @@ rejectYAML '9223372036854775808' "64-bit range"
 rejectYAML '-9223372036854775809' "64-bit range"
 rejectYAML '1e400' "floating-point number out of range"
 rejectYAML '1e-400' "floating-point number out of range"
+rejectYAML '1e-310' "floating-point number out of range"
 rejectYAML '.nan' "non-finite"
 rejectYAML '-.Inf' "non-finite"
 

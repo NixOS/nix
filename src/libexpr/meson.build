@@ -61,6 +61,14 @@ deps_private += dependency(
   include_type : 'system',
 )
 
+# libc++ only provides floating-point std::from_chars on macOS 26 and later.
+deps_private_no_pkgconfig += dependency(
+  'FastFloat',
+  method : 'cmake',
+  modules : [ 'FastFloat::fast_float' ],
+  include_type : 'system',
+)
+
 bdw_gc_required = get_option('gc').disable_if(
   'address' in get_option('b_sanitize'),
   error_message : 'Building with Boehm GC and ASAN is not supported',
