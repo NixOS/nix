@@ -223,6 +223,7 @@ rec {
       "${componentTestsPrefix}nix-json-schema-checks" = nixComponentsInstrumented.nix-json-schema-checks;
     };
 
+  # TODO: Move into packaging/coverage.nix
   codeCoverage =
     let
       componentsTestsToProfile =

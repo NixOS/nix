@@ -69,25 +69,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - scenario: on ubuntu
-            runs-on: ubuntu-24.04
-            os: linux
-            instrumented: false
-            primary: true
-            stdenv: stdenv
-          - scenario: on macos
-            runs-on: macos-15
-            os: darwin
-            instrumented: false
-            primary: true
-            stdenv: stdenv
-          - scenario: on ubuntu (with sanitizers / coverage)
-            runs-on: ubuntu-24.04
-            os: linux
-            instrumented: true
-            primary: false
-            stdenv: clangStdenv
-    name: tests ${{ matrix.scenario }}
+          - runs-on: ubuntu-24.04
+            system: x86_64-linux
+          - runs-on: ubuntu-24.04-arm
+            system: aarch64-linux
+          - runs-on: macos-15
+            system: aarch64-darwin
+          - runs-on: ubuntu-24.04
+            system: i686-linux
+    name: tests on ${{ matrix.system }}
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 60
     steps:
@@ -99,51 +89,70 @@ jobs:
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         dogfood: ${{ github.event_name == 'workflow_dispatch' && inputs.dogfood || github.event_name != 'workflow_dispatch' }}
-        # The sandbox would otherwise be disabled by default on Darwin
-        extra_nix_config: "sandbox = true"
-    # Since ubuntu 22.30, unprivileged usernamespaces are no longer allowed to map to the root user:
-    # https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces
-    - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      if: matrix.os == 'linux'
+        extra_nix_config: |
+          system = ${{ matrix.system }}
     - name: Run component tests
-      run: |
-        NIX_BUILD_FLAGS="--arg withInstrumentation $INSTRUMENTED --argstr stdenv $STDENV"
-        nix build --file ci/gha/tests/wrapper.nix componentTests -L $NIX_BUILD_FLAGS
-        echo "NIX_BUILD_FLAGS=$NIX_BUILD_FLAGS" >> "$GITHUB_ENV"
-      env:
-        # Sanitizers + coverage
-        INSTRUMENTED: ${{ matrix.instrumented }}
-        STDENV: ${{ matrix.stdenv }}
+      run: nix build --file ci/gha/tests componentTests -L
     - name: Run root unit tests
       run: |
-        nix build --file ci/gha/tests/wrapper.nix nixComponentsInstrumented.nix-util-tests -L $NIX_BUILD_FLAGS --out-link result-root-tests
+        nix build --file ci/gha/tests nixComponentsInstrumented.nix-util-tests -L --out-link result-root-tests
         sudo -n ./result-root-tests/bin/nix-util-tests --gtest_filter='Root*'
     - name: Run VM tests
-      run: |
-        nix build --file ci/gha/tests/wrapper.nix vmTests -L $NIX_BUILD_FLAGS
-      if: ${{ matrix.os == 'linux' }}
+      run: nix build --file ci/gha/tests vmTests -L
+      if: ${{ runner.os == 'Linux' }}
     - name: Run flake checks and prepare the installer tarball
       run: |
         ci/gha/tests/build-checks
         ci/gha/tests/prepare-installer-for-github-actions
-      if: ${{ matrix.primary }}
-    - name: Collect code coverage
-      run: |
-        nix build --file ci/gha/tests/wrapper.nix codeCoverage.coverageReports -L $NIX_BUILD_FLAGS --out-link coverage-reports
-        cat coverage-reports/index.txt >> $GITHUB_STEP_SUMMARY
-      if: ${{ matrix.instrumented }}
-    - name: Upload coverage reports
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: coverage-reports
-        path: coverage-reports/
-      if: ${{ matrix.instrumented }}
     - name: Upload installer tarball
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: installer-${{matrix.os}}
+        name: installer-${{ matrix.system }}
         path: out/*
-      if: ${{ matrix.primary }}
+
+  instrumented-tests:
+    needs: basic-checks
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: ubuntu-24.04
+            system: x86_64-linux
+          - runs-on: ubuntu-24.04-arm
+            system: aarch64-linux
+          # TODO: Run sanitizers testing on macOS too.
+    name: sanitized builds on ${{ matrix.system }}
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: ./.github/actions/install-nix-action # zizmor: ignore[self-repository]
+      with:
+        github_token: ${{ secrets.GITHUB_TOKEN }}
+        dogfood: ${{ github.event_name == 'workflow_dispatch' && inputs.dogfood || github.event_name != 'workflow_dispatch' }}
+        extra_nix_config: |
+          system = ${{ matrix.system }}
+    - name: Run component tests
+      run: nix build --file ci/gha/tests/instrumented.nix componentTests -L
+    - name: Run root unit tests
+      run: |
+        nix build --file ci/gha/tests/instrumented.nix nixComponentsInstrumented.nix-util-tests -L --out-link result-root-tests
+        sudo -n ./result-root-tests/bin/nix-util-tests --gtest_filter='Root*'
+    - name: Run VM tests
+      run: nix build --file ci/gha/tests/instrumented.nix vmTests -L
+      if: ${{ runner.os == 'Linux' }}
+    - name: Collect code coverage
+      run: |
+        nix build --file ci/gha/tests/instrumented.nix codeCoverage.coverageReports -L $NIX_BUILD_FLAGS --out-link coverage-reports
+        cat coverage-reports/index.txt >> $GITHUB_STEP_SUMMARY
+    - name: Upload coverage reports
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: coverage-reports-${{ matrix.system }}
+        path: coverage-reports/
 
   windows_tests:
     needs: basic-checks
@@ -236,14 +245,13 @@ jobs:
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         dogfood: ${{ github.event_name == 'workflow_dispatch' && inputs.dogfood || github.event_name != 'workflow_dispatch' }}
-        extra_nix_config: "sandbox = true"
-    - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
     - name: Run clang-tidy
       run: nix build .#hydraJobs.clangTidy.x86_64-linux -L
 
 
   flake_regressions:
     needs: tests
+    # TODO: Maybe run on multiple platforms?
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout nix
@@ -265,7 +273,7 @@ jobs:
       - name: Download installer tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: installer-linux
+          name: installer-x86_64-linux
           path: out
       - name: Looking up the installer tarball URL
         id: installer-tarball-url

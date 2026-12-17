@@ -9,7 +9,7 @@ inputs:
   install_url:
     description: "URL of the Nix installer"
     required: false
-    default: "https://releases.nixos.org/nix/nix-2.35.6/install"
+    default: "https://releases.nixos.org/nix/nix-2.36.0/install"
   github_token:
     description: "Github token"
     required: true
@@ -20,6 +20,12 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # Since ubuntu 22.30, unprivileged usernamespaces are no longer allowed to map to the root user:
+    # https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces
+    - name: "Enable unprivileged userns"
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
     - name: "Download nix install artifact from master"
       shell: bash
       id: download-nix-installer
@@ -28,14 +34,31 @@ runs:
         RUN_ID=$(gh run list --repo "$DOGFOOD_REPO" --workflow ci.yml --branch master --status success \
                  --json databaseId,event --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch") | .databaseId][0]')
 
-        if [ "$RUNNER_OS" == "Linux" ]; then
-          INSTALLER_ARTIFACT="installer-linux"
-        elif [ "$RUNNER_OS" == "macOS" ]; then
-          INSTALLER_ARTIFACT="installer-darwin"
-        else
-          echo "::error ::Unsupported RUNNER_OS: $RUNNER_OS"
-          exit 1
-        fi
+        case "$RUNNER_ARCH" in
+          X64)
+            INSTALLER_ARCH="x86_64"
+            ;;
+          ARM64)
+            INSTALLER_ARCH="aarch64"
+            ;;
+          *)
+            echo "::error ::Unsupported RUNNER_ARCH: $RUNNER_ARCH"
+            exit 1
+        esac
+
+        case "$RUNNER_OS" in
+          Linux)
+            INSTALLER_OS="linux"
+            ;;
+          macOS)
+            INSTALLER_OS="darwin"
+            ;;
+          *)
+            echo "::error ::Unsupported RUNNER_OS: $RUNNER_OS"
+            exit 1
+        esac
+
+        INSTALLER_ARTIFACT="installer-$INSTALLER_ARCH-$INSTALLER_OS"
 
         # If there's nothing to dogfood, then fall back to the default.
         if [ -z "$RUN_ID" ]; then
@@ -47,8 +70,13 @@ runs:
         INSTALLER_DOWNLOAD_DIR="$GITHUB_WORKSPACE/$INSTALLER_ARTIFACT"
         mkdir -p "$INSTALLER_DOWNLOAD_DIR"
 
-        # TODO: Add retries here.
-        gh run download "$RUN_ID" --repo "$DOGFOOD_REPO" -n "$INSTALLER_ARTIFACT" -D "$INSTALLER_DOWNLOAD_DIR"
+        # In case the artifact is missing or we download it (e.g. in GHA is flaky), just fall back to the release artifacts.
+        if ! gh run download "$RUN_ID" --repo "$DOGFOOD_REPO" -n "$INSTALLER_ARTIFACT" -D "$INSTALLER_DOWNLOAD_DIR"; then
+          echo "installer-url=$FALLBACK_INSTALL_URL" >> "$GITHUB_OUTPUT"
+          echo "installer-options=" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
         echo "installer-url=file://$INSTALLER_DOWNLOAD_DIR/install" >> "$GITHUB_OUTPUT"
         echo "installer-options=--tarball-url-prefix file://$INSTALLER_DOWNLOAD_DIR" >> "$GITHUB_OUTPUT"
 
@@ -62,4 +90,7 @@ runs:
         # Ternary operator in GHA: https://www.github.com/actions/runner/issues/409#issuecomment-752775072
         install_url: ${{ inputs.dogfood == 'true' && steps.download-nix-installer.outputs.installer-url || inputs.install_url }}
         install_options: ${{ inputs.dogfood == 'true' && steps.download-nix-installer.outputs.installer-options || '' }}
-        extra_nix_config: ${{ inputs.extra_nix_config }}
+        # Always enable sandbox, which isn't the case by default on Darwin.
+        extra_nix_config: |
+          sandbox = true
+          ${{ inputs.extra_nix_config }}
