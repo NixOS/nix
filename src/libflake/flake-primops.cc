@@ -16,6 +16,7 @@
 #include "nix/expr/symbol-table.hh"
 #include "nix/expr/value.hh"
 #include "nix/fetchers/attrs.hh"
+#include "nix/fetchers/fetch-settings.hh"
 #include "nix/fetchers/fetchers.hh"
 #include "nix/util/error.hh"
 #include "nix/util/experimental-features.hh"
@@ -36,7 +37,7 @@ PrimOp getFlake(const Settings & settings)
         LockFlags lockFlags{
             .updateLockFile = false,
             .writeLockFile = false,
-            .useRegistries = !state.settings.pureEval && settings.useRegistries,
+            .useRegistries = !state.settings.pureEval && state.fetchSettings.useRegistries,
             .allowUnlocked = !state.settings.pureEval,
         };
 

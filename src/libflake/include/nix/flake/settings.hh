@@ -20,15 +20,6 @@ struct Settings : public Config
 
     void configureEvalSettings(nix::EvalSettings & evalSettings) const;
 
-    Setting<bool> useRegistries{
-        this,
-        true,
-        "use-registries",
-        "Whether to use flake registries to resolve flake references.",
-        {},
-        true,
-        Xp::Flakes};
-
     Setting<bool> acceptFlakeConfig{
         this,
         false,
