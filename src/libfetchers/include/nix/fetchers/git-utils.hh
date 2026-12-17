@@ -93,6 +93,8 @@ struct GitRepo
     /* Get the ref that HEAD points to. */
     virtual std::optional<std::string> getWorkdirRef() = 0;
 
+    virtual bool isIgnored(const CanonPath & path) = 0;
+
     /**
      * Return the submodules of this repo at the indicated revision,
      * along with the revision of each submodule.

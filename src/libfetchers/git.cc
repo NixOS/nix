@@ -795,21 +795,29 @@ struct GitInputScheme : InputScheme
         return *head;
     }
 
-    static MakeNotAllowedError makeNotAllowedError(std::filesystem::path repoPath)
+    static MakeNotAllowedError makeNotAllowedError(ref<GitRepo> repo, std::filesystem::path repoPath)
     {
-        return [repoPath{std::move(repoPath)}](const CanonPath & path) -> RestrictedPathError {
-            if (pathExists(repoPath / path.rel()))
-                return RestrictedPathError(
-                    "Path '%1%' in the repository %2% is not tracked by Git.\n"
-                    "\n"
-                    "To make it visible to Nix, run:\n"
-                    "\n"
-                    "git -C %2% add -N \"%1%\"",
-                    path.rel(),
-                    PathFmt(repoPath));
-            else
+        return [repo, repoPath{std::move(repoPath)}](const CanonPath & path) -> RestrictedPathError {
+            if (!pathExists(repoPath / path.rel()))
                 return RestrictedPathError(
                     "Path '%s' does not exist in Git repository %s.", path.rel(), PathFmt(repoPath));
+            if (repo->isIgnored(path))
+                return RestrictedPathError(
+                    "Path '%1%' in the repository %2% is ignored by Git.\n"
+                    "\n"
+                    "To find the rule that hides it from Nix, run:\n"
+                    "\n"
+                    "git -C %2% check-ignore -v \"%1%\"",
+                    path.rel(),
+                    PathFmt(repoPath));
+            return RestrictedPathError(
+                "Path '%1%' in the repository %2% is not tracked by Git.\n"
+                "\n"
+                "To make it visible to Nix, run:\n"
+                "\n"
+                "git -C %2% add -N \"%1%\"",
+                path.rel(),
+                PathFmt(repoPath));
         };
     }
 
@@ -1027,8 +1035,8 @@ struct GitInputScheme : InputScheme
 
         auto exportIgnore = getExportIgnoreAttr(input);
 
-        ref<SourceAccessor> accessor =
-            repo->getAccessor(repoInfo.workdirInfo, {.exportIgnore = exportIgnore}, makeNotAllowedError(repoPath));
+        ref<SourceAccessor> accessor = repo->getAccessor(
+            repoInfo.workdirInfo, {.exportIgnore = exportIgnore}, makeNotAllowedError(repo, repoPath));
 
         /* If the repo has submodules, return a mounted input accessor
            consisting of the accessor for the top-level repo and, per
