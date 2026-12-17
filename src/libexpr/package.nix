@@ -5,7 +5,7 @@
 
   bison,
   re2c,
-  cmake, # for resolving toml11 dep
+  cmake, # for resolving toml11 and FastFloat
 
   nix-util,
   nix-store,
@@ -16,6 +16,7 @@
   sqlite,
   toml11,
   libfyaml,
+  fast-float,
   libcpuid,
 
   # Configuration Options
@@ -69,6 +70,7 @@ mkMesonLibrary (finalAttrs: {
     sqlite
     toml11
     libfyaml
+    fast-float
   ]
   ++ lib.optional stdenv.hostPlatform.isx86_64 libcpuid;
 
