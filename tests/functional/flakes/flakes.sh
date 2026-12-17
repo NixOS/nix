@@ -54,6 +54,7 @@ nix registry list | grepInverse '^user' # nothing in user registry
 # With 'use-registries' disabled, indirect flake references are an error.
 nix flake prefetch flake1
 expectStderr 1 nix flake prefetch flake1 --no-use-registries | grepQuiet "registry lookups are disabled"
+expectStderr 1 nix flake prefetch flake1 --no-registries | grepQuiet "registry lookups are disabled"
 nix eval --impure --expr '(builtins.fetchTree "flake:flake1").outPath'
 expectStderr 1 nix eval --impure --no-use-registries --expr '(builtins.fetchTree "flake:flake1").outPath' | grepQuiet "registry lookups are disabled"
 nix flake prefetch "git+file://$flake1Dir" --no-use-registries
