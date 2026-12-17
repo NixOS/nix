@@ -45,6 +45,12 @@ enum TrustedFlag : bool;
 enum class GCAction;
 
 /**
+ * Whether the client asks the daemon to print build logs, in the
+ * `printBuildLogs` field of `SetOptions`.
+ */
+enum struct PrintBuildLogsFlag : bool { DontPrint = false, Print = true };
+
+/**
  * The "worker protocol", used by unix:// and ssh-ng:// stores.
  *
  * This `struct` is basically just a `namespace`; We use a type rather
@@ -370,6 +376,8 @@ template<>
 DECLARE_WORKER_SERIALISER(std::optional<UnkeyedRealisation>);
 template<>
 DECLARE_WORKER_SERIALISER(BuildMode);
+template<>
+DECLARE_WORKER_SERIALISER(PrintBuildLogsFlag);
 template<>
 DECLARE_WORKER_SERIALISER(GCAction);
 template<>
