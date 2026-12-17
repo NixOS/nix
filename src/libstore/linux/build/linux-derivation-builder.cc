@@ -618,6 +618,17 @@ void ChrootLinuxDerivationBuilder::startChild(Descriptor builderOut)
     Pipe sendPid;
     sendPid.create();
 
+    /* If we're using a cgroup, create the builder directly in it.
+       Migrating it afterwards via `cgroup.procs` is expensive, since
+       it waits for an RCU grace period (unless the cgroup2 file
+       system is mounted with `favordynmods`). */
+    AutoCloseFD cgroupFd;
+    if (cgroup) {
+        cgroupFd = open(cgroup->c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (!cgroupFd)
+            throw SysError("opening cgroup %s", PathFmt(*cgroup));
+    }
+
     Pid helper = startProcess([&]() {
         sendPid.readSide.close();
 
@@ -643,6 +654,8 @@ void ChrootLinuxDerivationBuilder::startChild(Descriptor builderOut)
                 options.cloneFlags |= CLONE_NEWNET;
             if (usingUserNamespace)
                 options.cloneFlags |= CLONE_NEWUSER;
+            if (cgroupFd)
+                options.cgroupFd = cgroupFd.get();
 
             pid_t child = startProcess([this, args = std::move(args)]() { runChild(std::move(args)); }, options);
 
@@ -737,10 +750,6 @@ void ChrootLinuxDerivationBuilder::startChild(Descriptor builderOut)
         if (sandboxUserNamespace.get() == -1)
             throw SysError("getting sandbox user namespace");
     }
-
-    /* Move the child into its own cgroup. */
-    if (cgroup)
-        writeFile(*cgroup / "cgroup.procs", fmt("%d", (pid_t) pid));
 
     /* Signal the builder that we've updated its user namespace. */
     writeFull(userNamespaceSync.writeSide.get(), "1\n");
