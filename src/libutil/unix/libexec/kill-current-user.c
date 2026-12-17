@@ -1,3 +1,5 @@
+#include <assert.h>
+#include <grp.h>
 #include <string.h>
 #include <errno.h>
 #include <stdio.h>
@@ -12,6 +14,38 @@ int main()
     /* We don't need stdin/stdout here. */
     close(STDIN_FILENO);
     close(STDOUT_FILENO);
+
+    /* The parent is trusted to pass in the right values so we don't really
+       need validation here other than sanity checks. */
+    const char * uidS = getenv("UID");
+    const char * gidS = getenv("GID");
+    assert(uidS && gidS);
+
+    errno = 0;
+    uid_t uid = strtoul(uidS, NULL, 10);
+    assert(!errno);
+    gid_t gid = strtoul(gidS, NULL, 10);
+    assert(!errno);
+
+    assert(uid && gid); /* Just to be safe. */
+
+    if (setgid(gid) == -1) {
+        perror("setgid");
+        exit(1);
+    }
+
+    /* Changing credentials unsets dumpability, so we don't need to worry about
+       unprivileged processes ptracing us. */
+
+    if (setgroups(0, NULL) == -1) {
+        perror("setgroups");
+        exit(1);
+    }
+
+    if (setuid(uid) == -1) {
+        perror("setuid");
+        exit(1);
+    }
 
     /* The system call kill(-1, sig) sends the signal `sig' to all
        users to which the current process can send signals. The caller
@@ -32,8 +66,7 @@ int main()
         if (errno == ESRCH || errno == EPERM)
             break; /* no more processes */
         if (errno != EINTR) {
-            /* TODO: Maybe report the error to the parent via a pipe? */
-            fprintf(stderr, "cannot kill all processes running as the current user: %s\n", strerror(errno));
+            perror("kill");
             exit(1);
         }
     }
