@@ -215,14 +215,21 @@ void killUser(uid_t uid, gid_t gid)
     static constexpr std::span<FdRedirection> fdr = {};
 #endif
 
+    static_assert(std::is_unsigned_v<uid_t> && std::is_unsigned_v<gid_t>);
+
+    /* We have the child be spawned privileged to avoid ptrace potential nonsense.
+       See PR_SET_DUMPABLE. The child will drop the capabilities and change uid to
+       the user to be killed. */
+    OsStringMap env = {
+        {"UID", std::to_string(uid)},
+        {"GID", std::to_string(gid)},
+    };
+
     Pid pid = spawnProgram(
         {
             .program = program,
             .lookupPath = false,
-            .uid = uid,
-            .gid = gid,
-            /* No environment at all. Nothing is affected by it in the child. */
-            .environment = OsStringMap{},
+            .environment = env,
         },
         fdr);
     int status = pid.wait();
