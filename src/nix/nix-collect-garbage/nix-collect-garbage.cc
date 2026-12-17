@@ -105,8 +105,8 @@ static int main_nix_collect_garbage(int argc, char ** argv)
         options.action = dryRun ? GCOptions::gcReturnDead : GCOptions::gcDeleteDead;
         options.pathsToDelete = GCOptions::WholeStore{};
         GCResults results;
-        Finally printer([&] { printFreed(dryRun, results); });
         gcStore.collectGarbage(options, results);
+        printFreed(dryRun, results);
 
         return 0;
     }

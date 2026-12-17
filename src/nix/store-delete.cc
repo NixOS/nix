@@ -59,8 +59,8 @@ struct CmdStoreDelete : StorePathsCommand
         };
 
         GCResults results;
-        Finally printer([&] { printFreed(false, results); });
         gcStore.collectGarbage(options, results);
+        printFreed(false, results);
     }
 };
 
