@@ -37,7 +37,7 @@ PrimOp getFlake(const Settings & settings)
         LockFlags lockFlags{
             .updateLockFile = false,
             .writeLockFile = false,
-            .useRegistries = !state.settings.pureEval && state.fetchSettings.useRegistries,
+            .useRegistries = !state.settings.pureEval,
             .allowUnlocked = !state.settings.pureEval,
         };
 
