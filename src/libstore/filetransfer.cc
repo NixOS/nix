@@ -40,6 +40,7 @@ namespace {
 enum struct HttpStatus : long {
     Ok = 200,
     Created = 201,
+    Accepted = 202,
     NoContent = 204,
     PartialContent = 206,
     NotModified = 304,
@@ -265,6 +266,7 @@ struct curlFileTransfer : public FileTransfer
         inline static const std::set<long> successfulStatuses{
             static_cast<long>(HttpStatus::Ok),
             static_cast<long>(HttpStatus::Created),
+            static_cast<long>(HttpStatus::Accepted),
             static_cast<long>(HttpStatus::NoContent),
             static_cast<long>(HttpStatus::PartialContent),
             static_cast<long>(HttpStatus::NotModified),
@@ -480,6 +482,11 @@ struct curlFileTransfer : public FileTransfer
                         } else {
                             debug("ignoring unparsable Retry-After header: '%s'", value);
                         }
+                    }
+
+                    else if (name == "location") {
+                        auto value = trim(line.substr(i + 1));
+                        result.location = value;
                     }
                 }
             }

@@ -311,6 +311,7 @@ sources = files(
   'names.cc',
   'nar-info-disk-cache.cc',
   'nar-info.cc',
+  'oci-store.cc',
   'optimise-store.cc',
   'outputs-query.cc',
   'outputs-spec.cc',
