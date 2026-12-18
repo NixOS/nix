@@ -388,6 +388,7 @@ static void unpackGitRefs(::git_repository * repo)
         +[](::git_reference * ref, void * payload) -> int {
             State & state = *static_cast<State *>(payload);
             try {
+                checkInterrupt();
                 Reference ref2;
                 if (::git_reference_dup(Setter(ref2), ref))
                     throw GitError("dupping git_reference");
@@ -401,6 +402,7 @@ static void unpackGitRefs(::git_repository * repo)
         &state);
 
     if (ec) {
+        checkInterrupt();
         if (state.err)
             std::rethrow_exception(state.err);
         throw GitError("iterating over references");
@@ -409,6 +411,7 @@ static void unpackGitRefs(::git_repository * repo)
     unlink(packedRefsFile);
 
     for (const auto & ref : state.refs) {
+        checkInterrupt();
         const char * name = ::git_reference_name(ref.get());
         const auto type = ::git_reference_type(ref.get());
         Reference unpackedRef;
