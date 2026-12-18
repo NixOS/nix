@@ -366,6 +366,76 @@ static void initRepoAtomically(std::filesystem::path & path, GitRepo::Options op
     }
 }
 
+static void unpackGitRefs(::git_repository * repo)
+{
+    const auto repoDir = std::filesystem::path(::git_repository_path(repo));
+    const auto packedRefsFile = repoDir / "packed-refs";
+    /* Nothing to do. */
+    if (!pathExists(packedRefsFile))
+        return;
+
+    struct State
+    {
+        ::git_repository * repo;
+        std::exception_ptr err;
+        std::vector<Reference> refs;
+    };
+
+    State state{repo};
+
+    int ec = ::git_reference_foreach(
+        repo,
+        +[](::git_reference * ref, void * payload) -> int {
+            State & state = *static_cast<State *>(payload);
+            try {
+                Reference ref2;
+                if (::git_reference_dup(Setter(ref2), ref))
+                    throw GitError("dupping git_reference");
+                state.refs.push_back(std::move(ref2));
+                return GIT_OK;
+            } catch (...) {
+                state.err = std::current_exception();
+                return GIT_EUSER;
+            }
+        },
+        &state);
+
+    if (ec) {
+        if (state.err)
+            std::rethrow_exception(state.err);
+        throw GitError("iterating over references");
+    }
+
+    unlink(packedRefsFile);
+
+    for (const auto & ref : state.refs) {
+        const char * name = ::git_reference_name(ref.get());
+        const auto type = ::git_reference_type(ref.get());
+        Reference unpackedRef;
+
+        switch (type) {
+        case GIT_REFERENCE_DIRECT: {
+            const auto * target = ::git_reference_target(ref.get());
+            assert(target);
+            if (::git_reference_create(Setter(unpackedRef), state.repo, name, target, /*force=*/1, nullptr))
+                throw GitError("unpacking reference '%s'", name);
+            break;
+        }
+        case GIT_REFERENCE_SYMBOLIC: {
+            const auto * target = ::git_reference_symbolic_target(ref.get());
+            assert(target);
+            if (::git_reference_symbolic_create(Setter(unpackedRef), state.repo, name, target, /*force=*/1, nullptr))
+                throw GitError("unpacking reference '%s'", name);
+            break;
+        }
+        case GIT_REFERENCE_INVALID:
+        case GIT_REFERENCE_ALL:
+        default:
+            unreachable();
+        }
+    }
+}
+
 struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
 {
     /** Location of the repository on disk. */
@@ -845,6 +915,8 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
 
         if (status > 0)
             throw Error("Failed to fetch git repository '%s'", url);
+
+        unpackGitRefs(*this);
     }
 
     void verifyCommit(const Hash & rev, const std::vector<fetchers::PublicKey> & publicKeys) override
@@ -961,76 +1033,6 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
 ref<GitRepo> GitRepo::openRepo(const std::filesystem::path & path, GitRepo::Options options)
 {
     return make_ref<GitRepoImpl>(path, options);
-}
-
-static void unpackGitRefs(::git_repository * repo)
-{
-    const auto repoDir = std::filesystem::path(::git_repository_path(repo));
-    const auto packedRefsFile = repoDir / "packed-refs";
-    /* Nothing to do. */
-    if (!pathExists(packedRefsFile))
-        return;
-
-    struct State
-    {
-        ::git_repository * repo;
-        std::exception_ptr err;
-        std::vector<Reference> refs;
-    };
-
-    State state{repo};
-
-    int ec = ::git_reference_foreach(
-        repo,
-        +[](::git_reference * ref, void * payload) -> int {
-            State & state = *static_cast<State *>(payload);
-            try {
-                Reference ref2;
-                if (::git_reference_dup(Setter(ref2), ref))
-                    throw GitError("dupping git_reference");
-                state.refs.push_back(std::move(ref2));
-                return GIT_OK;
-            } catch (...) {
-                state.err = std::current_exception();
-                return GIT_EUSER;
-            }
-        },
-        &state);
-
-    if (ec) {
-        if (state.err)
-            std::rethrow_exception(state.err);
-        throw GitError("iterating over references");
-    }
-
-    unlink(packedRefsFile);
-
-    for (const auto & ref : state.refs) {
-        const char * name = ::git_reference_name(ref.get());
-        const auto type = ::git_reference_type(ref.get());
-        Reference unpackedRef;
-
-        switch (type) {
-        case GIT_REFERENCE_DIRECT: {
-            const auto * target = ::git_reference_target(ref.get());
-            assert(target);
-            if (::git_reference_create(Setter(unpackedRef), state.repo, name, target, /*force=*/1, nullptr))
-                throw GitError("unpacking reference '%s'", name);
-            break;
-        }
-        case GIT_REFERENCE_SYMBOLIC: {
-            const auto * target = ::git_reference_symbolic_target(ref.get());
-            assert(target);
-            if (::git_reference_symbolic_create(Setter(unpackedRef), state.repo, name, target, /*force=*/1, nullptr))
-                throw GitError("unpacking reference '%s'", name);
-            break;
-        }
-        case GIT_REFERENCE_INVALID:
-        case GIT_REFERENCE_ALL:
-        default:
-            unreachable();
-        }
-    }
 }
 
 ref<GitRepo> GitRepo::cloneRepoInto(
