@@ -198,7 +198,19 @@ suites = [
 nix_store = dependency('nix-store', required : false)
 if nix_store.found()
   add_languages('cpp')
+  subdir('build-remote-input-gc')
   subdir('test-libstoreconsumer')
+  suites += {
+    'name' : 'build-remote',
+    'deps' : [
+      build_remote_input_gc,
+    ],
+    'tests' : [
+      'build-remote-input-gc.sh',
+    ],
+    'workdir' : meson.current_source_dir(),
+  }
+
   suites += {
     'name' : 'libstoreconsumer',
     'deps' : [
