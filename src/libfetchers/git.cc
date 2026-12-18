@@ -854,6 +854,8 @@ struct GitInputScheme : InputScheme
 
         std::filesystem::path repoDir;
 
+        std::shared_ptr<GitRepo> repo;
+
         if (auto repoPath = repoInfo.getPath()) {
             repoDir = *repoPath;
             if (!input.getRev())
@@ -869,7 +871,7 @@ struct GitInputScheme : InputScheme
             const auto shouldCreate =
                 pathExists(cacheDir) ? std::nullopt : std::optional(detectRemoteObjectFormat(url));
 
-            auto repo = GitRepo::openRepo(
+            repo = GitRepo::openRepo(
                 cacheDir,
                 {
                     .createWithAlgo = shouldCreate,
@@ -952,7 +954,8 @@ struct GitInputScheme : InputScheme
             // the remainder
         }
 
-        auto repo = GitRepo::openRepo(repoDir, {});
+        if (!repo)
+            repo = GitRepo::openRepo(repoDir, {});
 
         // FIXME: check whether rev is an ancestor of ref?
 
