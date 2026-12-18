@@ -868,8 +868,15 @@ struct GitInputScheme : InputScheme
 
             createDirs(cacheDir.parent_path());
             PathLocks cacheDirLock({cacheDir});
-            const auto shouldCreate =
-                pathExists(cacheDir) ? std::nullopt : std::optional(detectRemoteObjectFormat(url));
+            const auto shouldCreate = [&] -> std::optional<GitObjectFormat> {
+                /* Assume we already know the right object format. */
+                if (pathExists(cacheDir))
+                    return std::nullopt;
+                /* If the rev is explicitly specified, we know the object format immediately. */
+                if (auto rev = input.getRev())
+                    return static_cast<GitObjectFormat>(rev->algo);
+                return detectRemoteObjectFormat(url);
+            }();
 
             repo = GitRepo::openRepo(
                 cacheDir,
