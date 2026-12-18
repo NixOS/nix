@@ -28,13 +28,6 @@ enum class GitObjectFormat : std::underlying_type_t<HashAlgorithm> {
     SHA256 = std::to_underlying(HashAlgorithm::SHA256),
 };
 
-/**
- * @brief Detect which object format the remote adversises.
- *
- * @param url URL of the remote.
- */
-GitObjectFormat detectRemoteObjectFormat(const std::string & url);
-
 struct GitRepo
 {
     virtual ~GitRepo() = default;
@@ -56,7 +49,46 @@ struct GitRepo
         bool dontFindDeltas = false;
     };
 
+    /**
+     * @brief Open or initialise a git repository at @p path.
+     *
+     * @param path Location of the repository.
+     * @param options Options to initialise and open the repository with.
+     */
     static ref<GitRepo> openRepo(const std::filesystem::path & path, Options options);
+
+    /**
+     * Clone with --mirror, all refs/
+     */
+    struct AllRefs
+    {};
+
+    /**
+     * Clone the default branch (as if with HEAD:HEAD) refspec.
+     */
+    struct HeadRef
+    {};
+
+    using CloneVariant = std::variant<std::string, AllRefs, HeadRef>;
+
+    /**
+     * @brief `git clone` the repository from @p url into @p path and open it.
+     *
+     * Use this when you don't need to fetch the remote repository without knowing
+     * its object format.
+     *
+     * @param url Remote URL.
+     * @param howToClone How to clone the repository.
+     * @param shallow Whether to clone with --depth 1.
+     * @param path Location of the repository.
+     * @param options Options to open the repository with. GitRepo::Options::createWithAlgo must be std::nullopt.
+     */
+    static ref<GitRepo> cloneRepoInto(
+        const std::string & url,
+        const CloneVariant & howToClone,
+        bool shallow,
+        const std::filesystem::path & path,
+        Options options);
 
     virtual uint64_t getLastModified(const Hash & rev) = 0;
 

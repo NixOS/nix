@@ -840,14 +840,15 @@ struct GitInputScheme : InputScheme
     {
         assert(!repoInfo.workdirInfo.isDirty);
 
-        auto origRev = input.getRev();
+        const auto origRev = input.getRev();
+        const auto allRefs = getAllRefsAttr(input);
 
         auto originalRef = input.getRef();
         /* An exact revision can leave the default branch unresolved. With allRefs,
            fetching may make the cache's initial HEAD target resolvable. Preserve
            default-branch discovery and caching in that case, so later unpinned
            fetches do not mistake the initial HEAD for the remote default. */
-        bool usesDefaultRef = !originalRef && (!origRev || getAllRefsAttr(input));
+        bool usesDefaultRef = !originalRef && (!origRev || allRefs);
         bool shallow = getShallowAttr(input);
         auto ref = originalRef ? *originalRef : usesDefaultRef ? getDefaultRef(settings, repoInfo, shallow) : "HEAD";
         input.attrs.insert_or_assign("ref", ref);
@@ -858,10 +859,9 @@ struct GitInputScheme : InputScheme
 
         if (auto repoPath = repoInfo.getPath()) {
             repoDir = *repoPath;
-            if (!input.getRev()) {
-                repo = GitRepo::openRepo(repoDir, {});
+            repo = GitRepo::openRepo(repoDir, {});
+            if (!input.getRev())
                 input.attrs.insert_or_assign("rev", repo->resolveRef(ref).gitRev());
-            }
         } else {
             const std::string url = std::get<ParsedURL>(repoInfo.location).to_string();
             std::filesystem::path cacheDir = getCachePath(url, shallow);
@@ -870,47 +870,55 @@ struct GitInputScheme : InputScheme
 
             createDirs(cacheDir.parent_path());
             PathLocks cacheDirLock({cacheDir});
-            const auto shouldCreate = [&] -> std::optional<GitObjectFormat> {
-                /* Assume we already know the right object format. */
-                if (pathExists(cacheDir))
-                    return std::nullopt;
-                /* If the rev is explicitly specified, we know the object format immediately. */
-                if (auto rev = input.getRev())
-                    return static_cast<GitObjectFormat>(rev->algo);
-                return detectRemoteObjectFormat(url);
-            }();
 
-            repo = GitRepo::openRepo(
-                cacheDir,
-                {
-                    .createWithAlgo = shouldCreate,
-                    .bare = true,
-                });
+            /* This is a bit nuanced, since there are several cases:
+             *
+             * - We already have a local cache repo. Assume that it has the right object format.
+             *   This does mean that we can't recover for remotes that changed their object format.
+             *   In this case just open the repo.
+             * - We know the expected object format from the `rev`. In that case we can do `git fetch`
+             *   as always.
+             * - In the most annoying case, we don't know the object format from the context and git doesn't
+             *   expose an easy way to query which object format the remote advertises without expensive operations
+             *   like ls-remote. In this case we want to do `git clone` instead.
+             */
 
-            // We need to set the origin so resolving submodule URLs works
-            repo->setRemote("origin", url);
+            if (pathExists(cacheDir) || origRev) {
+                std::optional<GitObjectFormat> knownObjectFormat;
+                if (origRev)
+                    knownObjectFormat = static_cast<GitObjectFormat>(origRev->algo);
+                repo = GitRepo::openRepo(cacheDir, {.createWithAlgo = knownObjectFormat, .bare = true});
+                repo->setRemote("origin", url);
+            }
 
+            /* XXX: Are we absolutely sure operator/ won't do the nasty here? Maybe double check the ref. */
             auto localRefFile = ref.compare(0, 5, "refs/") == 0 ? cacheDir / ref : cacheDir / "refs/heads" / ref;
 
             bool doFetch = false;
             time_t now = time(nullptr);
 
-            /* If a rev was specified, we need to fetch if it's not in the
-               repo. */
-            if (auto rev = input.getRev()) {
-                doFetch = !repo->hasObject(*rev);
-            } else {
-                if (getAllRefsAttr(input)) {
-                    doFetch = true;
+            /* Figure out if we need to `git fetch` into an already initialised repository. */
+            if (repo) {
+                /* If a rev was specified, we need to fetch if it's not in the
+                   repo. */
+                if (origRev) {
+                    doFetch = !repo->hasObject(*origRev);
                 } else {
-                    /* If the local ref is older than 'tarball-ttl' seconds, do a
-                       git fetch to update the local ref to the remote ref. */
-                    auto st = maybeStat(localRefFile);
-                    doFetch = !st || !isCacheFileWithinTtl(settings, now, *st);
+                    if (getAllRefsAttr(input)) {
+                        doFetch = true;
+                    } else {
+                        /* If the local ref is older than 'tarball-ttl' seconds, do a
+                           git fetch to update the local ref to the remote ref. */
+                        auto st = maybeStat(localRefFile);
+                        doFetch = !st || !isCacheFileWithinTtl(settings, now, *st);
+                    }
                 }
             }
 
             if (doFetch) {
+                /* Fetch into an already initialised repository. */
+                assert(repo);
+
                 bool shallow = getShallowAttr(input);
                 try {
                     static constexpr std::string_view reservedRefNamespace =
@@ -944,7 +952,33 @@ struct GitInputScheme : InputScheme
                 }
                 if (usesDefaultRef && !storeCachedHead(url, shallow, ref))
                     warn("could not update cached head '%s' for '%s'", ref, repoInfo.locationToArg());
+            } else if (!repo) {
+                /* Need to clone a repository from scratch. Note that the `git fetch` code path above is taken
+                   unconditionally when the object format is known from `rev`. Again, we do this because we operate
+                   under several constraints:
+                   - We must use the gli cli lest we have to reimplement a gazillion credential flows.
+                   - There's no git cli plumbing command to figure out the object-format that is not git ls-remote
+                     (which is incredibly wasteful - we don't need all the refs - only the object format).
+                   Using `git clone` seems like the option that goes the least against the flow. */
+
+                assert(!origRev);
+                bool shallow = getShallowAttr(input);
+
+                GitRepo::CloneVariant howToClone;
+                if (allRefs)
+                    howToClone = GitRepo::AllRefs{};
+                else if (ref.starts_with("refs/"))
+                    howToClone = ref;
+                else if (ref == "HEAD")
+                    howToClone = GitRepo::HeadRef{};
+                else
+                    howToClone = fmt("refs/heads/" + ref);
+
+                repo = GitRepo::cloneRepoInto(url, howToClone, shallow, cacheDir, {.bare = true});
             }
+
+            /* By this point we should have initialised a repository in the cache. */
+            assert(repo);
 
             if (auto rev = input.getRev()) {
                 if (!repo->hasObject(*rev))
@@ -963,8 +997,7 @@ struct GitInputScheme : InputScheme
             // the remainder
         }
 
-        if (!repo)
-            repo = GitRepo::openRepo(repoDir, {});
+        assert(repo);
 
         // FIXME: check whether rev is an ancestor of ref?
 

@@ -366,34 +366,6 @@ static void initRepoAtomically(std::filesystem::path & path, GitRepo::Options op
     }
 }
 
-/* TODO: Split up this gigantic file. */
-
-GitObjectFormat detectRemoteObjectFormat([[maybe_unused]] const std::string & url)
-try {
-#if LIBGIT2_VERSION_CHECK(2, 0, 0)
-    initLibGit2();
-    Remote remote;
-    if (::git_remote_create_detached(Setter(remote), requireCString(url)))
-        throw GitError("creating git remote '%s'", url);
-
-    if (::git_remote_connect(remote.get(), GIT_DIRECTION_FETCH, nullptr, nullptr, nullptr))
-        throw GitError("connecting to remote '%s'", url);
-
-    git_oid_t oid_type;
-    Finally disconnect = [&remote] { ::git_remote_disconnect(remote.get()); };
-    if (::git_remote_oid_type(&oid_type, remote.get()))
-        throw GitError("figuring out remote repo object format");
-
-    return toObjectFormat(oid_type);
-#else
-    /* We can't support sha256 git repos without newer libgit2, so assume sha1. */
-    return GitObjectFormat::SHA1;
-#endif
-} catch (Error & e) {
-    e.addTrace({}, "while figuring out the object format of repository '%s'", url);
-    throw;
-}
-
 struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
 {
     /** Location of the repository on disk. */
@@ -989,6 +961,159 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
 ref<GitRepo> GitRepo::openRepo(const std::filesystem::path & path, GitRepo::Options options)
 {
     return make_ref<GitRepoImpl>(path, options);
+}
+
+static void unpackGitRefs(::git_repository * repo)
+{
+    const auto repoDir = std::filesystem::path(::git_repository_path(repo));
+    const auto packedRefsFile = repoDir / "packed-refs";
+    /* Nothing to do. */
+    if (!pathExists(packedRefsFile))
+        return;
+
+    struct State
+    {
+        ::git_repository * repo;
+        std::exception_ptr err;
+        std::vector<Reference> refs;
+    };
+
+    State state{repo};
+
+    int ec = ::git_reference_foreach(
+        repo,
+        +[](::git_reference * ref, void * payload) -> int {
+            State & state = *static_cast<State *>(payload);
+            try {
+                Reference ref2;
+                if (::git_reference_dup(Setter(ref2), ref))
+                    throw GitError("dupping git_reference");
+                state.refs.push_back(std::move(ref2));
+                return GIT_OK;
+            } catch (...) {
+                state.err = std::current_exception();
+                return GIT_EUSER;
+            }
+        },
+        &state);
+
+    if (ec) {
+        if (state.err)
+            std::rethrow_exception(state.err);
+        throw GitError("iterating over references");
+    }
+
+    unlink(packedRefsFile);
+
+    for (const auto & ref : state.refs) {
+        const char * name = ::git_reference_name(ref.get());
+        const auto type = ::git_reference_type(ref.get());
+        Reference unpackedRef;
+
+        switch (type) {
+        case GIT_REFERENCE_DIRECT: {
+            const auto * target = ::git_reference_target(ref.get());
+            assert(target);
+            if (::git_reference_create(Setter(unpackedRef), state.repo, name, target, /*force=*/1, nullptr))
+                throw GitError("unpacking reference '%s'", name);
+            break;
+        }
+        case GIT_REFERENCE_SYMBOLIC: {
+            const auto * target = ::git_reference_symbolic_target(ref.get());
+            assert(target);
+            if (::git_reference_symbolic_create(Setter(unpackedRef), state.repo, name, target, /*force=*/1, nullptr))
+                throw GitError("unpacking reference '%s'", name);
+            break;
+        }
+        case GIT_REFERENCE_INVALID:
+        case GIT_REFERENCE_ALL:
+        default:
+            unreachable();
+        }
+    }
+}
+
+ref<GitRepo> GitRepo::cloneRepoInto(
+    const std::string & url,
+    const CloneVariant & howToClone,
+    bool shallow,
+    const std::filesystem::path & path,
+    Options options)
+{
+    assert(options.bare); /* Non-bare clones are not implemented. */
+
+    Activity act(*logger, lvlTalkative, actFetchTree, fmt("cloning Git repository '%s'", url));
+
+    OsStrings gitArgs = {
+        OS_STR("clone"),
+        OS_STR("--no-tags"),
+    };
+
+    if (options.bare)
+        gitArgs.push_back(OS_STR("--bare"));
+
+    if (shallow) {
+        gitArgs.push_back(OS_STR("--depth"));
+        gitArgs.push_back(OS_STR("1"));
+    }
+
+    std::visit(
+        overloaded{
+            [&](const std::string & ref) {
+                gitArgs.push_back(OS_STR("--revision"));
+                gitArgs.push_back(string_to_os_string(ref));
+            },
+            [&](const GitRepo::AllRefs) { gitArgs.push_back(OS_STR("--mirror")); },
+            [&](const GitRepo::HeadRef) { gitArgs.push_back(OS_STR("--single-branch")); },
+        },
+        howToClone);
+
+    if (isTTY(getStandardError()))
+        gitArgs.push_back(OS_STR("--progress"));
+
+    /* Now only positional arguments. */
+    gitArgs.push_back(OS_STR("--"));
+    gitArgs.push_back(string_to_os_string(url));
+    gitArgs.push_back(path.native());
+
+    auto [status, _] = runProgram({
+        .spawnOptions =
+            {
+                .program = GIT_PROGRAM,
+                .args = gitArgs,
+            },
+        .isInteractive = true,
+    });
+
+    if (!statusOk(status))
+        throw Error("Failed to fetch git repository '%s'", url);
+
+    auto repo = GitRepo::openRepo(path, {}).dynamic_pointer_cast<GitRepoImpl>();
+
+    /* TODO: Is this really needed with `git clone`? */
+    repo->setRemote("origin", url);
+
+    std::visit(
+        overloaded{
+            [&](const std::string & refName) {
+                git_oid headOid;
+                if (::git_reference_name_to_id(&headOid, *repo, "HEAD"))
+                    throw GitError("resolving HEAD");
+                Reference ref;
+                if (::git_reference_create(Setter(ref), *repo, requireCString(refName), &headOid, 1, nullptr))
+                    throw GitError("creating git reference '%s'", refName);
+                if (::git_repository_set_head(*repo, requireCString(refName)))
+                    throw GitError("setting HEAD to '%s'", refName);
+            },
+            [&](const GitRepo::AllRefs) { unpackGitRefs(*repo); },
+            [&](const GitRepo::HeadRef) { unpackGitRefs(*repo); },
+        },
+        howToClone);
+
+    /* TODO: Check options.createWithAlgo and that the object format matches the
+       expected one. We don't currently use that code path however. */
+
+    return ref<GitRepoImpl>(std::move(repo));
 }
 
 /**
