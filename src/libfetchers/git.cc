@@ -312,6 +312,7 @@ struct GitInputScheme : InputScheme
                     .required = false,
                     .doc = R"(
                       Fetch any [Git LFS](https://git-lfs.com/) files.
+                      The LFS server is found the same way `git lfs` finds it.
 
                       Default: `false`
                     )",

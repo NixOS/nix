@@ -757,6 +757,7 @@ static RegisterPrimOp primop_fetchGit({
       - `lfs` (default: `false`)
 
         A boolean that when `true` specifies that [Git LFS] files should be fetched.
+        The LFS server is found the same way `git lfs` finds it.
 
         [Git LFS]: https://git-lfs.com/
 

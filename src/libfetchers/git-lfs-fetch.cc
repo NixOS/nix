@@ -14,8 +14,10 @@
 #include "nix/util/deleter.hh"
 
 #include <git2/attr.h>
+#include <git2/blob.h>
 #include <git2/config.h>
 #include <git2/errors.h>
+#include <git2/object.h>
 #include <git2/remote.h>
 
 #include <nlohmann/json.hpp>
@@ -132,26 +134,68 @@ LfsApiInfo getLfsApi(ParsedURL url)
 
 typedef std::unique_ptr<git_config, Deleter<git_config_free>> GitConfig;
 typedef std::unique_ptr<git_config_entry, Deleter<git_config_entry_free>> GitConfigEntry;
+typedef std::unique_ptr<git_remote, Deleter<git_remote_free>> GitRemote;
+typedef std::unique_ptr<git_object, Deleter<git_object_free>> GitObject;
 
-static std::string getLfsEndpointUrl(git_repository * repo)
+static std::optional<std::string> getConfigString(git_config * config, const char * name)
+{
+    GitConfigEntry entry;
+    if (git_config_get_entry(Setter(entry), config, name))
+        return std::nullopt;
+    if (!entry->value || entry->value[0] == '\0')
+        return std::nullopt;
+    return std::string(entry->value);
+}
+
+static GitConfig getLfsConfig(git_repository * repo, const git_oid & rev)
+{
+    GitObject commit, lfsConfig;
+    if (git_object_lookup(Setter(commit), repo, &rev, GIT_OBJECT_COMMIT))
+        return nullptr;
+    if (git_object_lookup_bypath(Setter(lfsConfig), commit.get(), ".lfsconfig", GIT_OBJECT_BLOB))
+        return nullptr;
+
+    auto blob = (git_blob *) lfsConfig.get();
+    auto [fdTemp, pathTemp] = createTempFile("nix-lfsconfig");
+    AutoDelete delTemp(pathTemp, /*recursive=*/false);
+    writeFull(
+        fdTemp.get(), std::string_view((const char *) git_blob_rawcontent(blob), (size_t) git_blob_rawsize(blob)));
+
+    GitConfig config;
+    if (git_config_open_ondisk(Setter(config), pathTemp.string().c_str())) {
+        warn("ignoring '.lfsconfig', which cannot be parsed: %s", git_error_last()->message);
+        return nullptr;
+    }
+    /* A snapshot, which does not read the temporary file again. */
+    GitConfig snapshot;
+    if (git_config_snapshot(Setter(snapshot), config.get()))
+        throw Error("reading '.lfsconfig': %s", git_error_last()->message);
+    return snapshot;
+}
+
+static std::string getLfsEndpointUrl(git_repository * repo, const git_oid & rev)
 {
     GitConfig config;
-    if (git_repository_config(Setter(config), repo)) {
-        GitConfigEntry entry;
-        if (!git_config_get_entry(Setter(entry), config.get(), "lfs.url")) {
-            auto value = std::string(entry->value);
-            if (!value.empty()) {
-                debug("Found explicit lfs.url value: %s", value);
-                return value;
+    if (git_repository_config(Setter(config), repo))
+        config.reset();
+    auto lfsConfig = getLfsConfig(repo, rev);
+
+    for (auto name : {"lfs.url", "remote.origin.lfsurl"}) {
+        for (auto source : {config.get(), lfsConfig.get()}) {
+            if (!source)
+                continue;
+            if (auto value = getConfigString(source, name)) {
+                debug("Found %s value: %s", name, *value);
+                return *value;
             }
         }
     }
 
-    git_remote * remote = nullptr;
-    if (git_remote_lookup(&remote, repo, "origin"))
+    GitRemote remote;
+    if (git_remote_lookup(Setter(remote), repo, "origin"))
         return "";
 
-    const char * url_c_str = git_remote_url(remote);
+    const char * url_c_str = git_remote_url(remote.get());
     if (!url_c_str)
         return "";
 
@@ -216,7 +260,7 @@ Fetch::Fetch(git_repository * repo, git_oid rev)
     this->repo = repo;
     this->rev = rev;
 
-    const auto remoteUrl = lfs::getLfsEndpointUrl(repo);
+    const auto remoteUrl = lfs::getLfsEndpointUrl(repo, rev);
 
     this->url = nix::fixGitURL(remoteUrl).canonicalise();
 }
