@@ -5,6 +5,7 @@ kill_current_user_helper = executable(
   'kill-current-user.c',
   install : true,
   install_dir : get_option('libexecdir') / 'nix',
+  override_options : [ 'b_sanitize=none' ],
 )
 
 if get_option('embed-exec-helpers')
