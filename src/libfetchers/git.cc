@@ -867,7 +867,7 @@ struct GitInputScheme : InputScheme
             repoInfo.gitDir = ".";
 
             createDirs(cacheDir.parent_path());
-            PathLocks cacheDirLock({cacheDir.string()});
+            PathLocks cacheDirLock({cacheDir});
             const auto shouldCreate =
                 pathExists(cacheDir) ? std::nullopt : std::optional(detectRemoteObjectFormat(url));
 
