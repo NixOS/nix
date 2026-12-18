@@ -140,7 +140,10 @@ void initGC()
     // NIX_PATH must override the regular setting
     // See the comment in applyConfig
     if (auto nixPathEnv = getEnv("NIX_PATH")) {
-        globalConfig.set("nix-path", concatStringsSep(" ", EvalSettings::parseNixPath(nixPathEnv.value())));
+        /* This sets the global setting, so we don't have the
+           `EvalSettings` with the actual lookup path hooks; assume the
+           one that libcmd registers. */
+        globalConfig.set("nix-path", concatStringsSep(" ", EvalSettings::parseNixPath(nixPathEnv.value(), {"flake"})));
     }
 
     gcInitialised = true;

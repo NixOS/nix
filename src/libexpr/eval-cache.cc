@@ -1,4 +1,3 @@
-#include "nix/util/mounted-source-accessor.hh"
 #include "nix/util/users.hh"
 #include "nix/expr/eval-cache.hh"
 #include "nix/store/sqlite.hh"
@@ -685,7 +684,7 @@ string_t AttrCursor::getStringWithContext()
                context, but we can guess by looking up the "mount". */
             auto [sp, _] = state.store->toStorePath(sourcePath.path.abs());
             NixStringContext context;
-            if (state.storeFS->getMount(CanonPath(state.store->printStorePath(sp))))
+            if (state.isLazyStorePath(sp))
                 context.insert(NixStringContextElem::Opaque{std::move(sp)});
             return {sourcePath.path.abs(), context};
         }
