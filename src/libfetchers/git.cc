@@ -858,8 +858,10 @@ struct GitInputScheme : InputScheme
 
         if (auto repoPath = repoInfo.getPath()) {
             repoDir = *repoPath;
-            if (!input.getRev())
-                input.attrs.insert_or_assign("rev", GitRepo::openRepo(repoDir, {})->resolveRef(ref).gitRev());
+            if (!input.getRev()) {
+                repo = GitRepo::openRepo(repoDir, {});
+                input.attrs.insert_or_assign("rev", repo->resolveRef(ref).gitRev());
+            }
         } else {
             const std::string url = std::get<ParsedURL>(repoInfo.location).to_string();
             std::filesystem::path cacheDir = getCachePath(url, shallow);
