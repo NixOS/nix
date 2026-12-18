@@ -1093,6 +1093,8 @@ ref<GitRepo> GitRepo::cloneRepoInto(
     /* TODO: Is this really needed with `git clone`? */
     repo->setRemote("origin", url);
 
+    unpackGitRefs(*repo);
+
     std::visit(
         overloaded{
             [&](const std::string & refName) {
@@ -1105,8 +1107,7 @@ ref<GitRepo> GitRepo::cloneRepoInto(
                 if (::git_repository_set_head(*repo, requireCString(refName)))
                     throw GitError("setting HEAD to '%s'", refName);
             },
-            [&](const GitRepo::AllRefs) { unpackGitRefs(*repo); },
-            [&](const GitRepo::HeadRef) { unpackGitRefs(*repo); },
+            [&](const auto &) {},
         },
         howToClone);
 
