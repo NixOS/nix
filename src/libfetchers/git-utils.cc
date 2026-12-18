@@ -1061,6 +1061,7 @@ ref<GitRepo> GitRepo::cloneRepoInto(
         overloaded{
             [&](const std::string & ref) {
                 gitArgs.push_back(OS_STR("--revision"));
+                assert(!ref.starts_with('-')); /* Just to be safe. */
                 gitArgs.push_back(string_to_os_string(ref));
             },
             [&](const GitRepo::AllRefs) { gitArgs.push_back(OS_STR("--mirror")); },
