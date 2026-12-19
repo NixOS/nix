@@ -46,7 +46,8 @@ std::optional<std::string> Pos::getSource() const
             },
             [](const SourcePath & path) -> std::optional<std::string> {
                 try {
-                    return path.readFile();
+                    // Parsing reads through the resolved path, so do the same here.
+                    return path.resolveSymlinks().readFile();
                 } catch (...) { // FIXME: make readFile() not throw?
                     return std::nullopt;
                 }
