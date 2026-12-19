@@ -560,6 +560,46 @@ using UnixSocket = std::optional<std::filesystem::path>;
 using DaemonMode = std::variant<StdIO, UnixSocket>;
 
 /**
+ * The store the daemon serves: the configured one, except that a
+ * socket-activated daemon takes `auto` as `local`.
+ *
+ * `auto` weighs the local store against connecting to a daemon, by whether
+ * the daemon's socket exists. For a socket-activated daemon that socket is
+ * the one it was handed, its own, so its existence says nothing, and `auto`
+ * would always find the choice ambiguous and warn, to the daemon's every
+ * client. Nor can the daemon tell whether `auto` was chosen or merely left
+ * as the default (`NIX_REMOTE` unset). Otherwise `auto` keeps its usual
+ * meaning, as connecting to another daemon is perfectly reasonable.
+ *
+ * Either way, `auto` is resolved once, here, and the setting overridden with
+ * the outcome. The acceptor hands its workers only the overridden settings,
+ * and a worker resolving `auto` afresh would see the acceptor's socket, by
+ * then created, and so find the choice ambiguous and warn after all, to the
+ * connecting client.
+ */
+static ref<StoreConfig> resolveDaemonStoreConfig()
+{
+    auto ref = settings.storeUri.get();
+    if (!std::holds_alternative<StoreReference::Auto>(ref.variant))
+        return resolveStoreConfig(std::move(ref));
+    if (unix::isSocketActivated())
+        ref.variant = StoreReference::Local{};
+    auto config = resolveStoreConfig(StoreReference{ref});
+    if (std::holds_alternative<StoreReference::Auto>(ref.variant)) {
+        /* Not when `auto` picked a chroot store, which `local` would not
+           name; a worker resolves that the same way anyway. */
+        if (auto local = std::dynamic_pointer_cast<LocalStore::Config>(config.get_ptr());
+            local && !(local->rootDir.get() && !ref.params.contains("root")))
+            ref.variant = StoreReference::Local{};
+        else if (std::dynamic_pointer_cast<UDSRemoteStore::Config>(config.get_ptr()))
+            ref.variant = StoreReference::Daemon{};
+    }
+    if (!std::holds_alternative<StoreReference::Auto>(ref.variant))
+        settings.storeUri.override(ref);
+    return config;
+}
+
+/**
  * Entry point shared between the new CLI `nix daemon` and old CLI
  * `nix-daemon`.
  *
@@ -654,7 +694,7 @@ static int main_nix_daemon(int argc, char ** argv)
         });
 
         runDaemon(
-            resolveStoreConfig(StoreReference{settings.storeUri.get()}),
+            resolveDaemonStoreConfig(),
             stdio ? DaemonMode{StdIO{}} : DaemonMode{UnixSocket{}},
             isTrustedOpt,
             processOps);
@@ -738,6 +778,11 @@ struct CmdDaemon : StoreConfigCommand
         return
 #include "daemon.md"
             ;
+    }
+
+    ref<StoreConfig> createStoreConfig() override
+    {
+        return resolveDaemonStoreConfig();
     }
 
     void run(ref<StoreConfig> storeConfig) override
