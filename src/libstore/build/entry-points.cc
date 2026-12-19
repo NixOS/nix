@@ -21,6 +21,10 @@ LocalBuilder::buildPathsWithResults(const std::vector<DerivedPath> & reqs, Build
 
 BuildResult LocalBuilder::buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
+    /* A BasicDerivation may not have a registered .drv path whose references
+       keep its inputs alive. */
+    store->addTempRoots(drv.inputs);
+
     return getWorker()->buildDerivation(drvPath, drv, buildMode);
 }
 

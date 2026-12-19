@@ -52,6 +52,9 @@ struct Builder
      * it's input derivations and adding them as input sources) such
      * that the build time referenceable-paths are the same.
      *
+     * All derivation inputs are registered as temporary GC roots before the
+     * operation starts.
+     *
      * In the input-addressed case, we usually *do* use an "original"
      * unresolved derivations's path, as that is what will be used in the
      * buildPaths case. Also, the input-addressed output paths are verified
