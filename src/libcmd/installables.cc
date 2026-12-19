@@ -10,6 +10,7 @@
 #include "nix/cmd/command.hh"
 #include "nix/expr/attr-path.hh"
 #include "nix/cmd/common-eval-args.hh"
+#include "nix/fetchers/fetch-settings.hh"
 #include "nix/store/derivations.hh"
 #include "nix/expr/eval-inline.hh"
 #include "nix/expr/eval.hh"
@@ -89,7 +90,7 @@ MixFlakeOptions::MixFlakeOptions()
         )",
         .category = category,
         .handler = {[&]() {
-            lockFlags.useRegistries = false;
+            fetchSettings.useRegistries.override(false);
             warn("'--no-registries' is deprecated; use '--no-use-registries'");
         }},
     });
