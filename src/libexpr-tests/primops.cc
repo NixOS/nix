@@ -434,6 +434,31 @@ TEST_F(PrimOpTest, genList)
     }
 }
 
+TEST_F(PrimOpTest, mixedNumericComparisons)
+{
+    ASSERT_THAT(eval("9007199254740992 == 9007199254740992.0"), IsTrue());
+    ASSERT_THAT(eval("9007199254740993 == 9007199254740992.0"), IsFalse());
+    ASSERT_THAT(eval("9007199254740992.0 < 9007199254740993"), IsTrue());
+    ASSERT_THAT(eval("9007199254740995 < 9007199254740996.0"), IsTrue());
+    ASSERT_THAT(eval("-9007199254740993 < -9007199254740992.0"), IsTrue());
+    ASSERT_THAT(eval("9223372036854775807 < 9223372036854775808.0"), IsTrue());
+    ASSERT_THAT(eval("-9223372036854775808.0 == (-9223372036854775807 - 1)"), IsTrue());
+    ASSERT_THAT(eval("-1.0e100 < (-9223372036854775807 - 1)"), IsTrue());
+    ASSERT_THAT(eval("1 < 1.5"), IsTrue());
+    ASSERT_THAT(eval("-1.5 < -1"), IsTrue());
+    ASSERT_THAT(eval("let inf = 1.0e200 * 1.0e200; n = inf - inf; in n == 0 || n < 0 || 0 < n"), IsFalse());
+}
+
+TEST_F(PrimOpTest, sortMixedNumbers)
+{
+    auto v = eval("builtins.sort builtins.lessThan [9007199254740993 9007199254740992.0 9007199254740992]");
+    ASSERT_THAT(v, IsListOfSize(3));
+    auto xs = v.listView();
+    ASSERT_THAT(*xs[0], IsFloatEq(9007199254740992.0));
+    ASSERT_THAT(*xs[1], IsIntEq(9007199254740992));
+    ASSERT_THAT(*xs[2], IsIntEq(9007199254740993));
+}
+
 TEST_F(PrimOpTest, sortLessThan)
 {
     auto v = eval("builtins.sort builtins.lessThan [ 483 249 526 147 42 77 ]");
