@@ -1,11 +1,10 @@
 #pragma once
 ///@file
 
+#include <boost/compat/move_only_function.hpp>
 #include <cassert>
 #include <future>
-#include <functional>
-
-#include "nix/util/fun.hh"
+#include <stdexcept>
 
 namespace nix {
 
@@ -17,18 +16,23 @@ namespace nix {
 template<typename T>
 class Callback
 {
-    nix::fun<void(std::future<T>)> fun;
+public:
+    using Function = boost::compat::move_only_function<void(std::future<T>)>;
+
+private:
+    Function fun;
     std::atomic_flag done = ATOMIC_FLAG_INIT;
 
 public:
 
-    Callback(nix::fun<void(std::future<T>)> fun)
-        : fun(fun)
+    Callback(Function fun)
+        : fun(std::move(fun))
     {
+        if (!this->fun)
+            throw std::invalid_argument("null callable passed to Callback");
     }
 
-    // NOTE: std::function is noexcept move-constructible since C++20.
-    Callback(Callback && callback) noexcept(std::is_nothrow_move_constructible_v<decltype(fun)>)
+    Callback(Callback && callback) noexcept(std::is_nothrow_move_constructible_v<Function>)
         : fun(std::move(callback.fun))
     {
         auto prev = callback.done.test_and_set();
