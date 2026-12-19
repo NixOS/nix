@@ -1,0 +1,30 @@
+error:
+       … while calling the 'toJSON' builtin
+         at /pwd/lang/eval-fail-toJSON-toString-cycle.nix:2:1:
+            1| # An endless cyclic chain of `__toString` results ends in a controlled error.
+            2| builtins.toJSON { __toString = self: self; }
+             | ^
+            3|
+
+       … while using the result of the `__toString` attribute
+         at /pwd/lang/eval-fail-toJSON-toString-cycle.nix:2:19:
+            1| # An endless cyclic chain of `__toString` results ends in a controlled error.
+            2| builtins.toJSON { __toString = self: self; }
+             |                   ^
+            3|
+
+       (9998 duplicate frames omitted)
+
+       … while calling the `__toString` attribute
+         at /pwd/lang/eval-fail-toJSON-toString-cycle.nix:2:19:
+            1| # An endless cyclic chain of `__toString` results ends in a controlled error.
+            2| builtins.toJSON { __toString = self: self; }
+             |                   ^
+            3|
+
+       error: stack overflow; max-call-depth exceeded
+       at /pwd/lang/eval-fail-toJSON-toString-cycle.nix:2:19:
+            1| # An endless cyclic chain of `__toString` results ends in a controlled error.
+            2| builtins.toJSON { __toString = self: self; }
+             |                   ^
+            3|

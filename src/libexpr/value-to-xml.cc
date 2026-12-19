@@ -14,6 +14,10 @@ static XMLAttrs singletonAttrs(const std::string & name, std::string_view value)
     return attrs;
 }
 
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 static void printValueAsXML(
     EvalState & state,
     bool strict,
@@ -32,29 +36,92 @@ static void posToXML(EvalState & state, XMLAttrs & xmlAttrs, const Pos & pos)
     xmlAttrs["column"] = fmt("%1%", pos.column);
 }
 
-static void showAttrs(
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static XMLOpenElement openAttrElement(EvalState & state, bool location, XMLWriter & doc, const Attr & a)
+{
+    XMLAttrs xmlAttrs;
+    xmlAttrs["name"] = state.symbols[a.name];
+    if (location && a.pos)
+        posToXML(state, xmlAttrs, state.positions[a.pos]);
+
+    return XMLOpenElement(doc, "attr", xmlAttrs);
+}
+
+/**
+ * Open the `derivation` element for the derivation `v`. With `strict`,
+ * force its `drvPath` and `outPath` first.
+ *
+ * @param[out] repeated Whether `v` lacks a non-empty `drvPath` string, or has
+ * one that is in `drvsSeen` already. Otherwise the function adds the
+ * `drvPath` to `drvsSeen`.
+ */
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static XMLOpenElement
+openDerivationElement(EvalState & state, bool strict, Value & v, XMLWriter & doc, StringSet & drvsSeen, bool & repeated)
+{
+    XMLAttrs xmlAttrs;
+
+    std::string drvPath;
+    if (auto a = v.attrs()->get(state.s.drvPath)) {
+        if (strict)
+            state.forceValue(*a->value, a->pos);
+        if (a->value->type() == nString)
+            xmlAttrs["drvPath"] = drvPath = a->value->string_view();
+    }
+
+    if (auto a = v.attrs()->get(state.s.outPath)) {
+        if (strict)
+            state.forceValue(*a->value, a->pos);
+        if (a->value->type() == nString)
+            xmlAttrs["outPath"] = a->value->string_view();
+    }
+
+    /* Decided here and not in the caller, which is on the path of the
+       recursion: `drvPath` and the insertion stay in this stack frame. */
+    repeated = drvPath == "" || !drvsSeen.insert(drvPath).second;
+
+    return XMLOpenElement(doc, "derivation", xmlAttrs);
+}
+
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static void writeAttrsAsXML(
     EvalState & state,
     bool strict,
     bool location,
-    const Bindings & attrs,
+    Value & v,
     XMLWriter & doc,
     NixStringContext & context,
     StringSet & drvsSeen)
 {
-    StringSet names;
+    bool repeated = false;
+    XMLOpenElement element = state.isDerivation(v) ? openDerivationElement(state, strict, v, doc, drvsSeen, repeated)
+                                                   : XMLOpenElement(doc, "attrs");
 
-    for (auto & a : attrs.lexicographicOrder(state.symbols)) {
-        XMLAttrs xmlAttrs;
-        xmlAttrs["name"] = state.symbols[a->name];
-        if (location && a->pos)
-            posToXML(state, xmlAttrs, state.positions[a->pos]);
+    if (repeated) {
+        doc.writeEmptyElement("repeated");
+        return;
+    }
 
-        XMLOpenElement _(doc, "attr", xmlAttrs);
+    for (auto & a : v.attrs()->lexicographicOrder(state.symbols)) {
+        XMLOpenElement _ = openAttrElement(state, location, doc, *a);
         printValueAsXML(state, strict, location, *a->value, doc, context, drvsSeen, a->pos);
     }
 }
 
-static void printValueAsXML(
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static void writeListAsXML(
     EvalState & state,
     bool strict,
     bool location,
@@ -64,13 +131,28 @@ static void printValueAsXML(
     StringSet & drvsSeen,
     const PosIdx pos)
 {
-    checkInterrupt();
+    XMLOpenElement _(doc, "list");
+    for (auto v2 : v.listView())
+        printValueAsXML(state, strict, location, *v2, doc, context, drvsSeen, pos);
+}
 
-    auto _level = state.addCallDepth(pos);
-
-    if (strict)
-        state.forceValue(v, pos);
-
+/**
+ * `v` is not an attribute set or a list.
+ */
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static void writeLeafAsXML(
+    EvalState & state,
+    bool strict,
+    bool location,
+    Value & v,
+    XMLWriter & doc,
+    NixStringContext & context,
+    StringSet & drvsSeen,
+    const PosIdx pos)
+{
     switch (v.type()) {
 
     case nInt:
@@ -105,45 +187,8 @@ static void printValueAsXML(
         break;
 
     case nAttrs:
-        if (state.isDerivation(v)) {
-            XMLAttrs xmlAttrs;
-
-            std::string drvPath;
-            if (auto a = v.attrs()->get(state.s.drvPath)) {
-                if (strict)
-                    state.forceValue(*a->value, a->pos);
-                if (a->value->type() == nString)
-                    xmlAttrs["drvPath"] = drvPath = a->value->string_view();
-            }
-
-            if (auto a = v.attrs()->get(state.s.outPath)) {
-                if (strict)
-                    state.forceValue(*a->value, a->pos);
-                if (a->value->type() == nString)
-                    xmlAttrs["outPath"] = a->value->string_view();
-            }
-
-            XMLOpenElement _(doc, "derivation", xmlAttrs);
-
-            if (drvPath != "" && drvsSeen.insert(drvPath).second)
-                showAttrs(state, strict, location, *v.attrs(), doc, context, drvsSeen);
-            else
-                doc.writeEmptyElement("repeated");
-        }
-
-        else {
-            XMLOpenElement _(doc, "attrs");
-            showAttrs(state, strict, location, *v.attrs(), doc, context, drvsSeen);
-        }
-
-        break;
-
-    case nList: {
-        XMLOpenElement _(doc, "list");
-        for (auto v2 : v.listView())
-            printValueAsXML(state, strict, location, *v2, doc, context, drvsSeen, pos);
-        break;
-    }
+    case nList:
+        unreachable();
 
     case nFunction: {
         if (!v.isLambda()) {
@@ -186,6 +231,36 @@ static void printValueAsXML(
         doc.writeEmptyElement("unevaluated");
         break;
     }
+}
+
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static void printValueAsXML(
+    EvalState & state,
+    bool strict,
+    bool location,
+    Value & v,
+    XMLWriter & doc,
+    NixStringContext & context,
+    StringSet & drvsSeen,
+    const PosIdx pos)
+{
+    checkInterrupt();
+
+    auto _level = state.addCallDepth(pos);
+
+    if (strict)
+        state.forceValue(v, pos);
+
+    if (v.type() == nAttrs)
+        return writeAttrsAsXML(state, strict, location, v, doc, context, drvsSeen);
+
+    if (v.type() == nList)
+        return writeListAsXML(state, strict, location, v, doc, context, drvsSeen, pos);
+
+    writeLeafAsXML(state, strict, location, v, doc, context, drvsSeen, pos);
 }
 
 void ExternalValueBase::printValueAsXML(

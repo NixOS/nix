@@ -1,0 +1,23 @@
+error:
+       … while calling the 'toJSON' builtin
+         at /pwd/lang/eval-fail-toJSON-outPath-cycle.nix:7:1:
+            6| in
+            7| builtins.toJSON x
+             | ^
+            8|
+
+       … while using the `outPath` attribute
+         at /pwd/lang/eval-fail-toJSON-outPath-cycle.nix:4:5:
+            3|   x = {
+            4|     outPath = x;
+             |     ^
+            5|   };
+
+       (9999 duplicate frames omitted)
+
+       error: stack overflow; max-call-depth exceeded
+       at /pwd/lang/eval-fail-toJSON-outPath-cycle.nix:4:5:
+            3|   x = {
+            4|     outPath = x;
+             |     ^
+            5|   };

@@ -1,0 +1,37 @@
+error:
+       … while calling the 'toJSON' builtin
+         at /pwd/lang/eval-fail-toJSON-outPath-stack-overflow.nix:10:1:
+            9| in
+           10| builtins.toJSON reverseLinkedList
+             | ^
+           11|
+
+       … while using the `outPath` attribute
+         at /pwd/lang/eval-fail-toJSON-outPath-stack-overflow.nix:7:5:
+            6|   reverseLinkedList = builtins.foldl' (tail: head: {
+            7|     outPath = { inherit head tail; };
+             |     ^
+            8|   }) null long;
+
+       … while evaluating attribute 'tail'
+         at /pwd/lang/eval-fail-toJSON-outPath-stack-overflow.nix:7:30:
+            6|   reverseLinkedList = builtins.foldl' (tail: head: {
+            7|     outPath = { inherit head tail; };
+             |                              ^
+            8|   }) null long;
+
+       (9997 duplicate frames omitted)
+
+       … while evaluating attribute 'head'
+         at /pwd/lang/eval-fail-toJSON-outPath-stack-overflow.nix:7:25:
+            6|   reverseLinkedList = builtins.foldl' (tail: head: {
+            7|     outPath = { inherit head tail; };
+             |                         ^
+            8|   }) null long;
+
+       error: stack overflow; max-call-depth exceeded
+       at /pwd/lang/eval-fail-toJSON-outPath-stack-overflow.nix:7:25:
+            6|   reverseLinkedList = builtins.foldl' (tail: head: {
+            7|     outPath = { inherit head tail; };
+             |                         ^
+            8|   }) null long;

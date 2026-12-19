@@ -9,7 +9,97 @@
 namespace nix {
 using json = nlohmann::json;
 
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static json
+leafToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
+{
+    switch (v.type()) {
+
+    case nInt:
+        return v.integer().value;
+
+    case nBool:
+        return v.boolean();
+
+    case nString:
+        copyContext(v, context);
+        return v.string_view();
+
+    case nPath:
+        if (copyToStore)
+            return state.store->printStorePath(state.copyPathToStore(context, v.path()));
+        else
+            return v.path().path.abs();
+
+    case nNull:
+        return nullptr;
+
+    case nExternal:
+        return v.external()->printValueAsJSON(state, strict, context, copyToStore);
+
+    case nFloat:
+        return v.fpoint();
+
+    case nAttrs:
+    case nList:
+        // `printValueAsJSON` handles these before it calls this function.
+        unreachable();
+
+    case nThunk:
+    case nFailed:
+    case nFunction:
+        state.error<TypeError>("cannot convert %1% to JSON", showType(v)).atPos(v.determinePos(pos)).debugThrow();
+    }
+    unreachable();
+}
+
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
+static void addAttrTrace(EvalState & state, Error & e, const Attr & a)
+{
+    e.addTrace(state.positions[a.pos], HintFmt("while evaluating attribute '%1%'", state.symbols[a.name]));
+}
+
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
+static void addListElementTrace(EvalState & state, Error & e, const PosIdx pos, int i)
+{
+    e.addTrace(state.positions[pos], HintFmt("while evaluating list element at index %1%", i));
+}
+
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
+static json
+listToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
+{
+    json out = json::array();
+    int i = 0;
+    for (auto elem : v.listView()) {
+        try {
+            out.push_back(printValueAsJSON(state, strict, *elem, pos, context, copyToStore));
+        } catch (Error & e) {
+            addListElementTrace(state, e, pos, i);
+            throw;
+        }
+        i++;
+    }
+    return out;
+}
+
 // TODO: rename. It doesn't print.
+// This function is part of the recursion.
+// It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline]]
 json printValueAsJSON(
     EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
 {
@@ -20,37 +110,15 @@ json printValueAsJSON(
     if (strict)
         state.forceValue(v, pos);
 
-    json out;
-
-    switch (v.type()) {
-
-    case nInt:
-        out = v.integer().value;
-        break;
-
-    case nBool:
-        out = v.boolean();
-        break;
-
-    case nString:
-        copyContext(v, context);
-        out = v.string_view();
-        break;
-
-    case nPath:
-        if (copyToStore)
-            out = state.store->printStorePath(state.copyPathToStore(context, v.path()));
-        else
-            out = v.path().path.abs();
-        break;
-
-    case nNull:
-        // already initialized as null
-        break;
-
-    case nAttrs: {
-        out = state.peelToStringOutPath(
-            pos, v, /*checkToStringReturn=*/true, [&](Value * peeled, bool cameThroughToString) -> json {
+    if (v.type() == nAttrs)
+        return state.peelToStringOutPath(
+            pos,
+            v,
+            /*checkToStringReturn=*/true,
+            // This function is part of the recursion.
+            // It is not inlined, so that its locals take no space in the stack frames of the other recursive functions.
+            // See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+            [&] [[gnu::noinline]] (Value * peeled, bool cameThroughToString) -> json {
                 if (peeled->type() != nAttrs) {
                     // Historical quirk preserved here for reproducibility:
                     // In some coercions, Nix would coerce paths to a raw string
@@ -68,46 +136,17 @@ json printValueAsJSON(
                             state.symbols[a->name],
                             printValueAsJSON(state, strict, *a->value, a->pos, context, copyToStore));
                     } catch (Error & e) {
-                        e.addTrace(
-                            state.positions[a->pos],
-                            HintFmt("while evaluating attribute '%1%'", state.symbols[a->name]));
+                        addAttrTrace(state, e, *a);
                         throw;
                     }
                 }
                 return obj;
             });
-        break;
-    }
 
-    case nList: {
-        out = json::array();
-        int i = 0;
-        for (auto elem : v.listView()) {
-            try {
-                out.push_back(printValueAsJSON(state, strict, *elem, pos, context, copyToStore));
-            } catch (Error & e) {
-                e.addTrace(state.positions[pos], HintFmt("while evaluating list element at index %1%", i));
-                throw;
-            }
-            i++;
-        }
-        break;
-    }
+    if (v.type() == nList)
+        return listToJSON(state, strict, v, pos, context, copyToStore);
 
-    case nExternal:
-        return v.external()->printValueAsJSON(state, strict, context, copyToStore);
-        break;
-
-    case nFloat:
-        out = v.fpoint();
-        break;
-
-    case nThunk:
-    case nFailed:
-    case nFunction:
-        state.error<TypeError>("cannot convert %1% to JSON", showType(v)).atPos(v.determinePos(pos)).debugThrow();
-    }
-    return out;
+    return leafToJSON(state, strict, v, pos, context, copyToStore);
 }
 
 void JSONSerializationError::anchor() {}

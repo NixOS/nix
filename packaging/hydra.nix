@@ -466,6 +466,13 @@ rec {
         system: nixComponentsFor.${system}.native.callPackage ../tests/filetransfer-retry-backoff { }
       );
 
+      # `callPackage` would add `override` attributes to the job set, so this uses
+      # `import`.
+      recursion-stack-use = import ../tests/recursion-stack-use {
+        inherit lib;
+        inherit (self) hydraJobs;
+      };
+
       /**
         Run functional tests with against set of nix daemon versions to catch
         protocol incompatibilities.

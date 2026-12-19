@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<expr>
+  <attrs>
+    <attr name="failed">
+      <unevaluated />
+    </attr>
+    <attr name="thunk">
+      <unevaluated />
+    </attr>
+  </attrs>
+</expr>
