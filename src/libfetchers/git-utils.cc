@@ -47,6 +47,10 @@
 #include <git2/sys/mempack.h>
 #include <git2/tag.h>
 #include <git2/tree.h>
+/* TODO: Switch to git_status_workdir API. */
+#if LIBGIT2_VERSION_CHECK(2, 0, 0)
+#  include <git2/deprecated.h>
+#endif
 
 #include <boost/unordered/concurrent_flat_set.hpp>
 #include <boost/unordered/unordered_flat_map.hpp>
@@ -146,7 +150,6 @@ typedef std::unique_ptr<git_object, Deleter<git_object_free>> Object;
 typedef std::unique_ptr<git_commit, Deleter<git_commit_free>> Commit;
 typedef std::unique_ptr<git_reference, Deleter<git_reference_free>> Reference;
 typedef std::unique_ptr<git_describe_result, Deleter<git_describe_result_free>> DescribeResult;
-typedef std::unique_ptr<git_status_list, Deleter<git_status_list_free>> StatusList;
 typedef std::unique_ptr<git_remote, Deleter<git_remote_free>> Remote;
 typedef std::unique_ptr<git_config, Deleter<git_config_free>> GitConfig;
 typedef std::unique_ptr<git_config_backend, decltype([](git_config_backend * backend) {
