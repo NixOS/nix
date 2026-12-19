@@ -157,6 +157,16 @@ struct WorkerProto
     static constexpr std::string_view featureAddTempRoots = "addTempRoots";
 
     /**
+     * Feature for sending `BuildResult` in its JSON format (see
+     * `adl_serializer<BuildResult>`) rather than the binary encoding.
+     * This means that fields added to `BuildResult` don't need a new
+     * protocol feature. To keep that working, new fields must be
+     * optional in the JSON format, and the parser must ignore fields
+     * it doesn't know about.
+     */
+    static constexpr std::string_view featureJSONBuildResult = "json-build-result";
+
+    /**
      * A unidirectional read connection, to be used by the read half of the
      * canonical serializers below.
      */
