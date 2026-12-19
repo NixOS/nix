@@ -32,8 +32,6 @@ struct CmdRootsDaemon : StoreConfigCommand
 
     void run(ref<StoreConfig> storeConfig) override
     {
-        using namespace nix::unix;
-
         auto localStoreConfig = dynamic_cast<LocalStoreConfig *>(&*storeConfig);
         if (!localStoreConfig) {
             throw UsageError(
@@ -46,7 +44,9 @@ struct CmdRootsDaemon : StoreConfigCommand
             {
                 .socketPath = gcSocketPath,
                 .socketMode = 0666,
+#ifndef _WIN32
                 .activationName = "nix-roots-daemon.socket",
+#endif
             },
             [&](AutoCloseFD remote) {
                 std::thread([&, remote = std::move(remote)]() mutable {

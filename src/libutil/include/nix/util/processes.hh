@@ -79,6 +79,12 @@ public:
     void setKillSignal(int signal);
     void setKillTimeout(std::chrono::milliseconds duration);
     pid_t release();
+#else
+    /**
+     * Stop managing the process without killing it: its handle, which
+     * closes without affecting the process if dropped.
+     */
+    AutoCloseFD release();
 #endif
 
     friend void swap(Pid & lhs, Pid & rhs) noexcept
@@ -152,8 +158,8 @@ struct SpawnOptions
     std::filesystem::path program;
     bool lookupPath = true;
     OsStrings args;
-#ifndef _WIN32
     std::optional<std::string> argv0;
+#ifndef _WIN32
     std::optional<uid_t> uid;
     std::optional<uid_t> gid;
 #endif

@@ -6,9 +6,12 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string>
+#include <vector>
+
 #include <sys/types.h>
 
-namespace nix::unix {
+namespace nix {
 
 /**
  * Information about the identity of the peer on a Unix domain socket connection.
@@ -16,8 +19,21 @@ namespace nix::unix {
 struct PeerInfo
 {
     std::optional<pid_t> pid;
+#ifndef _WIN32
     std::optional<uid_t> uid;
     std::optional<gid_t> gid;
+#else
+    /**
+     * From the token of the process `SIO_AF_UNIX_GETPEERPID` names, as
+     * `DOMAIN\name`.
+     */
+    std::optional<std::string> user;
+    /**
+     * The groups enabled in the token. Not the deny-only ones: an
+     * administrator's unelevated process is not in `Administrators`.
+     */
+    std::vector<std::string> groups;
+#endif
 };
 
 /**
@@ -97,4 +113,4 @@ MakeError(AbortServeSocket, BaseError);
  */
 [[noreturn]] void serveUnixSocket(const ServeUnixSocketOptions & options, UnixSocketHandler handler);
 
-} // namespace nix::unix
+} // namespace nix
