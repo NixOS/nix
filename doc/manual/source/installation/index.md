@@ -24,7 +24,7 @@ Use the official [Nix Installer](https://github.com/NixOS/nix-installer) on:
 > when running Nix commands, refer to GitHub issue [NixOS/nix#10892](https://github.com/NixOS/nix/issues/10892) for instructions to fix your installation without reinstalling.
 
 ```console
-$ curl -sSfL https://channels.nixos.org/nix-latest/nix-installer | sh -s -- install
+$ bash <(curl -L https:///channels.nixos.org/nix-latest/nix-installer) --daemon install
 ```
 
 The installer enables the experimental `nix-command` interface and asks whether to enable `flakes`, unless you select it with `--enable-flakes`.
@@ -47,7 +47,7 @@ cannot offer equivalent sharing, isolation, or security.
 This option uses the shell installer and is suitable for systems without systemd.
 
 ```console
-$ curl -L https://channels.nixos.org/nix-latest/install | sh -s -- --no-daemon
+$ bash <(curl -L https://channels.nixos.org/nix-latest/nix-installer) --no-daemon install
 ```
 
 ## Distributions
