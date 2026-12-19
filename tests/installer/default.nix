@@ -1,6 +1,7 @@
 {
   lib,
   binaryTarballs,
+  binaryTarballsCross,
   nixInstallers,
   nixpkgsFor,
 }:
@@ -17,10 +18,10 @@ let
 
     nix-channel --add file://$HOME/channel myChannel
     nix-channel --update
-    [[ $(nix-instantiate --eval --expr 'builtins.readFile <myChannel/someFile>') = '"someContent"' ]]
+    [ $(nix-instantiate --eval --expr 'builtins.readFile <myChannel/someFile>') = '"someContent"' ]
 
     bad_mtime=$( find /nix/store/ -mindepth 1 ! -path /nix/store/.links \
-                 -exec sh -c '[ "$(stat -c %Y "{}")" -ne 1 ]' \; -print -quit )
+                 -exec sh -c '[ "$(stat -c %Y "{}" 2>/dev/null || stat -f %m "{}")" -ne 1 ]' \; -print -quit )
     if [ -n "$bad_mtime" ]; then
       echo "bad filesystem object mtime after install:"
       stat "$bad_mtime"
@@ -64,13 +65,17 @@ let
       '';
 
       check = ''
-        [ "$(stat -c '%a %U:%G' /nix/store)" = "1775 root:nixbld" ] || {
+        [ "$(stat -c '%a %U:%G' /nix/store 2>/dev/null || stat -f '%p %Su:%Sg' /nix/store | cut -c 2-)" = "1775 root:nixbld" ] || {
           echo "/nix/store is not 1775 root:nixbld:"
           stat /nix/store
           exit 1
         }
 
-        bad_ownership=$(find /nix/store/ -mindepth 1 ! \( -user root -group root ! -writable \) -print -quit)
+        # https://github.com/NixOS/nix/issues/13719 also applies to FreeBSD, so newly created store objects
+        # inherit nixbld group ownership of the /nix/store directory. Get rid of this once that issue is fixed.
+        bad_ownership=$( find /nix/store/ -mindepth 1 ! -path /nix/store/.links \( ! -user 0 -o \( ! -group 0 ! -group 30000 \) -o \
+                         \( ! -type l \( -perm -0200 -o -perm -0020 -o -perm -0002 \) \) \) \
+                         -print -quit )
         if [ -n "$bad_ownership" ]; then
           echo "bad store object ownership in the store after install:"
           stat "$bad_ownership"
@@ -212,17 +217,46 @@ let
         };
       };
     };
+
+    "freebsd-15" = {
+      "x86_64-linux" = {
+        crossSystem = "x86_64-unknown-freebsd";
+        image = import <nix/fetchurl.nix> {
+          url = "https://download.freebsd.org/releases/VM-IMAGES/15.1-RELEASE/amd64/Latest/FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-zfs.qcow2.xz";
+          hash = "sha256-QVnhN9Snj0a2LTUj7dmk3Hn9DNzxfjTlMTQvUjM/QTE=";
+        };
+        needBash = true;
+        shell = "/bin/sh";
+        # https://freebsdfoundation.org/our-work/journal/browser-based-edition/freebsd-15-0/credentials-transitions-with-mdo1-and-mac_do4/
+        cloudConfig = ''
+          runcmd:
+          - 'kldload -n mac_do'
+          - 'sysctl "security.mac.do.rules=uid=\$(id -u user)>uid=0,gid=*,+gid=*"'
+        '';
+        installCases = {
+          # Single-user installation must be modified to not use sandboxing, since it's rootful:
+          # https://github.com/NixOS/nix/issues/17048. nix-installer doesn't support FreeBSD.
+          inherit (installCases) install-force-daemon;
+        };
+      };
+    };
   };
 
   makeTest =
     {
       imageName,
       testName,
+      # The system on which the test runs.
       system,
     }:
     let
       image = images.${imageName}.${system};
       test = installCases.${testName};
+      nativePkgs = nixpkgsFor.${system}.native;
+      crossSystem = image.crossSystem;
+      isCross = image ? crossSystem;
+      crossPkgs = if isCross then nixpkgsFor.${system}.cross.${crossSystem} else nativePkgs;
+      needBash = image.needBash or false;
     in
     with nixpkgsFor.${system}.native;
     runCommand "installer-test-${imageName}-${testName}"
@@ -237,12 +271,19 @@ let
         postBoot = image.postBoot or "";
         installScript = test.install;
         checkScript = commonCheck + (test.check or "");
-        binaryTarball = binaryTarballs.${system};
-        nixInstaller = nixInstallers.${system};
+        binaryTarball =
+          if isCross then binaryTarballsCross.x86_64-linux.${crossSystem} else binaryTarballs.${system};
+        nixInstaller = if isCross then "" else nixInstallers.${system};
+        staticBash = if needBash then crossPkgs.pkgsStatic.bash else "";
       }
       ''
         shopt -s nullglob
         set -eu
+
+        if [[ "$image" == *.xz ]]; then
+          xz -d $image -c > unpacked
+          image=$PWD/unpacked
+        fi
 
         image_type=$(qemu-img info $image | sed 's/file format: \(.*\)/\1/; t; d')
         qemu-img create -b $image -F "$image_type" -f qcow2 ./disk.qcow2
@@ -251,8 +292,8 @@ let
 
         # Configure our test user via cloud-init to get passwordless sudo and
         # the freshly generated ssh key.
-        touch network-config
         touch meta-data
+        echo "instance-id: nix-installer-test" > meta-data
         cat << EOF > user-data
         #cloud-config
         users:
@@ -266,9 +307,11 @@ let
           lock_passwd: false
           ssh_authorized_keys:
           - $(cat ./id_test.pub)
+          # Additional cloud-config
+        ${image.cloudConfig or ""}
         EOF
 
-        genisoimage -output seed.img -volid cidata -rational-rock -joliet user-data meta-data network-config
+        genisoimage -output seed.img -volid cidata -rational-rock -joliet user-data meta-data
         extra_qemu_opts="${image.extraQemuOpts or ""}"
         ssh_port=20022
 
@@ -307,7 +350,12 @@ let
 
         echo "Copying installer..."
         scp -P $ssh_port $ssh_opts $binaryTarball/nix-*.tar.xz user@localhost:nix.tar.xz
-        scp -P $ssh_port $ssh_opts $nixInstaller/bin/nix-installer user@localhost:nix-installer
+        if [ -n "$staticBash" ]; then
+          scp -P $ssh_port $ssh_opts $staticBash/bin/bash user@localhost:bash
+        fi
+        if [ -n "$nixInstaller" ]; then
+          scp -P $ssh_port $ssh_opts $nixInstaller/bin/nix-installer user@localhost:nix-installer
+        fi
 
         echo "Running installer..."
         $ssh <<EOF
@@ -318,6 +366,12 @@ let
             export NIX_BECOME=sudo
           elif command -v doas; then
             export NIX_BECOME=doas
+          elif command -v mdo; then
+            export NIX_BECOME=mdo
+          fi
+
+          if [ -e "./bash" ]; then
+            \$NIX_BECOME mv ./bash /bin/bash
           fi
 
           $installScript
