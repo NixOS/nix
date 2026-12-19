@@ -35,16 +35,25 @@ void NoSuchBinaryCacheFile::anchor() {}
 BinaryCacheStore::BinaryCacheStore(Config & config)
     : config{config}
 {
+    std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> localSigners;
+
+    auto addLocalSigner = [&](const auto & secretKeyFile) {
+        auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
+        localSigners.emplace_back(std::move(keyName), std::move(signer));
+    };
+
     if (auto & skf = config.secretKeyFile.get())
-        signers.push_back(std::make_unique<LocalSigner>(SecretKey{readFile(*skf)}));
+        addLocalSigner(*skf);
 
     if (config.secretKeyFiles != "") {
         std::stringstream ss(config.secretKeyFiles);
         std::string keyPath;
         while (std::getline(ss, keyPath, ',')) {
-            signers.push_back(std::make_unique<LocalSigner>(SecretKey{readFile(keyPath)}));
+            addLocalSigner(keyPath);
         }
     }
+
+    signers = NamedSigners(std::move(localSigners));
 
     StringSink sink;
     sink << narVersionMagic1;
@@ -706,7 +715,7 @@ std::shared_ptr<SourceAccessor> BinaryCacheStore::getFSAccessor(const StorePath 
     return getRemoteFSAccessor(requireValidPath)->accessObject(storePath);
 }
 
-void BinaryCacheStore::addSignatures(const StorePath & storePath, const std::set<Signature> & sigs)
+void BinaryCacheStore::addSignatures(const StorePath & storePath, const NamedSignatures & sigs)
 {
     /* Note: this is inherently racy since there is no locking on
        binary caches. In particular, with S3 this unreliable, even
@@ -715,7 +724,7 @@ void BinaryCacheStore::addSignatures(const StorePath & storePath, const std::set
 
     auto narInfo = make_ref<NarInfo>((NarInfo &) *queryPathInfo(storePath));
 
-    narInfo->sigs.insert(sigs.begin(), sigs.end());
+    narInfo->sigs.insert(sigs);
 
     writeNarInfo(narInfo);
 }

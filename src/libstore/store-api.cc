@@ -1,6 +1,6 @@
 #include "nix/store/build/worker.hh"
 #include "nix/util/logging.hh"
-#include "nix/util/signature/local-keys.hh"
+#include "nix/store/named-key.hh"
 #include "nix/util/source-accessor.hh"
 #include "nix/store/globals.hh"
 #include "nix/store/derived-path.hh"
@@ -1295,30 +1295,28 @@ Derivation Store::readInvalidDerivation(const StorePath & drvPath)
     return readDerivationCommon(*this, drvPath, false);
 }
 
+std::shared_ptr<const NamedSigners> Store::getLocalSigners()
+{
+    auto cached(localSigners.lock());
+    if (!*cached) {
+        std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signers;
+        for (auto & secretKeyFile : settings.secretKeyFiles.get()) {
+            auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
+            signers.emplace_back(std::move(keyName), std::move(signer));
+        }
+        *cached = std::make_shared<const NamedSigners>(std::move(signers));
+    }
+    return *cached;
+}
+
 void Store::signPathInfo(ValidPathInfo & info)
 {
-    // FIXME: keep secret keys in memory.
-
-    auto secretKeyFiles = settings.secretKeyFiles;
-
-    for (auto & secretKeyFile : secretKeyFiles.get()) {
-        SecretKey secretKey(readFile(secretKeyFile));
-        LocalSigner signer(std::move(secretKey));
-        info.sign(*this, signer);
-    }
+    info.sign(*this, *getLocalSigners());
 }
 
 void Store::signRealisation(Realisation & realisation)
 {
-    // FIXME: keep secret keys in memory.
-
-    auto secretKeyFiles = settings.secretKeyFiles;
-
-    for (auto & secretKeyFile : secretKeyFiles.get()) {
-        SecretKey secretKey(readFile(secretKeyFile));
-        LocalSigner signer(std::move(secretKey));
-        realisation.sign(realisation.id, signer);
-    }
+    realisation.sign(realisation.id, *getLocalSigners());
 }
 
 const std::filesystem::path & StoreConfig::getStateDir() const
