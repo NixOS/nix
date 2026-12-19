@@ -99,7 +99,7 @@ public:
  * Kill all processes running under the specified uid by sending them
  * a SIGKILL.
  */
-void killUser(uid_t uid);
+void killUser(uid_t uid, gid_t gid);
 #endif
 
 /**

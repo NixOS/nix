@@ -12,3 +12,10 @@ option(
   value : '/bin/sh',
   description : 'the POSIX shell used to run command strings such as $PAGER and ssh LocalCommand (must be an absolute path)',
 )
+
+option(
+  'embed-exec-helpers',
+  type : 'boolean',
+  value : false,
+  description : 'embed libexec helpers directly into the binary (linux-only, useful for static builds)',
+)
