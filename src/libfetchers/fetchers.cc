@@ -1,4 +1,5 @@
 #include "nix/fetchers/fetchers.hh"
+#include "nix/fetchers/git-utils.hh"
 #include "nix/store/store-api.hh"
 #include "nix/util/fs-sink.hh"
 #include "nix/store/build.hh"
@@ -466,19 +467,10 @@ std::optional<std::string> Input::getRef() const
 
 std::optional<Hash> Input::getRev() const
 {
-    std::optional<Hash> hash = {};
+    if (auto s = maybeGetStrAttr(attrs, "rev"))
+        return parseGitOid(*s);
 
-    if (auto s = maybeGetStrAttr(attrs, "rev")) {
-        try {
-            hash = Hash::parseAnyPrefixed(*s);
-        } catch (BadHash & e) {
-            // Default to sha1 for backwards compatibility with existing
-            // usages (e.g. `builtins.fetchTree` calls or flake inputs).
-            hash = Hash::parseAny(*s, HashAlgorithm::SHA1);
-        }
-    }
-
-    return hash;
+    return std::nullopt;
 }
 
 std::optional<uint64_t> Input::getRevCount() const

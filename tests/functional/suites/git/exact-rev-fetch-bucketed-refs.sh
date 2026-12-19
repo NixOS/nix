@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
 # Rev-pinned fetches used to leave the fetched commit un-refed (only in
 # FETCH_HEAD), so a later rev-pinned fetch of the same URL had nothing to
@@ -6,13 +6,11 @@
 # into refs/<reservedRefNamespace>/tip-<first two hex chars of the rev>, so a later fetch of a
 # rev in the same bucket can negotiate against it.
 
-source ../common.sh
-
-requireGit
-
 repo=$TEST_ROOT/repo
 trace=$TEST_ROOT/git-trace
 pack=$TEST_ROOT/received.pack
+
+: "${gitDefaultObjectFormat:?}"
 
 createGitRepo "$repo"
 
@@ -61,8 +59,8 @@ fi
 # file when nothing was received, so guard on size before indexing it.
 objectsReceived=0
 if [[ -s "$pack" ]]; then
-    git index-pack "$pack" >/dev/null
-    objectsReceived=$(git verify-pack -v "$pack" | grep -c '^[0-9a-f]\{40\} ')
+    git index-pack "--object-format=$gitDefaultObjectFormat" "$pack" >/dev/null
+    objectsReceived=$(git verify-pack "--object-format=$gitDefaultObjectFormat" -v "$pack" | grep -c '^[0-9a-f]\{40,64\} ')
 fi
 if [[ $objectsReceived -ge 6 ]]; then
     echo "Expected the second fetch to receive only new objects (got $objectsReceived, same as a full re-fetch would)." >&2

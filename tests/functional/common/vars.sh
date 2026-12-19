@@ -63,6 +63,7 @@ unset XDG_DATA_HOME
 unset XDG_CONFIG_HOME
 unset XDG_CONFIG_DIRS
 unset XDG_CACHE_HOME
+unset NIX_CACHE_HOME
 unset GIT_DIR
 # Isolate tests from host git config (signing, url rewrites, etc.)
 export GIT_CONFIG_SYSTEM=/dev/null

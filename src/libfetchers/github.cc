@@ -8,6 +8,7 @@
 #include "nix/fetchers/fetch-settings.hh"
 #include "nix/fetchers/tarball.hh"
 #include "nix/util/tarfile.hh"
+#include "nix/util/json-utils.hh"
 #include "nix/fetchers/git-utils.hh"
 #include "nix/fetchers/merkle-tar-adapter.hh"
 
@@ -137,7 +138,7 @@ struct GitArchiveInputScheme : InputScheme
                 *ref);
 
         if (rev)
-            Hash::parseAny(*rev, HashAlgorithm::SHA1);
+            parseGitOid(*rev);
 
         if (ref && !isLegalRefName(*ref))
             throw BadURL("input %s contains an invalid branch/tag name", attrsToJSON(attrs));
@@ -424,12 +425,16 @@ struct GitHubInputScheme : GitArchiveInputScheme
         Headers headers = makeHeadersWithAuthTokens(settings, host, input);
 
         auto downloadResult = downloadFile(store, settings, url, "source", headers);
-        auto json = nlohmann::json::parse(
+
+        /* TODO: Wrap exceptions... */
+        const auto json_ = nlohmann::json::parse(
             store.requireStoreObjectAccessor(downloadResult.storePath)->readFile(CanonPath::root));
+        const auto & json = getObject(json_);
 
         return RefInfo{
-            .rev = Hash::parseAny(std::string{json["sha"]}, HashAlgorithm::SHA1),
-            .treeHash = Hash::parseAny(std::string{json["commit"]["tree"]["sha"]}, HashAlgorithm::SHA1)};
+            .rev = parseGitOid(getString(valueAt(json, "sha"))),
+            .treeHash =
+                parseGitOid(getString(valueAt(getObject(valueAt(getObject(valueAt(json, "commit")), "tree")), "sha")))};
     }
 
     DownloadUrl getDownloadUrl(const Settings & settings, const Input & input) const override
@@ -506,11 +511,13 @@ struct GitLabInputScheme : GitArchiveInputScheme
         Headers headers = makeHeadersWithAuthTokens(settings, host, input);
 
         auto downloadResult = downloadFile(store, settings, url, "source", headers);
-        auto json = nlohmann::json::parse(
+        /* TODO: Wrap exceptions... */
+        const auto json = nlohmann::json::parse(
             store.requireStoreObjectAccessor(downloadResult.storePath)->readFile(CanonPath::root));
 
+        /* TODO: More json-utils */
         if (json.is_array() && json.size() >= 1 && json[0]["id"] != nullptr) {
-            return RefInfo{.rev = Hash::parseAny(std::string(json[0]["id"]), HashAlgorithm::SHA1)};
+            return RefInfo{.rev = parseGitOid(getString(valueAt(getObject(json[0]), "id")))};
         }
         if (json.is_array() && json.size() == 0) {
             throw Error("No commits returned by GitLab API -- does the git ref really exist?");
@@ -616,7 +623,7 @@ struct SourceHutInputScheme : GitArchiveInputScheme
         if (!id)
             throw BadURL("in '%d', couldn't find ref '%d'", input.to_string(), ref);
 
-        return RefInfo{.rev = Hash::parseAny(*id, HashAlgorithm::SHA1)};
+        return RefInfo{.rev = parseGitOid(*id)};
     }
 
     DownloadUrl getDownloadUrl(const Settings & settings, const Input & input) const override

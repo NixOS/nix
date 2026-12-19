@@ -1,0 +1,17 @@
+set +x
+
+gitDefaultObjectFormat=@GIT_OBJECT_FORMAT@
+
+source "$_NIX_TEST_SOURCE_DIR"/common.sh
+
+requireGit
+
+IFS='.' read -r libgit2_major libgit2_minor libgit2_patch << EOF
+$(nix version --json | jq -r ".libraries.libgit2")
+EOF
+
+if (( libgit2_major < 2 )) && [ "$gitDefaultObjectFormat" = "sha256" ]; then
+  skipTest "nix isn't linked against libgit2 >= 2.0 for sha256 oid support"
+fi
+
+set -x
