@@ -1,12 +1,9 @@
 #pragma once
 
 #include "nix/util/types.hh"
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/public-key.hh"
 
-#include <map>
-#include <optional>
-
-namespace nix {
+namespace nix::crypto {
 
 /**
  * An abstract signer
@@ -43,7 +40,35 @@ public:
     virtual const PublicKey & getPublicKey() = 0;
 };
 
-using Signers = std::map<std::string, Signer *>;
+struct SecretKey
+{
+    /**
+     * The raw secret key bytes: the 32-byte seed followed by the
+     * 32-byte public key.
+     */
+    std::string key;
+
+    /**
+     * @param key the raw secret key bytes.
+     */
+    static SecretKey fromRaw(std::string key);
+
+    /**
+     * Return a detached signature of the given string.
+     */
+    Signature signDetached(std::string_view s) const;
+
+    PublicKey toPublicKey() const;
+
+    static SecretKey generate();
+
+private:
+
+    explicit SecretKey(std::string key)
+        : key(std::move(key))
+    {
+    }
+};
 
 /**
  * Local signer
@@ -64,4 +89,4 @@ private:
     PublicKey publicKey;
 };
 
-} // namespace nix
+} // namespace nix::crypto

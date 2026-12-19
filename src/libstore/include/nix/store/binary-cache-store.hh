@@ -98,7 +98,7 @@ struct alignas(8) /* Work around ASAN failures on i686-linux. */
 private:
     void anchor() override;
 
-    std::vector<std::unique_ptr<Signer>> signers;
+    NamedSigners signers;
 
 protected:
 
@@ -252,7 +252,7 @@ public:
 
     std::shared_ptr<SourceAccessor> getFSAccessor(const StorePath &, bool requireValidPath = true) override;
 
-    void addSignatures(const StorePath & storePath, const std::set<Signature> & sigs) override;
+    void addSignatures(const StorePath & storePath, const NamedSignatures & sigs) override;
 
     std::optional<std::string> getBuildLogExact(const StorePath & path) override;
 

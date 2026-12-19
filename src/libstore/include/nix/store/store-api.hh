@@ -886,7 +886,7 @@ public:
      * Add signatures to the specified store path. The signatures are
      * not verified.
      */
-    virtual void addSignatures(const StorePath & storePath, const std::set<Signature> & sigs)
+    virtual void addSignatures(const StorePath & storePath, const NamedSignatures & sigs)
     {
         unsupported("addSignatures");
     }
@@ -898,6 +898,17 @@ public:
     void signPathInfo(ValidPathInfo & info);
 
     void signRealisation(Realisation &);
+
+private:
+
+    /**
+     * The signers for `secret-key-files`, loaded on first use.
+     */
+    Sync<std::shared_ptr<const NamedSigners>> localSigners;
+
+    std::shared_ptr<const NamedSigners> getLocalSigners();
+
+public:
 
     /* Utility functions. */
 

@@ -140,7 +140,7 @@ public:
 
     void deleteBuildTraces(const std::set<DrvOutput> & keys) override {}
 
-    void addSignatures(const StorePath & storePath, const std::set<Signature> & sigs) override
+    void addSignatures(const StorePath & storePath, const NamedSignatures & sigs) override
     {
         unsupported("addSignatures");
     }
@@ -225,7 +225,7 @@ void RestrictedStore::queryPathInfoUncached(
             info->deriver.reset();
             info->registrationTime = 0;
             info->ultimate = false;
-            info->sigs.clear();
+            info->sigs = {};
             callback(info);
         } catch (InvalidPath &) {
             callback(nullptr);

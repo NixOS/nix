@@ -429,7 +429,7 @@ UnkeyedValidPathInfo WorkerProto::Serialise<UnkeyedValidPathInfo>::read(const St
     conn.from >> info.registrationTime >> info.narSize;
     if (conn.version >= WorkerProto::Version{.number = {1, 16}}) {
         conn.from >> info.ultimate;
-        info.sigs = WorkerProto::Serialise<std::set<Signature>>::read(store, conn);
+        info.sigs = WorkerProto::Serialise<NamedSignatures>::read(store, conn);
         info.ca = ContentAddress::parseOpt(readString(conn.from));
     }
     return info;
@@ -490,7 +490,7 @@ UnkeyedRealisation WorkerProto::Serialise<UnkeyedRealisation>::read(const StoreD
     }
 
     auto outPath = WorkerProto::Serialise<StorePath>::read(store, conn);
-    auto signatures = WorkerProto::Serialise<std::set<Signature>>::read(store, conn);
+    auto signatures = WorkerProto::Serialise<NamedSignatures>::read(store, conn);
 
     return UnkeyedRealisation{
         .outPath = std::move(outPath),
