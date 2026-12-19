@@ -67,6 +67,11 @@ PeerInfo getPeerInfo(Descriptor remote)
     return peer;
 }
 
+bool isSocketActivated()
+{
+    return getEnv("LISTEN_FDS") && getEnv("LISTEN_PID") == std::to_string(getpid());
+}
+
 [[noreturn]] void serveUnixSocket(const ServeUnixSocketOptions & options, UnixSocketHandler handler)
 {
     std::vector<AutoCloseFD> listeningSockets;

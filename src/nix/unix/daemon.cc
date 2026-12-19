@@ -560,6 +560,26 @@ using UnixSocket = std::optional<std::filesystem::path>;
 using DaemonMode = std::variant<StdIO, UnixSocket>;
 
 /**
+ * The store the daemon serves: the configured one, except that a
+ * socket-activated daemon takes `auto` as `local`.
+ *
+ * `auto` weighs the local store against connecting to a daemon, by whether
+ * the daemon's socket exists. For a socket-activated daemon that socket is
+ * the one it was handed, its own, so its existence says nothing, and `auto`
+ * would always find the choice ambiguous and warn, to the daemon's every
+ * client. Nor can the daemon tell whether `auto` was chosen or merely left
+ * as the default (`NIX_REMOTE` unset). Otherwise `auto` keeps its usual
+ * meaning, as connecting to another daemon is perfectly reasonable.
+ */
+static ref<StoreConfig> resolveDaemonStoreConfig()
+{
+    auto ref = settings.storeUri.get();
+    if (std::holds_alternative<StoreReference::Auto>(ref.variant) && unix::isSocketActivated())
+        ref.variant = StoreReference::Local{};
+    return resolveStoreConfig(std::move(ref));
+}
+
+/**
  * Entry point shared between the new CLI `nix daemon` and old CLI
  * `nix-daemon`.
  *
@@ -654,7 +674,7 @@ static int main_nix_daemon(int argc, char ** argv)
         });
 
         runDaemon(
-            resolveStoreConfig(StoreReference{settings.storeUri.get()}),
+            resolveDaemonStoreConfig(),
             stdio ? DaemonMode{StdIO{}} : DaemonMode{UnixSocket{}},
             isTrustedOpt,
             processOps);
@@ -738,6 +758,11 @@ struct CmdDaemon : StoreConfigCommand
         return
 #include "daemon.md"
             ;
+    }
+
+    ref<StoreConfig> createStoreConfig() override
+    {
+        return resolveDaemonStoreConfig();
     }
 
     void run(ref<StoreConfig> storeConfig) override

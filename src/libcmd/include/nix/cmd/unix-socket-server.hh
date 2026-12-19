@@ -76,6 +76,13 @@ struct ServeUnixSocketOptions
 MakeError(AbortServeSocket, BaseError);
 
 /**
+ * Whether this process was handed its listening sockets by systemd socket
+ * activation (`LISTEN_FDS`, with `LISTEN_PID` naming this process), which
+ * `serveUnixSocket()` then listens on instead of creating its own.
+ */
+bool isSocketActivated();
+
+/**
  * Run a server loop that accepts connections and calls the handler for each.
  *
  * This function handles:
