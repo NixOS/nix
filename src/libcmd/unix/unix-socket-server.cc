@@ -67,54 +67,64 @@ PeerInfo getPeerInfo(Descriptor remote)
     return peer;
 }
 
-[[noreturn]] void serveUnixSocket(const ServeUnixSocketOptions & options, UnixSocketHandler handler)
+std::optional<ActivatedSockets> takeActivatedSockets(std::string_view activationName)
 {
-    std::vector<AutoCloseFD> listeningSockets;
-
     static constexpr int SD_LISTEN_FDS_START = 3;
 
-    //  Handle socket-based activation by systemd.
     auto listenFds = getEnv("LISTEN_FDS");
-    if (listenFds) {
-        if (getEnv("LISTEN_PID") != std::to_string(getpid()))
-            throw Error("unexpected systemd environment variables");
+    if (!listenFds)
+        return std::nullopt;
 
-        auto fdNames = tokenizeString<std::vector<std::string>>(getEnv("LISTEN_FDNAMES").value_or(""), ":");
-        auto count = string2Int<unsigned>(*listenFds);
-        if (!count)
-            throw Error("unexpected systemd environment variables");
+    if (getEnv("LISTEN_PID") != std::to_string(getpid()))
+        throw Error("unexpected systemd environment variables");
 
-        for (unsigned i = 0; i < count; ++i) {
-            // Not all implementations of LISTEN_FDS will implement names,
-            // listen anyway if we do not have enough names
-            if (i < fdNames.size() && options.activationName != "" && fdNames[i] != options.activationName)
-                continue;
+    auto fdNames = tokenizeString<std::vector<std::string>>(getEnv("LISTEN_FDNAMES").value_or(""), ":");
+    auto count = string2Int<unsigned>(*listenFds);
+    if (!count)
+        throw Error("unexpected systemd environment variables");
 
-            AutoCloseFD fdSocket(SD_LISTEN_FDS_START + i);
-            closeOnExec(fdSocket.get());
-            listeningSockets.push_back(std::move(fdSocket));
-        }
+    ActivatedSockets activated;
+    for (unsigned i = 0; i < count; ++i) {
+        // Not all implementations of LISTEN_FDS will implement names,
+        // listen anyway if we do not have enough names
+        if (i < fdNames.size() && !activationName.empty() && fdNames[i] != activationName)
+            continue;
 
-        if (listeningSockets.empty()) {
-            if (!options.activationName.empty())
-                throw Error(
-                    "no sockets with the name '%1%' to listen on; set FileDescriptorName=%2% in the socket unit",
-                    options.activationName,
-                    Uncolored(options.activationName));
-
-            throw Error("no sockets to listen on");
-        }
+        AutoCloseFD fdSocket(SD_LISTEN_FDS_START + i);
+        closeOnExec(fdSocket.get());
+        activated.sockets.push_back(std::move(fdSocket));
     }
 
-    //  Otherwise, create and bind to a Unix domain socket.
-    else {
-        createDirs(options.socketPath.parent_path());
-        listeningSockets.push_back(createUnixDomainSocket(options.socketPath.string(), options.socketMode));
+    if (activated.sockets.empty()) {
+        if (!activationName.empty())
+            throw Error(
+                "no sockets with the name '%1%' to listen on; set FileDescriptorName=%2% in the socket unit",
+                activationName,
+                Uncolored(activationName));
+
+        throw Error("no sockets to listen on");
     }
+
+    return activated;
+}
+
+[[noreturn]] void serveUnixSocket(const ServeUnixSocketOptions & options, UnixSocketHandler handler)
+{
+    /* Owns the socket if we create it; activated ones are owned by `options`. */
+    AutoCloseFD createdSocket;
+    std::vector<Descriptor> listeningSockets;
+
+    if (auto * create = std::get_if<CreateSocket>(&options.listen)) {
+        createDirs(create->path.parent_path());
+        createdSocket = createUnixDomainSocket(create->path.string(), create->mode);
+        listeningSockets.push_back(createdSocket.get());
+    } else
+        for (auto & fd : std::get<ActivatedSockets>(options.listen).sockets)
+            listeningSockets.push_back(fd.get());
 
     std::vector<struct pollfd> fds;
-    for (auto & i : listeningSockets)
-        fds.push_back({.fd = i.get(), .events = POLLIN});
+    for (auto fd : listeningSockets)
+        fds.push_back({.fd = fd, .events = POLLIN});
 
     if (options.auxiliaryFd != INVALID_DESCRIPTOR)
         fds.push_back({.fd = options.auxiliaryFd, .events = POLLIN});

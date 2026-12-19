@@ -40,13 +40,13 @@ struct CmdRootsDaemon : StoreConfigCommand
                 "Roots daemon only functions with a local store, not '%s'", storeConfig->getHumanReadableURI());
         }
 
-        auto gcSocketPath = localStoreConfig->getRootsSocketPath();
+        ListenSockets listen = CreateSocket{.path = localStoreConfig->getRootsSocketPath(), .mode = 0666};
+        if (auto activated = takeActivatedSockets("nix-roots-daemon.socket"))
+            listen = std::move(*activated);
 
         serveUnixSocket(
             {
-                .socketPath = gcSocketPath,
-                .socketMode = 0666,
-                .activationName = "nix-roots-daemon.socket",
+                .listen = std::move(listen),
             },
             [&](AutoCloseFD remote) {
                 std::thread([&, remote = std::move(remote)]() mutable {
