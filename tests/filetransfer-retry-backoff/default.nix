@@ -37,5 +37,6 @@ runCommand "filetransfer-retry-backoff"
     cp ${nixConf} "$NIX_CONF_DIR/nix.conf"
 
     python3 ${testScript}
+    python3 ${./test_http1_queue.py}
     mkdir -p $out
   ''
