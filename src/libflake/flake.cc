@@ -1031,6 +1031,8 @@ std::optional<Fingerprint> LockedFlake::getFingerprint(Store & store, const fetc
     }
     if (auto lastModified = flake.lockedRef.input.getLastModified())
         *fingerprint += fmt(";lastModified=%d", *lastModified);
+    if (experimentalFeatureSettings.isEnabled(Xp::StructuralEquality))
+        *fingerprint += ";structural-equality";
 
     // FIXME: as an optimization, if the flake contains a lock file
     // and we haven't changed it, then it's sufficient to use

@@ -50,6 +50,7 @@
 #include <nlohmann/json.hpp>
 #include <boost/container/small_vector.hpp>
 #include <boost/unordered/concurrent_flat_map.hpp>
+#include <boost/unordered/unordered_flat_set.hpp>
 
 #include "nix/util/strings-inline.hh"
 
@@ -2827,10 +2828,57 @@ SingleDerivedPath EvalState::coerceToSingleDerivedPath(const PosIdx pos, Value &
     return derivedPath;
 }
 
+struct EvalState::EqualityContext
+{
+    std::optional<boost::unordered_flat_set<std::pair<const Value *, const Value *>>> seen;
+
+    EqualityContext()
+    {
+        if (experimentalFeatureSettings.isEnabled(Xp::StructuralEquality))
+            seen.emplace();
+    }
+
+    bool structural() const
+    {
+        return seen.has_value();
+    }
+
+    bool alreadyCompared(const Value & v1, const Value & v2)
+    {
+        /* !!! Hack to support some old broken code that relies on pointer
+           equality tests between sets.  (Specifically, builderDefs calls
+           uniqList on a list of sets.)  Will remove this eventually. */
+        if (!structural())
+            return &v1 == &v2;
+        if (v1.type() != v2.type() || (v1.type() != nAttrs && v1.type() != nList))
+            return false;
+        return !seen->emplace(&v1, &v2).second;
+    }
+
+    bool equalFunctions(const Value & v1, const Value & v2) const
+    {
+        if (!structural())
+            return false;
+        if (v1.isLambda() && v2.isLambda())
+            return v1.lambda().fun == v2.lambda().fun && v1.lambda().env == v2.lambda().env;
+        if (v1.isPrimOp() && v2.isPrimOp())
+            return v1.primOp() == v2.primOp();
+        if (v1.isPrimOpApp() && v2.isPrimOpApp())
+            return v1.primOpApp().left == v2.primOpApp().left && v1.primOpApp().right == v2.primOpApp().right;
+        return false;
+    }
+};
+
 // NOTE: This implementation must match eqValues!
 // We accept this burden because informative error messages for
 // `assert a == b; x` are critical for our users' testing UX.
 void EvalState::assertEqValues(Value & v1, Value & v2, const PosIdx pos, std::string_view errorCtx)
+{
+    EqualityContext ctx;
+    assertEqValuesImpl(v1, v2, pos, errorCtx, ctx);
+}
+
+void EvalState::assertEqValuesImpl(Value & v1, Value & v2, PosIdx pos, std::string_view errorCtx, EqualityContext & ctx)
 {
     auto _level = addCallDepth(pos);
 
@@ -2838,12 +2886,12 @@ void EvalState::assertEqValues(Value & v1, Value & v2, const PosIdx pos, std::st
     forceValue(v1, pos);
     forceValue(v2, pos);
 
-    if (&v1 == &v2)
+    if (ctx.alreadyCompared(v1, v2))
         return;
 
     // Special case type-compatibility between float and int
     if ((v1.type() == nInt || v1.type() == nFloat) && (v2.type() == nInt || v2.type() == nFloat)) {
-        if (eqValues(v1, v2, pos, errorCtx)) {
+        if (eqValuesImpl(v1, v2, pos, errorCtx, ctx)) {
             return;
         } else {
             error<AssertionError>(
@@ -2925,7 +2973,7 @@ void EvalState::assertEqValues(Value & v1, Value & v2, const PosIdx pos, std::st
         }
         for (size_t n = 0; n < v1.listSize(); ++n) {
             try {
-                assertEqValues(*v1.listView()[n], *v2.listView()[n], pos, errorCtx);
+                assertEqValuesImpl(*v1.listView()[n], *v2.listView()[n], pos, errorCtx, ctx);
             } catch (Error & e) {
                 e.addTrace(positions[pos], "while comparing list element %d", n);
                 throw;
@@ -2939,7 +2987,7 @@ void EvalState::assertEqValues(Value & v1, Value & v2, const PosIdx pos, std::st
             auto j = v2.attrs()->get(s.outPath);
             if (i && j) {
                 try {
-                    assertEqValues(*i->value, *j->value, pos, errorCtx);
+                    assertEqValuesImpl(*i->value, *j->value, pos, errorCtx, ctx);
                     return;
                 } catch (Error & e) {
                     e.addTrace(positions[pos], "while comparing a derivation by its '%s' attribute", "outPath");
@@ -2985,7 +3033,7 @@ void EvalState::assertEqValues(Value & v1, Value & v2, const PosIdx pos, std::st
                 assert(false);
             }
             try {
-                assertEqValues(*i->value, *j->value, pos, errorCtx);
+                assertEqValuesImpl(*i->value, *j->value, pos, errorCtx, ctx);
             } catch (Error & e) {
                 // The order of traces is reversed, so this presents as
                 //  where left hand side is
@@ -3005,6 +3053,10 @@ void EvalState::assertEqValues(Value & v1, Value & v2, const PosIdx pos, std::st
     }
 
     case nFunction:
+        if (ctx.equalFunctions(v1, v2))
+            return;
+        if (ctx.structural())
+            error<AssertionError>("distinct functions compare as unequal").debugThrow();
         error<AssertionError>("distinct functions and immediate comparisons of identical functions compare as unequal")
             .debugThrow();
 
@@ -3043,15 +3095,18 @@ void EvalState::assertEqValues(Value & v1, Value & v2, const PosIdx pos, std::st
 // This implementation must match assertEqValues
 bool EvalState::eqValues(Value & v1, Value & v2, const PosIdx pos, std::string_view errorCtx)
 {
+    EqualityContext ctx;
+    return eqValuesImpl(v1, v2, pos, errorCtx, ctx);
+}
+
+bool EvalState::eqValuesImpl(Value & v1, Value & v2, PosIdx pos, std::string_view errorCtx, EqualityContext & ctx)
+{
     auto _level = addCallDepth(pos);
 
     forceValue(v1, pos);
     forceValue(v2, pos);
 
-    /* !!! Hack to support some old broken code that relies on pointer
-       equality tests between sets.  (Specifically, builderDefs calls
-       uniqList on a list of sets.)  Will remove this eventually. */
-    if (&v1 == &v2)
+    if (ctx.alreadyCompared(v1, v2))
         return true;
 
     // Special case type-compatibility between float and int
@@ -3086,7 +3141,7 @@ bool EvalState::eqValues(Value & v1, Value & v2, const PosIdx pos, std::string_v
         if (v1.listSize() != v2.listSize())
             return false;
         for (size_t n = 0; n < v1.listSize(); ++n)
-            if (!eqValues(*v1.listView()[n], *v2.listView()[n], pos, errorCtx))
+            if (!eqValuesImpl(*v1.listView()[n], *v2.listView()[n], pos, errorCtx, ctx))
                 return false;
         return true;
 
@@ -3097,7 +3152,7 @@ bool EvalState::eqValues(Value & v1, Value & v2, const PosIdx pos, std::string_v
             auto i = v1.attrs()->get(s.outPath);
             auto j = v2.attrs()->get(s.outPath);
             if (i && j)
-                return eqValues(*i->value, *j->value, pos, errorCtx);
+                return eqValuesImpl(*i->value, *j->value, pos, errorCtx, ctx);
         }
 
         if (v1.attrs()->size() != v2.attrs()->size())
@@ -3106,15 +3161,14 @@ bool EvalState::eqValues(Value & v1, Value & v2, const PosIdx pos, std::string_v
         /* Otherwise, compare the attributes one by one. */
         Bindings::const_iterator i, j;
         for (i = v1.attrs()->begin(), j = v2.attrs()->begin(); i != v1.attrs()->end(); ++i, ++j)
-            if (i->name != j->name || !eqValues(*i->value, *j->value, pos, errorCtx))
+            if (i->name != j->name || !eqValuesImpl(*i->value, *j->value, pos, errorCtx, ctx))
                 return false;
 
         return true;
     }
 
-    /* Functions are incomparable. */
     case nFunction:
-        return false;
+        return ctx.equalFunctions(v1, v2);
 
     case nExternal:
         return *v1.external() == *v2.external();
