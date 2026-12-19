@@ -560,6 +560,35 @@ using UnixSocket = std::optional<std::filesystem::path>;
 using DaemonMode = std::variant<StdIO, UnixSocket>;
 
 /**
+ * The store the daemon serves: the configured one, with `auto` resolved once,
+ * here, and the `store` setting overridden with the outcome.
+ *
+ * The acceptor hands its workers only the overridden settings, and a worker
+ * resolving `auto` afresh would see the acceptor's socket, by then created,
+ * and so find the choice ambiguous and warn, to the connecting client.
+ */
+static ref<StoreConfig> resolveDaemonStoreConfig()
+{
+    auto ref = settings.storeUri.get();
+    auto config = resolveStoreConfig(StoreReference{ref});
+    if (std::holds_alternative<StoreReference::Auto>(ref.variant)) {
+        if (auto * local = dynamic_cast<const LocalStore::Config *>(&*config)) {
+            ref.variant = StoreReference::Local{};
+            /* `auto` may have picked a chroot store, which plain `local`
+               would not name. */
+            if (auto & root = local->rootDir.get())
+                ref.params.insert({"root", root->path().string()});
+        } else {
+            /* `auto` resolves to nothing else. */
+            assert(dynamic_cast<const UDSRemoteStore::Config *>(&*config));
+            ref.variant = StoreReference::Daemon{};
+        }
+        settings.storeUri.override(ref);
+    }
+    return config;
+}
+
+/**
  * Entry point shared between the new CLI `nix daemon` and old CLI
  * `nix-daemon`.
  *
@@ -654,7 +683,7 @@ static int main_nix_daemon(int argc, char ** argv)
         });
 
         runDaemon(
-            resolveStoreConfig(StoreReference{settings.storeUri.get()}),
+            resolveDaemonStoreConfig(),
             stdio ? DaemonMode{StdIO{}} : DaemonMode{UnixSocket{}},
             isTrustedOpt,
             processOps);
@@ -738,6 +767,11 @@ struct CmdDaemon : StoreConfigCommand
         return
 #include "daemon.md"
             ;
+    }
+
+    ref<StoreConfig> createStoreConfig() override
+    {
+        return resolveDaemonStoreConfig();
     }
 
     void run(ref<StoreConfig> storeConfig) override
