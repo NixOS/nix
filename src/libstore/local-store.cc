@@ -677,7 +677,8 @@ void LocalStore::registerDrvOutput(const Realisation & info, CheckSigsFlag check
         registerDrvOutputUnchecked(info);
     else
         throw Error(
-            "cannot register realisation '%s' because it lacks a signature by a trusted key", info.outPath.to_string());
+            "cannot register realisation '%s' because it lacks a signature by a trusted key",
+            info.value.outPath.to_string());
 }
 
 void LocalStore::registerDrvOutputUnchecked(const Realisation & info)
@@ -686,9 +687,9 @@ void LocalStore::registerDrvOutputUnchecked(const Realisation & info)
     retrySQLite<void>([&]() {
         auto state(_state->lock());
         if (auto oldR = queryRealisation_(*state, info.id)) {
-            if (info.isCompatibleWith(*oldR)) {
+            if (info.value.isCompatibleWith(*oldR)) {
                 auto combinedSignatures = oldR->signatures;
-                combinedSignatures.insert(info.signatures.begin(), info.signatures.end());
+                combinedSignatures.insert(info.value.signatures.begin(), info.value.signatures.end());
                 state->stmts->UpdateRealisedOutput.use()
                     .apply(concatStringsSep(" ", Signature::toStrings(combinedSignatures)))
                     .apply(info.id.drvPath.to_string())
@@ -702,14 +703,14 @@ void LocalStore::registerDrvOutputUnchecked(const Realisation & info)
                     "Remote: %s",
                     info.id.to_string(),
                     printStorePath(oldR->outPath),
-                    printStorePath(info.outPath));
+                    printStorePath(info.value.outPath));
             }
         } else {
             state->stmts->RegisterRealisedOutput.use()
                 .apply(info.id.drvPath.to_string())
                 .apply(info.id.outputName)
-                .apply(printStorePath(info.outPath))
-                .apply(concatStringsSep(" ", Signature::toStrings(info.signatures)))
+                .apply(printStorePath(info.value.outPath))
+                .apply(concatStringsSep(" ", Signature::toStrings(info.value.signatures)))
                 .exec();
         }
     });
@@ -1078,7 +1079,7 @@ bool LocalStore::pathInfoIsUntrusted(const ValidPathInfo & info)
 
 bool LocalStore::realisationIsUntrusted(const Realisation & realisation)
 {
-    return config->requireSigs && !realisation.checkSignatures(realisation.id, getPublicKeys());
+    return config->requireSigs && !realisation.value.checkSignatures(realisation.id, getPublicKeys());
 }
 
 void LocalStore::addToStore(const ValidPathInfo & info, Source & source, RepairFlag repair, CheckSigsFlag checkSigs)

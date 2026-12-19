@@ -345,12 +345,14 @@ RestrictedBuilder::buildPathsWithResults(const std::vector<DerivedPath> & paths,
                 auto drvPath = resolveDerivedPath(inner.store, *pathBuilt->drvPath);
                 for (auto & [outputName, output] : successP->builtOutputs) {
                     newPaths.insert(output.outPath);
-                    newRealisations.insert(
-                        {output,
-                         {
-                             .drvPath = drvPath,
-                             .outputName = outputName,
-                         }});
+                    newRealisations.insert({
+                        .id =
+                            {
+                                .drvPath = drvPath,
+                                .outputName = outputName,
+                            },
+                        .value = output,
+                    });
                 }
             }
         }

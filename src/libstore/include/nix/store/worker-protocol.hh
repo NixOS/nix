@@ -37,9 +37,17 @@ struct BuildResult;
 struct KeyedBuildResult;
 struct ValidPathInfo;
 struct UnkeyedValidPathInfo;
-struct DrvOutput;
-struct UnkeyedRealisation;
-struct Realisation;
+
+namespace build_trace {
+struct Key;
+struct Value;
+struct Entry;
+} // namespace build_trace
+
+using DrvOutput = build_trace::Key;
+using UnkeyedRealisation = build_trace::Value;
+using Realisation = build_trace::Entry;
+
 enum BuildMode : uint8_t;
 enum TrustedFlag : bool;
 enum class GCAction;

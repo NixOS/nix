@@ -66,7 +66,8 @@ struct CmdBuildTraceInfo : BuiltPathsCommand, MixJSON
         } else {
             for (auto & path : realisations) {
                 if (auto realisation = std::get_if<Realisation>(&path.raw)) {
-                    logger->cout("%s %s", realisation->id.to_string(), store->printStorePath(realisation->outPath));
+                    logger->cout(
+                        "%s %s", realisation->id.to_string(), store->printStorePath(realisation->value.outPath));
                 } else
                     logger->cout("%s", store->printStorePath(path.path()));
             }

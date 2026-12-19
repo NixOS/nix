@@ -10,7 +10,7 @@ MakeError(InvalidDerivationOutputId, Error);
 
 void InvalidDerivationOutputId::anchor() {}
 
-void MissingRealisation::anchor() {}
+void build_trace::Missing::anchor() {}
 
 DrvOutput DrvOutput::parse(const StoreDirConfig & store, std::string_view s)
 {
@@ -35,7 +35,7 @@ std::string DrvOutput::to_string() const
 
 std::string UnkeyedRealisation::fingerprint(const DrvOutput & key) const
 {
-    auto serialised = static_cast<nlohmann::json>(Realisation{*this, key});
+    auto serialised = static_cast<nlohmann::json>(Realisation{.id = key, .value = *this});
     auto value = serialised.find("value");
     assert(value != serialised.end());
     value->erase("signatures");
@@ -73,22 +73,26 @@ size_t UnkeyedRealisation::checkSignatures(const DrvOutput & key, const PublicKe
 
 const StorePath & RealisedPath::path() const &
 {
-    return std::visit([](auto & arg) -> auto & { return arg.getPath(); }, raw);
+    return std::visit(
+        overloaded{
+            [](const Realisation & r) -> auto & { return r.value.outPath; },
+            [](const OpaquePath & p) -> auto & { return p.getPath(); },
+        },
+        raw);
 }
 
-MissingRealisation::MissingRealisation(
-    const StoreDirConfig & store, const StorePath & drvPath, const OutputName & outputName)
+build_trace::Missing::Missing(const StoreDirConfig & store, const StorePath & drvPath, const OutputName & outputName)
     : CloneableError(
           "cannot operate on output '%s' of the unbuilt derivation '%s'", outputName, store.printStorePath(drvPath))
 {
 }
 
-MissingRealisation::MissingRealisation(
+build_trace::Missing::Missing(
     const StoreDirConfig & store,
     const SingleDerivedPath & drvPath,
     const StorePath & drvPathResolved,
     const OutputName & outputName)
-    : MissingRealisation{store, drvPathResolved, outputName}
+    : Missing{store, drvPathResolved, outputName}
 {
     addTrace({}, "looking up realisation for derivation '%s'", drvPath.to_string(store));
 }
@@ -145,8 +149,8 @@ nix::Realisation adl_serializer<nix::Realisation>::from_json(const json & json)
     auto obj = getObject(json);
 
     return {
-        static_cast<UnkeyedRealisation>(valueAt(obj, "value")),
-        static_cast<DrvOutput>(valueAt(obj, "key")),
+        .id = static_cast<DrvOutput>(valueAt(obj, "key")),
+        .value = static_cast<UnkeyedRealisation>(valueAt(obj, "value")),
     };
 }
 
@@ -154,7 +158,7 @@ void adl_serializer<nix::Realisation>::to_json(json & json, const nix::Realisati
 {
     json = {
         {"key", r.id},
-        {"value", static_cast<const nix::UnkeyedRealisation &>(r)},
+        {"value", r.value},
     };
 }
 
