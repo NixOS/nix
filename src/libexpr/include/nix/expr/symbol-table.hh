@@ -9,7 +9,7 @@
 #include "nix/util/error.hh"
 
 #include <boost/version.hpp>
-#include <boost/unordered/concurrent_flat_set.hpp>
+#include <boost/unordered/concurrent_flat_map.hpp>
 
 namespace nix {
 
@@ -105,13 +105,38 @@ class SymbolStr
         std::string_view s;
         std::size_t hash;
         std::pmr::memory_resource & resource;
+        mutable Symbol created = {};
 
-        Key(SymbolValueStore & store, std::string_view s, std::pmr::memory_resource & stringMemory)
+        Key(SymbolValueStore & store, std::string_view s, std::size_t hash, std::pmr::memory_resource & stringMemory)
             : store(store)
             , s(s)
-            , hash(HashType{}(s))
+            , hash(hash)
             , resource(stringMemory)
         {
+        }
+
+        /**
+         * Creates a new symbol for `s` and returns its string. The symbol table inserts a missing string by
+         * constructing the key of the new entry with this conversion, and then its value with `operator Symbol`.
+         */
+        explicit operator const StringData *() const
+        {
+            const auto & [v, idx] = store.add(Value{});
+            detail::ValueBase::Symbol symbol;
+            symbol.symbol = idx + 1;
+            if (s.empty()) {
+                symbol.str = &""_sds;
+            } else {
+                symbol.str = &StringData::make(resource, s);
+            }
+            v.setStorage(symbol);
+            created = Symbol(idx + 1);
+            return symbol.str;
+        }
+
+        explicit operator Symbol() const noexcept
+        {
+            return created;
         }
     };
 
@@ -119,20 +144,6 @@ public:
     SymbolStr(const Value & s) noexcept
         : s(&s)
     {
-    }
-
-    SymbolStr(const Key & key)
-    {
-        const auto & [v, idx] = key.store.add(Value{});
-        detail::ValueBase::Symbol symbol;
-        symbol.symbol = idx + 1;
-        if (key.s.empty()) {
-            symbol.str = &""_sds;
-        } else {
-            symbol.str = &StringData::make(key.resource, key.s);
-        }
-        v.setStorage(symbol);
-        this->s = &v;
     }
 
     bool operator==(std::string_view s2) const noexcept
@@ -191,9 +202,9 @@ public:
         using is_transparent = void;
         using is_avalanching = std::true_type;
 
-        std::size_t operator()(SymbolStr str) const
+        std::size_t operator()(const StringData * str) const
         {
-            return Key::HashType{}(str.s->string_view());
+            return Key::HashType{}(str->view());
         }
 
         std::size_t operator()(const Key & key) const noexcept
@@ -206,19 +217,19 @@ public:
     {
         using is_transparent = void;
 
-        bool operator()(SymbolStr a, SymbolStr b) const noexcept
+        bool operator()(const StringData * a, const StringData * b) const noexcept
         {
             // strings are unique, so that a pointer comparison is OK
-            return a.s == b.s;
+            return a == b;
         }
 
-        bool operator()(SymbolStr a, const Key & b) const noexcept
+        bool operator()(const StringData * a, const Key & b) const noexcept
         {
-            return a == b.s;
+            return a->view() == b.s;
         }
 
         [[gnu::always_inline]]
-        bool operator()(const Key & a, SymbolStr b) const noexcept
+        bool operator()(const Key & a, const StringData * b) const noexcept
         {
             return operator()(b, a);
         }
@@ -275,15 +286,33 @@ private:
     SymbolStr::SymbolValueStore store;
 
     /**
-     * Transparent lookup of string view for a pointer to a ChunkedVector entry -> return offset into the store.
-     * ChunkedVector references are never invalidated.
+     * Transparent lookup of string view for the string of a symbol -> return the symbol. The strings belong to the
+     * values in the ChunkedVector, whose references are never invalidated.
      */
-    boost::concurrent_flat_set<SymbolStr, SymbolStr::Hash, SymbolStr::Equal> symbols{SymbolStr::chunkSize};
+    boost::concurrent_flat_map<const StringData *, Symbol, SymbolStr::Hash, SymbolStr::Equal> symbols{
+        SymbolStr::chunkSize};
+
+    static inline std::atomic<std::uint64_t> nextGeneration = 1;
 
 public:
+    /**
+     * Distinguishes this symbol table from all other symbol tables of the process, including destroyed ones, for
+     * caches of its symbols such as the parser's.
+     */
+    const std::uint64_t generation = nextGeneration++;
+
     SymbolTable(const StaticSymbolTable & staticSymtab)
     {
         staticSymtab.copyIntoSymbolTable(*this);
+    }
+
+    /**
+     * Hashes a string for `intern`.
+     */
+    [[gnu::always_inline]]
+    static std::size_t hashString(std::string_view s) noexcept
+    {
+        return SymbolStr::Key::HashType{}(s);
     }
 
     /**
@@ -291,11 +320,19 @@ public:
      */
     Symbol create(std::string_view s)
     {
-        Symbol res;
-        symbols.insert_and_cvisit(
-            SymbolStr::Key{store, s, buffer},
-            [&](const auto & key) { res = Symbol(key); },
-            [&](const auto & key) { res = Symbol(key); });
+        return intern(s, hashString(s)).second;
+    }
+
+    /**
+     * Converts a string with the given hash, as computed by `hashString`, into a symbol. Also returns the copy of the
+     * string that the symbol table owns.
+     */
+    std::pair<const StringData *, Symbol> intern(std::string_view s, std::size_t hash)
+    {
+        std::pair<const StringData *, Symbol> res;
+        SymbolStr::Key key{store, s, hash, buffer};
+        symbols.try_emplace_and_cvisit(
+            key, key, [&](const auto & entry) { res = entry; }, [&](const auto & entry) { res = entry; });
         return res;
     }
 
