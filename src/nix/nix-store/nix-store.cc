@@ -1109,9 +1109,9 @@ static void opGenerateBinaryCacheKey(Strings opFlags, Strings opArgs)
     std::string secretKeyFile = *i++;
     std::string publicKeyFile = *i++;
 
-    auto signer = crypto::LocalSigner::generate();
+    auto signer = crypto::LocalSigner::generate(crypto::KeyType::Ed25519);
 
-    writeFile(publicKeyFile, named_public_key::render(keyName, signer->getPublicKey()), 0666, FsSync::Yes);
+    writeFile(publicKeyFile, named_public_key::render(keyName, *signer->getPublicKey()), 0666, FsSync::Yes);
     writeFile(secretKeyFile, named_secret_key::render(keyName, *signer), 0600, FsSync::Yes);
 }
 

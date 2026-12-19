@@ -160,7 +160,7 @@ extern template NamedSignatures NamedSignatures::parse(const StringSet &);
 /**
  * Map from key names to public keys
  */
-using NamedPublicKeys = std::map<KeyName, crypto::PublicKey, std::less<>>;
+using NamedPublicKeys = std::map<KeyName, ref<const crypto::PublicKey>, std::less<>>;
 
 /**
  * Signers, keyed by the name of their key.
@@ -221,7 +221,7 @@ namespace named_public_key {
 /**
  * Parse a public key in the format `<name>:<key-in-Base64>`.
  */
-std::pair<KeyName, crypto::PublicKey> parse(std::string_view s);
+std::pair<KeyName, ref<const crypto::PublicKey>> parse(std::string_view s);
 
 /**
  * Render a public key in the format `<name>:<key-in-Base64>`.

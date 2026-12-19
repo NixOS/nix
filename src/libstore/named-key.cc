@@ -97,6 +97,13 @@ std::pair<KeyName, crypto::Signature> named_signature::parse(std::string_view s)
 
 std::string named_signature::render(const KeyName & keyName, const crypto::Signature & sig)
 {
+    /* This format does not say what the signature algorithm is, so it can
+       only hold the one there was before. */
+    if (sig.algorithm != crypto::key_type::oid(crypto::KeyType::Ed25519))
+        throw Error(
+            "cannot write signature with key name '%s' for the algorithm with OID '%s' as `<key-name>:<signature-in-Base64>`",
+            keyName,
+            sig.algorithm.to_string());
     return serializeColonBase64(keyName, sig.sig);
 }
 
@@ -165,7 +172,7 @@ bool verifyDetached(
     if (key == publicKeys.end())
         return false;
 
-    return key->second.verifyDetached(data, sig);
+    return key->second->verifyDetached(data, sig);
 }
 
 /**
@@ -191,12 +198,17 @@ static auto parseNamedKey(std::string_view s, F fromRaw) -> std::pair<KeyName, s
 
 std::pair<KeyName, std::unique_ptr<crypto::LocalSigner>> named_secret_key::parse(std::string_view s)
 {
-    return parseNamedKey<true>(s, crypto::LocalSigner::make);
+    /* This format does not say what type the key is, so it can only
+       hold the one there was before. */
+    return parseNamedKey<true>(
+        s, [](std::string key) { return crypto::LocalSigner::make(crypto::KeyType::Ed25519, std::move(key)); });
 }
 
-std::pair<KeyName, crypto::PublicKey> named_public_key::parse(std::string_view s)
+std::pair<KeyName, ref<const crypto::PublicKey>> named_public_key::parse(std::string_view s)
 {
-    return parseNamedKey<false>(s, crypto::PublicKey::fromRaw);
+    /* This format does not say what type the key is, so it can only
+       hold the one there was before. */
+    return parseNamedKey<false>(s, crypto::PublicKey::makeEd25519);
 }
 
 std::string named_secret_key::render(const KeyName & name, const crypto::LocalSigner & signer)
@@ -206,7 +218,7 @@ std::string named_secret_key::render(const KeyName & name, const crypto::LocalSi
 
 std::string named_public_key::render(const KeyName & name, const crypto::PublicKey & key)
 {
-    return serializeColonBase64(name, key.key);
+    return serializeColonBase64(name, key.rawPublicKey());
 }
 
 NamedSigners::NamedSigners(std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signers)
@@ -215,7 +227,7 @@ NamedSigners::NamedSigners(std::vector<std::pair<KeyName, std::unique_ptr<crypto
         auto [begin, end] = map.equal_range(keyName);
         if (std::ranges::any_of(std::ranges::subrange(begin, end), [&](const auto & other) {
                 /* The same key listed twice. */
-                return other.second->getPublicKey().key == signer->getPublicKey().key;
+                return other.second->getPublicKey()->rawPublicKey() == signer->getPublicKey()->rawPublicKey();
             }))
             continue;
         if (begin != end)
@@ -231,11 +243,11 @@ NamedPublicKeys getDefaultPublicKeys()
 {
     NamedPublicKeys publicKeys;
 
-    auto addKey = [&](KeyName name, crypto::PublicKey key) {
-        auto [existing, inserted] = publicKeys.try_emplace(std::move(name), std::move(key));
+    auto addKey = [&](KeyName name, ref<const crypto::PublicKey> key) {
+        auto [existing, inserted] = publicKeys.try_emplace(std::move(name), key);
         /* The same key may be listed twice, e.g. in both
            `trusted-public-keys` and `secret-key-files`. */
-        if (!inserted && existing->second.key != key.key)
+        if (!inserted && existing->second->rawPublicKey() != key->rawPublicKey())
             warn(
                 "ignoring public key named '%s', because a different key with that name was already given",
                 existing->first);

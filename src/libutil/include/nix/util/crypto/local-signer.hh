@@ -1,6 +1,7 @@
 #pragma once
 ///@file
 
+#include "nix/util/crypto/key-type.hh"
 #include "nix/util/crypto/signer.hh"
 
 #include <memory>
@@ -28,15 +29,16 @@ public:
     /**
      * A signer whose secret key is held in this machine's RAM.
      *
-     * @param secretKey the raw secret key bytes: the 32-byte Ed25519 seed
-     * followed by the 32-byte public key.
+     * @param secretKey the raw bytes of a secret key of the given type.
+     * For Ed25519, that is the 32-byte seed followed by the 32-byte
+     * public key.
      */
-    static std::unique_ptr<LocalSigner> make(std::string secretKey);
+    static std::unique_ptr<LocalSigner> make(KeyType type, std::string secretKey);
 
     /**
      * Generate a new secret key, held in this machine's RAM.
      */
-    static std::unique_ptr<LocalSigner> generate();
+    static std::unique_ptr<LocalSigner> generate(KeyType type);
 };
 
 } // namespace nix::crypto

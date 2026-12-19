@@ -216,7 +216,7 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace("wrong-key", crypto::LocalSigner::generate()->getPublicKey());
+    publicKeys.emplace("wrong-key", crypto::LocalSigner::generate(crypto::KeyType::Ed25519)->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;

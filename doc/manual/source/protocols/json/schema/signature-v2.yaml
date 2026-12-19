@@ -18,6 +18,9 @@ description: |
 
   - Version 2: Structured object with `keyName` and `sig` fields
 
+    Originally `sig` held the raw Ed25519 signature bytes; it now holds
+    the DER encoding of the whole signature, including its algorithm.
+
 type: object
 required:
   - keyName
@@ -30,4 +33,24 @@ properties:
   sig:
     type: string
     title: Signature Data
-    description: The raw signature bytes, Base64-encoded
+    description: |
+      The signature, Base64-encoded, as the DER encoding of
+
+      ```asn1
+      SEQUENCE {
+          signatureAlgorithm  AlgorithmIdentifier,
+          signatureValue      BIT STRING
+      }
+      ```
+
+      This is the same shape as an X.509 `SubjectPublicKeyInfo`, with the
+      signature algorithm and value split up as in an X.509 certificate
+      (RFC 5280). The `AlgorithmIdentifier` has no parameters.
+
+      Because the algorithm is included, signatures for algorithms that
+      this version of Nix does not support can be passed on unchanged.
+
+      For Ed25519, this is always `MEowBQYDK2VwA0EA` followed by the
+      Base64 of the 64 raw signature bytes. (That prefix is the Base64 of
+      the 12 bytes `30 4a 30 05 06 03 2b 65 70 03 41 00`, which encode the
+      Ed25519 OID and the start of the BIT STRING.)

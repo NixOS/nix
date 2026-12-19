@@ -24,6 +24,12 @@ public:
     virtual ~Signer() = default;
 
     /**
+     * Only known @ref KeyType and not arbitrary @ref Oid because no need at
+     * this time to preserve arbitrary secret keys we don't understand.
+     */
+    virtual KeyType getKeyType() const = 0;
+
+    /**
      * Sign the given data, creating a (detached) signature.
      *
      * @param data data to be signed.
@@ -37,7 +43,7 @@ public:
     /**
      * View the public key associated with this `Signer`.
      */
-    virtual const PublicKey & getPublicKey() const = 0;
+    virtual ref<const PublicKey> getPublicKey() const = 0;
 };
 
 } // namespace nix::crypto

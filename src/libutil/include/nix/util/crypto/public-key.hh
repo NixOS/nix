@@ -1,37 +1,82 @@
 #pragma once
 ///@file
 
+#include "nix/util/crypto/key-type.hh"
 #include "nix/util/crypto/signature.hh"
+#include "nix/util/ref.hh"
 
 #include <string>
 #include <string_view>
 
 namespace nix::crypto {
 
+/**
+ * A public key, for verifying signatures.
+ *
+ * It is split up the same way as an X.509 `SubjectPublicKeyInfo`, which
+ * every algorithm uses
+ * ([RFC 5280 §4.1.2.7](https://www.rfc-editor.org/rfc/rfc5280#section-4.1.2.7)):
+ *
+ * ```asn1
+ * SubjectPublicKeyInfo ::= SEQUENCE {
+ *     algorithm         AlgorithmIdentifier,  -- SEQUENCE { algorithm OID, parameters ANY OPTIONAL }
+ *     subjectPublicKey  BIT STRING
+ * }
+ * ```
+ *
+ * That outer structure is universal. What goes inside it is defined for
+ * each algorithm separately: which OID it has, whether it has
+ * parameters, and what the contents of the BIT STRING are. For example:
+ *
+ * - Ed25519 and Ed448:
+ *   [RFC 8410 §3](https://www.rfc-editor.org/rfc/rfc8410#section-3) for
+ *   the OIDs and [§4](https://www.rfc-editor.org/rfc/rfc8410#section-4)
+ *   for the key, which is the raw public key of
+ *   [RFC 8032 §5.1.5](https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5).
+ *
+ * - ECDSA: [RFC 5480 §2](https://www.rfc-editor.org/rfc/rfc5480#section-2),
+ *   with the curve as a parameter, and the key as an uncompressed point.
+ *
+ * Legacy Ed25519 public keys are just the raw 32 bytes, without the
+ * `SubjectPublicKeyInfo`.
+ */
 struct PublicKey
 {
-    /**
-     * The raw public key bytes.
-     */
-    std::string key;
+private:
+    /* VTable anchor to avoid weak linkage of the vtable - it breaks
+       dynamic_cast across shared libraries on Darwin. */
+    virtual void anchor();
+
+public:
+    virtual ~PublicKey() = default;
 
     /**
-     * @param key the raw public key bytes.
+     * Only known @ref KeyType and not arbitrary @ref Oid because no need at
+     * this time to preserve arbitrary public keys we don't understand.
      */
-    static PublicKey fromRaw(std::string key);
+    virtual KeyType getKeyType() const = 0;
+
+    /**
+     * The raw public key bytes. In the case of DER formats (everything but the
+     * legacy undisambiguated Ed25519), this does *not* include the DER container.
+     */
+    virtual std::string rawPublicKey() const = 0;
 
     /**
      * @return true iff `sig` is a correct signature over `data` using
      * this key.
      */
-    bool verifyDetached(std::string_view data, const Signature & sig) const;
+    virtual bool verifyDetached(std::string_view data, const Signature & sig) const = 0;
 
-private:
+    /**
+     * @param key the raw bytes of an Ed25519 public key.
+     */
+    static ref<const PublicKey> makeEd25519(std::string key);
 
-    explicit PublicKey(std::string key)
-        : key(std::move(key))
-    {
-    }
+    /**
+     * @param key the raw bytes of a public key of the given type.
+     */
+    static ref<const PublicKey> make(KeyType type, std::string key);
 };
 
 } // namespace nix::crypto
