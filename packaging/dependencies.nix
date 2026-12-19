@@ -84,14 +84,15 @@ scope: {
         installPhase = lib.replaceStrings [ "--without-python" ] [ "" ] old.installPhase;
       });
 
-  # By the time for the next release, hopefully libgit2 2.0 is released properly.
+  # Use libgit2 2.0 release for sha256 oid support and reftables. TODO: Upstream to nixpkgs
+  # as libgit2_2.
   libgit2 = pkgs.libgit2.overrideAttrs rec {
-    version = "2.0.0-rc.1";
+    version = "2.0.0";
     src = pkgs.fetchFromGitHub {
       owner = "libgit2";
       repo = "libgit2";
       tag = "v${version}";
-      hash = "sha256-J3e9BGk0L3Fd1wLW0B969T5IzK0km6rnVLLNqAGFuTE=";
+      hash = "sha256-LnQBAxITKT6aJsRVVaO1e1MOrKoTuOkFcl605bcCWoc=";
     };
   };
 }
