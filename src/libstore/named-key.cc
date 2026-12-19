@@ -174,12 +174,12 @@ bool verifyDetached(
  * @tparam sensitiveValue Avoid displaying the raw Base64 in error
  * messages to avoid leaking private keys.
  */
-template<typename K, bool sensitiveValue>
-static std::pair<KeyName, K> parseNamedKey(std::string_view s)
+template<bool sensitiveValue, typename F>
+static auto parseNamedKey(std::string_view s, F fromRaw) -> std::pair<KeyName, std::invoke_result_t<F, std::string>>
 {
     auto [name, key] = parseColonBase64(s, "key");
     try {
-        return {name, K::fromRaw(std::move(key))};
+        return {name, fromRaw(std::move(key))};
     } catch (Error & e) {
         std::string extra;
         if constexpr (!sensitiveValue)
@@ -189,19 +189,19 @@ static std::pair<KeyName, K> parseNamedKey(std::string_view s)
     }
 }
 
-std::pair<KeyName, crypto::SecretKey> named_secret_key::parse(std::string_view s)
+std::pair<KeyName, std::unique_ptr<crypto::LocalSigner>> named_secret_key::parse(std::string_view s)
 {
-    return parseNamedKey<crypto::SecretKey, true>(s);
+    return parseNamedKey<true>(s, crypto::LocalSigner::make);
 }
 
 std::pair<KeyName, crypto::PublicKey> named_public_key::parse(std::string_view s)
 {
-    return parseNamedKey<crypto::PublicKey, false>(s);
+    return parseNamedKey<false>(s, crypto::PublicKey::fromRaw);
 }
 
-std::string named_secret_key::render(const KeyName & name, const crypto::SecretKey & key)
+std::string named_secret_key::render(const KeyName & name, const crypto::LocalSigner & signer)
 {
-    return serializeColonBase64(name, key.key);
+    return serializeColonBase64(name, signer.rawSecretKey());
 }
 
 std::string named_public_key::render(const KeyName & name, const crypto::PublicKey & key)
@@ -253,8 +253,8 @@ NamedPublicKeys getDefaultPublicKeys()
 
     for (const auto & secretKeyFile : settings.secretKeyFiles.get()) {
         try {
-            auto [name, secretKey] = named_secret_key::parse(readFile(secretKeyFile));
-            addKey(std::move(name), secretKey.toPublicKey());
+            auto [name, signer] = named_secret_key::parse(readFile(secretKeyFile));
+            addKey(std::move(name), signer->getPublicKey());
         } catch (SystemError & e) {
             /* Ignore unreadable key files. That's normal in a
                multi-user installation. */

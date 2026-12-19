@@ -1,4 +1,4 @@
-#include "nix/util/crypto/signer.hh"
+#include "nix/util/crypto/local-signer.hh"
 #include "nix/util/error.hh"
 #include "nix/util/base-n.hh"
 #include "nix/util/json-utils.hh"
@@ -14,21 +14,7 @@ namespace nix::crypto {
 
 void Signer::anchor() {}
 
-LocalSigner::LocalSigner(SecretKey && privateKey)
-    : privateKey(privateKey)
-    , publicKey(privateKey.toPublicKey())
-{
-}
-
-Signature LocalSigner::signDetached(std::string_view s) const
-{
-    return privateKey.signDetached(s);
-}
-
-const PublicKey & LocalSigner::getPublicKey()
-{
-    return publicKey;
-}
+void LocalSigner::anchor() {}
 
 /* crypto_sign_SEEDBYTES, size of the private key. */
 static constexpr std::size_t ed25519SeedBytes = 32;
@@ -42,20 +28,48 @@ static constexpr std::size_t ed25519SecretKeyBytes = ed25519SeedBytes + ed25519P
 /* crypto_sign_BYTES, size of the ed25519 signature. */
 static constexpr std::size_t ed25519SignatureBytes = 64;
 
-SecretKey SecretKey::fromRaw(std::string key)
-{
-    /* TODO: Check that the public key part stored in the second 32 byte chunk actually corresponds
-       to the private key. */
-    if (key.size() != ed25519SecretKeyBytes)
-        throw Error("secret key is not valid");
-    return SecretKey(std::move(key));
-}
+namespace {
 
-Signature SecretKey::signDetached(std::string_view data) const
+/**
+ * A signer whose Ed25519 secret key is held in this machine's RAM, and
+ * used through OpenSSL.
+ */
+struct OpenSSLSigner : LocalSigner
+{
+    /**
+     * The raw secret key bytes: the 32-byte seed followed by the
+     * 32-byte public key.
+     */
+    std::string key;
+
+    PublicKey publicKey;
+
+    OpenSSLSigner(std::string key)
+        : key(std::move(key))
+        /* libsodium stored the public key in the second 32 byte chunk of the "secret"
+           key. Just grab it from there like libsodium used to do. */
+        , publicKey(PublicKey::fromRaw(this->key.substr(ed25519SeedBytes)))
+    {
+    }
+
+    Signature signDetached(std::string_view data) const override;
+
+    const PublicKey & getPublicKey() const override
+    {
+        return publicKey;
+    }
+
+    std::string rawSecretKey() const override
+    {
+        return key;
+    }
+};
+
+Signature OpenSSLSigner::signDetached(std::string_view data) const
 {
     assert(key.size() == ed25519SecretKeyBytes); /* Sanity check. */
-    /* TODO: Make the Secret/Public keys have virtual methods and store the PKEY in the derived
-       class directly instead of creating the object anew each time. */
+    /* TODO: Store the PKEY in the signer instead of creating the object anew
+       each time. */
     auto pkey = openssl::EVPPKey(
         ::EVP_PKEY_new_raw_private_key(
             EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(key.data()), ed25519SeedBytes));
@@ -76,14 +90,18 @@ Signature SecretKey::signDetached(std::string_view data) const
     return Signature::fromEd25519(std::string(reinterpret_cast<const char *>(sig.data()), sigLen));
 }
 
-PublicKey SecretKey::toPublicKey() const
+} // namespace
+
+std::unique_ptr<LocalSigner> LocalSigner::make(std::string secretKey)
 {
-    /* libsodium stored the public key in the second 32 byte chunk of the "secret"
-       key. Just grab it from there like libsodium used to do. */
-    return PublicKey::fromRaw(key.substr(ed25519SeedBytes));
+    /* TODO: Check that the public key part stored in the second 32 byte chunk actually corresponds
+       to the private key. */
+    if (secretKey.size() != ed25519SecretKeyBytes)
+        throw Error("secret key is not valid");
+    return std::make_unique<OpenSSLSigner>(std::move(secretKey));
 }
 
-SecretKey SecretKey::generate()
+std::unique_ptr<LocalSigner> LocalSigner::generate()
 {
     auto pctx = openssl::EVPPKeyCtx(::EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr));
     if (!pctx)
@@ -103,7 +121,7 @@ SecretKey SecretKey::generate()
     if (::EVP_PKEY_get_raw_public_key(pkey.get(), sk.data() + skLen, &pkLen) != 1)
         throw OpenSSLError("extracting the public ed25519 key: %s");
     assert(pkLen == ed25519PublicKeyBytes); /* Sanity check. */
-    return SecretKey(std::string(reinterpret_cast<const char *>(sk.data()), sk.size()));
+    return make(std::string(reinterpret_cast<const char *>(sk.data()), sk.size()));
 }
 
 PublicKey PublicKey::fromRaw(std::string key)

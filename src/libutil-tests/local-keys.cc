@@ -1,4 +1,4 @@
-#include "nix/util/crypto/public-key.hh"
+#include "nix/util/crypto/local-signer.hh"
 #include "nix/util/base-n.hh"
 
 #include <gtest/gtest.h>
@@ -7,11 +7,11 @@ namespace nix {
 
 TEST(local_keys, signAndVerify)
 {
-    auto sk = crypto::SecretKey::generate();
-    auto pk = sk.toPublicKey();
+    auto signer = crypto::LocalSigner::generate();
+    auto & pk = signer->getPublicKey();
 
-    auto sig = sk.signDetached("hello world");
-    auto sig2 = sk.signDetached("hello world");
+    auto sig = signer->signDetached("hello world");
+    auto sig2 = signer->signDetached("hello world");
     ASSERT_EQ(sig, sig2); // checks idempotence of signing
 
     ASSERT_TRUE(pk.verifyDetached("hello world", sig));
@@ -39,12 +39,12 @@ TEST(local_keys, rfc8032TestVector)
         "3dca179c138ac17ad9bef1177331a704");
 
     // libsodium's 64-byte secret key format is: seed (32) || public key (32).
-    auto sk = crypto::SecretKey::fromRaw(seed + pubKeyBytes);
-    auto sig = sk.signDetached(message);
+    auto signer = crypto::LocalSigner::make(seed + pubKeyBytes);
+    auto sig = signer->signDetached(message);
 
     ASSERT_EQ(sig.sig, expectedSig);
 
-    auto pk = sk.toPublicKey();
+    auto & pk = signer->getPublicKey();
     ASSERT_EQ(pk.key, pubKeyBytes);
     ASSERT_TRUE(pk.verifyDetached(message, sig));
 }

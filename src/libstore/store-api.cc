@@ -1301,8 +1301,8 @@ std::shared_ptr<const NamedSigners> Store::getLocalSigners()
     if (!*cached) {
         std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signers;
         for (auto & secretKeyFile : settings.secretKeyFiles.get()) {
-            auto [keyName, secretKey] = named_secret_key::parse(readFile(secretKeyFile));
-            signers.emplace_back(std::move(keyName), std::make_unique<crypto::LocalSigner>(std::move(secretKey)));
+            auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
+            signers.emplace_back(std::move(keyName), std::move(signer));
         }
         *cached = std::make_shared<const NamedSigners>(std::move(signers));
     }

@@ -35,6 +35,7 @@ headers = [ config_pub_h ] + files(
   'config-global.hh',
   'config-impl.hh',
   'configuration.hh',
+  'crypto/local-signer.hh',
   'crypto/public-key.hh',
   'crypto/signature.hh',
   'crypto/signer.hh',

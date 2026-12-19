@@ -121,15 +121,14 @@ struct CmdSign : StorePathsCommand
 
     void run(ref<Store> store, StorePaths && storePaths) override
     {
-        auto [keyName, secretKey] = named_secret_key::parse(readFile(secretKeyFile));
-        crypto::LocalSigner signer(std::move(secretKey));
+        auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
 
         size_t added{0};
 
         for (auto & storePath : storePaths) {
             auto info = store->queryPathInfo(storePath);
 
-            auto sig = signer.signDetached(info->fingerprint(*store));
+            auto sig = signer->signDetached(info->fingerprint(*store));
 
             if (!info->sigs.contains(keyName, sig)) {
                 store->addSignatures(storePath, {{keyName, sig}});
@@ -174,7 +173,7 @@ struct CmdKeyGenerateSecret : Command
     {
         logger->stop();
         key_name::validate(keyName);
-        writeFull(getStandardOutput(), named_secret_key::render(keyName, crypto::SecretKey::generate()));
+        writeFull(getStandardOutput(), named_secret_key::render(keyName, *crypto::LocalSigner::generate()));
     }
 };
 
@@ -194,9 +193,9 @@ struct CmdKeyConvertSecretToPublic : Command
 
     void run() override
     {
-        auto [keyName, secretKey] = named_secret_key::parse(drainFD(STDIN_FILENO));
+        auto [keyName, signer] = named_secret_key::parse(drainFD(STDIN_FILENO));
         logger->stop();
-        writeFull(getStandardOutput(), named_public_key::render(keyName, secretKey.toPublicKey()));
+        writeFull(getStandardOutput(), named_public_key::render(keyName, signer->getPublicKey()));
     }
 };
 

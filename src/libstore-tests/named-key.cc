@@ -64,23 +64,23 @@ TEST(key_name, parsedKeysAndSignaturesAreChecked)
 
 TEST(named_keys, verify)
 {
-    auto sk = crypto::SecretKey::generate();
+    auto signer = crypto::LocalSigner::generate();
     NamedPublicKeys publicKeys;
-    publicKeys.emplace("test-key-1", sk.toPublicKey());
+    publicKeys.emplace("test-key-1", signer->getPublicKey());
 
-    auto sig = sk.signDetached("hello world");
+    auto sig = signer->signDetached("hello world");
     ASSERT_TRUE(verifyDetached("hello world", "test-key-1", sig, publicKeys));
     ASSERT_FALSE(verifyDetached("hello world", "test-key-2", sig, publicKeys));
 }
 
 TEST(named_keys, roundTrip)
 {
-    auto sk = crypto::SecretKey::generate();
-    auto pk = sk.toPublicKey();
+    auto sk = crypto::LocalSigner::generate();
+    auto pk = sk->getPublicKey();
 
-    auto [skName, sk2] = named_secret_key::parse(named_secret_key::render("test-key-1", sk));
+    auto [skName, sk2] = named_secret_key::parse(named_secret_key::render("test-key-1", *sk));
     ASSERT_EQ(skName, "test-key-1");
-    ASSERT_EQ(sk2.key, sk.key);
+    ASSERT_EQ(sk2->rawSecretKey(), sk->rawSecretKey());
 
     auto [pkName, pk2] = named_public_key::parse(named_public_key::render("test-key-1", pk));
     ASSERT_EQ(pkName, "test-key-1");

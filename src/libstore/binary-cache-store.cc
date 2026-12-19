@@ -38,8 +38,8 @@ BinaryCacheStore::BinaryCacheStore(Config & config)
     std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> localSigners;
 
     auto addLocalSigner = [&](const auto & secretKeyFile) {
-        auto [keyName, secretKey] = named_secret_key::parse(readFile(secretKeyFile));
-        localSigners.emplace_back(std::move(keyName), std::make_unique<crypto::LocalSigner>(std::move(secretKey)));
+        auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
+        localSigners.emplace_back(std::move(keyName), std::move(signer));
     };
 
     if (auto & skf = config.secretKeyFile.get())

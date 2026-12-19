@@ -34,8 +34,10 @@ DrvOutput testDrvOutput{
     .outputName = "foo",
 };
 
-const auto [testKeyName, testSecretKey] = named_secret_key::parse(
-    "test-key:tU7tTvLcScf8pmz/eTV0BEtLmRsPpZfKaRcd0nCN+pysBZPHSeg61/u2oc7mIOewfuAY1V1BiX32homTaDJ2Jw==");
+static constexpr std::string_view testNamedSecretKey =
+    "test-key:tU7tTvLcScf8pmz/eTV0BEtLmRsPpZfKaRcd0nCN+pysBZPHSeg61/u2oc7mIOewfuAY1V1BiX32homTaDJ2Jw==";
+
+const auto [testKeyName, testSigner] = named_secret_key::parse(testNamedSecretKey);
 
 Realisation simple{
     unkeyedSimple,
@@ -181,9 +183,7 @@ TEST_P(RealisationSigningTest, sign)
 {
     const auto & [name, realisation] = GetParam();
 
-    crypto::LocalSigner signer(crypto::SecretKey{testSecretKey});
-
-    auto sig = signer.signDetached(realisation.fingerprint(realisation.id));
+    auto sig = testSigner->signDetached(realisation.fingerprint(realisation.id));
 
     nix::writeJsonTest(
         *this,
@@ -199,7 +199,7 @@ TEST_P(RealisationSigningTest, verify)
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace(testKeyName, testSecretKey.toPublicKey());
+    publicKeys.emplace(testKeyName, testSigner->getPublicKey());
 
     readTest(std::string{name} + "-sig.json", [&](const auto & encoded) {
         auto j = json::parse(encoded);
@@ -216,11 +216,11 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace("wrong-key", crypto::SecretKey::generate().toPublicKey());
+    publicKeys.emplace("wrong-key", crypto::LocalSigner::generate()->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, std::make_unique<crypto::LocalSigner>(crypto::SecretKey{testSecretKey}));
+    signerList.emplace_back(testKeyName, named_secret_key::parse(testNamedSecretKey).second);
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 
@@ -232,11 +232,11 @@ TEST_P(RealisationSigningTest, verify_rejects_tampered_outpath)
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace(testKeyName, testSecretKey.toPublicKey());
+    publicKeys.emplace(testKeyName, testSigner->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, std::make_unique<crypto::LocalSigner>(crypto::SecretKey{testSecretKey}));
+    signerList.emplace_back(testKeyName, named_secret_key::parse(testNamedSecretKey).second);
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 

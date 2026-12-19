@@ -3,7 +3,7 @@
 
 #include "nix/util/json-impls.hh"
 #include "nix/util/crypto/public-key.hh"
-#include "nix/util/crypto/signer.hh"
+#include "nix/util/crypto/local-signer.hh"
 
 #include <map>
 #include <memory>
@@ -200,17 +200,19 @@ private:
 namespace named_secret_key {
 
 /**
- * Parse a secret key in the format `<name>:<key-in-Base64>`.
+ * Parse a secret key in the format `<name>:<key-in-Base64>`, as a
+ * signer using it.
  *
  * The raw Base64 is not displayed in error messages, to avoid
  * leaking private keys.
  */
-std::pair<KeyName, crypto::SecretKey> parse(std::string_view s);
+std::pair<KeyName, std::unique_ptr<crypto::LocalSigner>> parse(std::string_view s);
 
 /**
- * Render a secret key in the format `<name>:<key-in-Base64>`.
+ * Render the secret key of a signer in the format
+ * `<name>:<key-in-Base64>`.
  */
-std::string render(const KeyName & name, const crypto::SecretKey & key);
+std::string render(const KeyName & name, const crypto::LocalSigner & signer);
 
 } // namespace named_secret_key
 
