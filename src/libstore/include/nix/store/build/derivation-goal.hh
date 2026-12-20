@@ -34,11 +34,19 @@ struct DerivationGoal : public Goal
 {
     void anchor() override;
 
-    /** The path of the derivation. */
+    /**
+     * The path of the derivation.
+     *
+     * Together with `wantedOutput`, also the key by which the `Worker`
+     * finds this goal in its goal maps (see `Worker::removeGoal`).
+     */
     StorePath drvPath;
 
     /**
      * The specific outputs that we need to build.
+     *
+     * Together with `drvPath`, also the key by which the `Worker` finds
+     * this goal in its goal maps (see `Worker::removeGoal`).
      */
     OutputName wantedOutput;
 
