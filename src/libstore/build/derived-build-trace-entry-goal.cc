@@ -8,20 +8,12 @@
 
 namespace nix {
 
-void DerivedBuildTraceEntryGoal::anchor() {}
-
-DerivedBuildTraceEntryGoal::DerivedBuildTraceEntryGoal(
-    const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode)
-    : Goal{worker, init(buildMode)}
-    , id{id}
+asio::awaitable<DerivedBuildTraceEntryResult>
+deriveBuildTraceEntry(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode)
 {
-    name = fmt("getting derived output '%s'", id.to_string(worker.store));
-    trace("created");
-}
+    auto & worker = goal.worker;
 
-asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMode)
-{
-    trace("init");
+    goal.trace("init");
 
     auto drvPath = co_await std::visit(
         overloaded{
@@ -31,7 +23,7 @@ asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMod
             },
             [&](const SingleDerivedPath::Built & outputDeriving) -> asio::awaitable<StorePath> {
                 // Dynamic derivation case, need to get the derivation first.
-                trace("need to get dynamic derivation first");
+                goal.trace("need to get dynamic derivation first");
 
                 auto g = worker.makeDerivedBuildTraceEntryGoal(
                     {
@@ -40,19 +32,19 @@ asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMod
                     },
                     bmNormal);
 
-                auto nrFailed = co_await await(Goals{upcast_goal(g)});
+                auto nrFailed = co_await goal.await(Goals{g});
 
                 /* Its failure, if any, is ours. */
                 if (nrFailed > 0)
-                    throw *g->buildResult->tryGetFailure();
+                    throw *g->getFailure();
 
-                assert(g->outputInfo);
-                co_return g->outputInfo->outPath;
+                assert(g->result->outputInfo);
+                co_return g->result->outputInfo->outPath;
             },
         },
         id.drvPath->raw());
 
-    trace("have concrete drv path");
+    goal.trace("have concrete drv path");
 
     /* Look the output path up: statically, or in the build trace. Not
        finding it is not a failure: we then build it below. */
@@ -105,19 +97,19 @@ asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMod
                    because deep entries' meanings are contingent on other
                    shallow build trace entries.) So then we resolve it, and
                    look up the resolved derivation instead. */
-                trace("resolving derivation to look up its build trace entry");
+                goal.trace("resolving derivation to look up its build trace entry");
 
                 auto g = worker.makeDerivationResolutionGoal(drvPath, make_ref<const Derivation>(*drvOpt), bmNormal);
 
                 /* If it cannot be resolved, it cannot be built either,
                    which is for the build below to report. As far as the
                    build trace goes, there is just no entry. */
-                if (co_await await(Goals{g}) > 0)
+                if (co_await goal.await(Goals{g}) > 0)
                     co_return nullptr;
 
                 /* This should be set if the goal succeeded */
-                assert(g->resolvedDrv);
-                key.drvPath = g->resolvedDrv->first;
+                assert(g->result->resolvedDrv);
+                key.drvPath = g->result->resolvedDrv->first;
             }
         }
 
@@ -128,9 +120,9 @@ asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMod
         auto g = worker.makeBuildTraceEntrySubstitutionGoal(key);
 
         /* We're not writing it to the DB; that's `g`'s job. */
-        if (co_await await(Goals{upcast_goal(g)}) > 0)
+        if (co_await goal.await(Goals{g}) > 0)
             co_return nullptr;
-        co_return g->outputInfo;
+        co_return g->result->outputInfo;
     };
 
     if (auto found = co_await lookUp()) {
@@ -140,13 +132,15 @@ asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMod
            can be substituted. Except when repairing, where obtaining the
            contents is the point. */
         if (buildMode != bmRepair || worker.store.isValidPath(found->outPath)) {
-            trace("found output path via build trace lookup");
-            outputInfo = found;
-            co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
+            goal.trace("found output path via build trace lookup");
+            co_return DerivedBuildTraceEntryResult{
+                .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}},
+                .outputInfo = found,
+            };
         }
-        trace("output path known, but not valid, and we are repairing");
+        goal.trace("output path known, but not valid, and we are repairing");
     } else
-        trace("no realisation found, falling back to building");
+        goal.trace("no realisation found, falling back to building");
 
     /* No realisation found. Fall back to building via DerivationGoal.
        We use makeGoal which will create a DerivationTrampolineGoal,
@@ -162,17 +156,19 @@ asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMod
 
     buildGoal->preserveFailure = true;
 
-    co_await await(Goals{buildGoal});
+    auto nrFailed = co_await goal.await(Goals{buildGoal});
 
-    trace("build goal finished");
+    goal.trace("build goal finished");
 
     /* Extract the output path from the build result, and make the result
        ours, so that any failure info (e.g. hash mismatch errors) is
        available for logging when we finish. */
-    auto result = *buildGoal->buildResult;
-    if (auto * successP = result.tryGetSuccess()) {
+    if (nrFailed > 0)
+        throw *buildGoal->getFailure();
+    DerivedBuildTraceEntryResult result{.buildResult = *buildGoal->result};
+    if (auto * successP = result.buildResult.tryGetSuccess()) {
         if (auto * realisation = get(successP->builtOutputs, id.output)) {
-            outputInfo = std::make_shared<const build_trace::Value>(*realisation);
+            result.outputInfo = std::make_shared<const build_trace::Value>(*realisation);
         }
     }
 

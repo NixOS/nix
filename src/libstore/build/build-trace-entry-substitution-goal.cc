@@ -6,42 +6,36 @@
 
 namespace nix {
 
-void BuildTraceEntrySubstitutionGoal::anchor() {}
-
-BuildTraceEntrySubstitutionGoal::BuildTraceEntrySubstitutionGoal(const DrvOutput & id, Worker & worker)
-    : Goal(worker, init())
-    , id(id)
+asio::awaitable<BuildTraceResult> substituteBuildTraceEntry(GoalContext & goal, DrvOutput id)
 {
-    name = fmt("substitution of '%s'", id.render(worker.store));
-    trace("created");
-}
+    auto & worker = goal.worker;
 
-asio::awaitable<BuildResult> BuildTraceEntrySubstitutionGoal::init()
-{
-    trace("init");
+    goal.trace("init");
 
     /* If the derivation already exists, we’re done */
-    if ((outputInfo = worker.store.queryRealisation(id))) {
-        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
+    if (auto outputInfo = worker.store.queryRealisation(id)) {
+        co_return BuildTraceResult{
+            .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
+            .outputInfo = std::move(outputInfo),
+        };
     }
 
     auto search = co_await findFromSubstituters<std::shared_ptr<const UnkeyedRealisation>>(
         worker,
         worker.getSubstituters(),
         [&](ref<Store> sub) -> asio::awaitable<std::shared_ptr<const UnkeyedRealisation>> {
-            trace("trying next substituter");
+            goal.trace("trying next substituter");
 
             auto info = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(
-                [sub, id = this->id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
+                [sub, id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
 
             if (!info)
                 co_return nullptr;
 
-            if (!sub->config.isTrusted
-                && worker.store.realisationIsUntrusted(Realisation{.id = this->id, .value = *info})) {
+            if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{.id = id, .value = *info})) {
                 warn(
                     "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
-                    this->id.render(worker.store),
+                    id.render(worker.store),
                     worker.store.printStorePath(info->outPath),
                     sub->config.getHumanReadableURI());
                 co_return nullptr;
@@ -51,10 +45,13 @@ asio::awaitable<BuildResult> BuildTraceEntrySubstitutionGoal::init()
         });
 
     if (search.found) {
-        outputInfo = std::move(search.found);
+        auto outputInfo = std::move(search.found);
         worker.store.registerDrvOutput({.id = id, .value = *outputInfo}, CheckSigs);
-        trace("finished");
-        co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
+        goal.trace("finished");
+        co_return BuildTraceResult{
+            .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}},
+            .outputInfo = std::move(outputInfo),
+        };
     }
 
     /* None left.  Terminate this goal and let someone else deal

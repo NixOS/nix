@@ -3,11 +3,31 @@
 
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 #include "nix/store/realisation.hh"
 
 namespace nix {
 
 class Worker;
+
+/**
+ * What a goal looking up a base build trace entry produces.
+ */
+struct BuildTraceResult
+{
+    BuildResult buildResult;
+
+    /**
+     * The value of the build trace entry for the given key, if it was
+     * found.
+     */
+    std::shared_ptr<const UnkeyedRealisation> outputInfo;
+};
+
+inline const BuildResult::Failure * goalFailure(const BuildTraceResult & result)
+{
+    return result.buildResult.tryGetFailure();
+}
 
 /**
  * Try to obtain a base (not derived)
@@ -34,31 +54,9 @@ class Worker;
  * It also never falls back on building the output. If it did, that would cause
  * a cycle in certain cases, such as when @ref DerivationGoal looks up its own
  * outputs with this goal before building them.
+ *
+ * @param id The key of the build trace entry we're trying to find.
  */
-class BuildTraceEntrySubstitutionGoal : public Goal
-{
-    void anchor() override;
-
-    friend class Worker;
-
-    /**
-     * The key of the build trace entry we're trying to find.
-     *
-     * Also the key by which the `Worker` finds this goal in its goal
-     * maps (see `Worker::removeGoal`).
-     */
-    DrvOutput id;
-
-public:
-    BuildTraceEntrySubstitutionGoal(const DrvOutput & id, Worker & worker);
-
-    /**
-     * The value of the build trace entry for `id`.
-     * Will be filled once we can get it.
-     */
-    std::shared_ptr<const UnkeyedRealisation> outputInfo;
-
-    asio::awaitable<BuildResult> init();
-};
+asio::awaitable<BuildTraceResult> substituteBuildTraceEntry(GoalContext & goal, DrvOutput id);
 
 } // namespace nix

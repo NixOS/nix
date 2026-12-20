@@ -64,10 +64,10 @@ namespace derivation_building_goal {
  * obtained.
  */
 static asio::awaitable<size_t>
-realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
+realiseInputs(GoalContext & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
 
 static asio::awaitable<Outcome> tryToBuild(
-    Goal & goal,
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -75,7 +75,7 @@ static asio::awaitable<Outcome> tryToBuild(
     BuildTimings & timings);
 
 static asio::awaitable<Outcome> buildWithHook(
-    Goal & goal,
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -86,7 +86,7 @@ static asio::awaitable<Outcome> buildWithHook(
     PathLocks outputLocks);
 
 static asio::awaitable<LocalBuildOutcome> buildLocally(
-    Goal & goal,
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -112,7 +112,7 @@ static HookReply tryBuildHook(
     const DerivationOptions<StorePath> & drvOptions,
     bool canBuildLocally);
 
-static BuildError logLimitExceeded(Goal & goal);
+static BuildError logLimitExceeded(GoalContext & goal);
 
 /**
  * Wrappers around the corresponding Store methods that first consult the
@@ -143,21 +143,6 @@ static BuildError fixupBuilderFailureErrorMessage(
     BuildLog & buildLog);
 
 } // namespace derivation_building_goal
-
-DerivationBuildingGoal::DerivationBuildingGoal(
-    const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode)
-    : Goal(worker, init(std::move(drv), buildMode))
-    , drvPath(drvPath)
-{
-    name = fmt("building derivation '%s'", worker.store.printStorePath(drvPath));
-    trace("created");
-
-    /* Prevent the .chroot directory from being
-       garbage-collected. (See isActiveTempFile() in gc.cc.) */
-    worker.store.addTempRoot(this->drvPath);
-}
-
-DerivationBuildingGoal::~DerivationBuildingGoal() = default;
 
 template<typename InputsType>
 std::string
@@ -430,11 +415,12 @@ static asio::awaitable<void> runPostBuildHook(
     state->complete();
 }
 
-asio::awaitable<BuildResult> DerivationBuildingGoal::init(ref<const BasicDerivation> drv, BuildMode buildMode)
+asio::awaitable<BuildResult>
+buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDerivation> drv, BuildMode buildMode)
 {
     using namespace derivation_building_goal;
 
-    auto & goal = *this;
+    auto & worker = goal.worker;
 
     /* The statistics of the build (e.g. its start time and CPU time),
        recorded as the build goes. */
@@ -588,7 +574,7 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
 namespace derivation_building_goal {
 
 static asio::awaitable<size_t>
-realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
+realiseInputs(GoalContext & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
 {
     auto & worker = goal.worker;
 
@@ -615,7 +601,7 @@ realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDeriv
                 "dependency '%s' of '%s' does not exist, and substitution is disabled",
                 worker.store.printStorePath(i),
                 worker.store.printStorePath(drvPath));
-        waitees.push_back(upcast_goal(worker.makeStoreObjectSubstitutionGoal(i)));
+        waitees.push_back(worker.makeStoreObjectSubstitutionGoal(i));
     }
 
     auto nrFailed = co_await goal.await(std::move(waitees));
@@ -628,7 +614,7 @@ realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDeriv
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
 static asio::awaitable<Outcome> tryToBuild(
-    Goal & goal,
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -977,7 +963,7 @@ static asio::awaitable<Outcome> tryToBuild(
 }
 
 static asio::awaitable<Outcome> buildWithHook(
-    Goal & goal,
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -1193,7 +1179,7 @@ static asio::awaitable<Outcome> buildWithHook(
 }
 
 static asio::awaitable<LocalBuildOutcome> buildLocally(
-    Goal & goal,
+    GoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -1278,11 +1264,12 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
              */
             struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks
             {
-                Goal & goal;
+                GoalContext & goal;
                 fun<void()> openLogFileFn;
                 fun<void()> closeLogFileFn;
 
-                DerivationBuildingGoalCallbacks(Goal & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
+                DerivationBuildingGoalCallbacks(
+                    GoalContext & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
                     : goal{goal}
                     , openLogFileFn{std::move(openLogFileFn)}
                     , closeLogFileFn{std::move(closeLogFileFn)}
@@ -1618,7 +1605,6 @@ static HookReply tryBuildHook(
     return rpAccept;
 #endif
 }
-
 } // namespace derivation_building_goal
 
 LogFile::LogFile(Store & store, const StorePath & drvPath, const LogFileSettings & logSettings)
@@ -1666,7 +1652,7 @@ LogFile::~LogFile()
 
 namespace derivation_building_goal {
 
-static BuildError logLimitExceeded(Goal & goal)
+static BuildError logLimitExceeded(GoalContext & goal)
 {
     auto & worker = goal.worker;
     return BuildError(

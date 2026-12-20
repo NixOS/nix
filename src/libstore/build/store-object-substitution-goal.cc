@@ -21,7 +21,7 @@ enum class SubstitutionResult {
 };
 
 asio::awaitable<SubstitutionResult> tryToRun(
-    Goal & goal,
+    GoalContext & goal,
     Worker & worker,
     StorePath storePath,
     RepairFlag repair,
@@ -34,21 +34,12 @@ asio::awaitable<SubstitutionResult> tryToRun(
 
 } // namespace
 
-StoreObjectSubstitutionGoal::StoreObjectSubstitutionGoal(
-    const StorePath & storePath, Worker & worker, RepairFlag repair, std::optional<ContentAddress> ca)
-    : Goal(worker, substitute(repair, std::move(ca)))
-    , storePath(storePath)
-{
-    name = fmt("substitution of '%s'", worker.store.printStorePath(this->storePath));
-    trace("created");
-}
-
-StoreObjectSubstitutionGoal::~StoreObjectSubstitutionGoal() {}
-
 asio::awaitable<BuildResult>
-StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
+substituteStoreObject(GoalContext & goal, StorePath storePath, RepairFlag repair, std::optional<ContentAddress> ca)
 {
-    trace("init");
+    auto & worker = goal.worker;
+
+    goal.trace("init");
 
     auto maintainExpectedSubstitutions = std::make_unique<MaintainCount<uint64_t>>(worker.expectedSubstitutions);
 
@@ -66,7 +57,7 @@ StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<Content
     bool substituterFailed = false;
 
     auto attempt = [&](ref<Store> sub) -> asio::awaitable<std::optional<BuildResult>> {
-        trace("trying next substituter");
+        goal.trace("trying next substituter");
 
         /* The path the substituter refers to the path as. This will be
          * different when the stores have different names. */
@@ -138,12 +129,12 @@ StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<Content
                 waitees.push_back(worker.makeStoreObjectSubstitutionGoal(i));
 
         auto refGoals = waitees;
-        if (co_await await(std::move(waitees)) > 0) {
+        if (co_await goal.await(std::move(waitees)) > 0) {
             /* If the references are merely not available anywhere, then
                neither is this path, and the waiter should build instead.
                Anything worse is a failure in its own right. */
             bool onlyLackOfSubstituters = std::ranges::all_of(refGoals, [](const GoalPtr & g) {
-                auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+                auto * failure = g->getFailure();
                 return !failure || failure->status == BuildResult::Failure::NoSubstituters;
             });
             co_return BuildResult{
@@ -156,7 +147,7 @@ StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<Content
         }
 
         SubstitutionResult res = co_await tryToRun(
-            *this,
+            goal,
             worker,
             storePath,
             repair,
@@ -208,7 +199,7 @@ StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<Content
 namespace {
 
 asio::awaitable<SubstitutionResult> tryToRun(
-    Goal & goal,
+    GoalContext & goal,
     Worker & worker,
     StorePath storePath,
     RepairFlag repair,

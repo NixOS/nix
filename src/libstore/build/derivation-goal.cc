@@ -19,34 +19,6 @@
 
 namespace nix {
 
-void DerivationGoal::anchor() {}
-
-DerivationGoal::DerivationGoal(
-    const StorePath & drvPath,
-    ref<const Derivation> drv,
-    const OutputName & wantedOutput,
-    Worker & worker,
-    BuildMode buildMode,
-    bool storeDerivation,
-    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
-    : Goal(
-          worker,
-          init(
-              std::move(drv),
-              buildMode,
-              storeDerivation,
-              std::move(inputOrigins),
-              /* Counted from now on, rather than from when the goal starts. */
-              std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds)))
-    , drvPath(drvPath)
-    , wantedOutput(wantedOutput)
-{
-    name = fmt("getting output '%s' from derivation '%s'", wantedOutput, worker.store.printStorePath(drvPath));
-    trace("created");
-
-    worker.updateProgress();
-}
-
 namespace derivation_goal {
 
 /**
@@ -79,18 +51,23 @@ static UnkeyedRealisation assertPathValidity(
  * are known to be valid, returning its realisation once it is.
  */
 static asio::awaitable<UnkeyedRealisation>
-repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
+repairClosure(GoalContext & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
 
 } // namespace derivation_goal
 
-asio::awaitable<BuildResult> DerivationGoal::init(
+asio::awaitable<BuildResult> realiseDerivationOutput(
+    GoalContext & goal,
+    StorePath drvPath,
     ref<const Derivation> drv,
+    OutputName wantedOutput,
     BuildMode buildMode,
     bool storeDerivation,
     std::map<StorePath, SingleDerivedPath::Built> inputOrigins,
     std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds)
 {
     using namespace derivation_goal;
+
+    auto & worker = goal.worker;
 
     /* Finish with the given outcome. `statsFrom` is the result whose
        statistics of the build (e.g. its start time and CPU time) to
@@ -132,7 +109,7 @@ asio::awaitable<BuildResult> DerivationGoal::init(
         throw std::move(ex);
     };
 
-    trace("have derivation");
+    goal.trace("have derivation");
 
     /* The wanted output comes from the request for it, so the derivation
        might not have it. */
@@ -188,25 +165,25 @@ asio::awaitable<BuildResult> DerivationGoal::init(
                 DrvOutput id{drvPath, wantedOutput};
                 auto g = worker.makeBuildTraceEntrySubstitutionGoal(id);
                 substGoals.push_back(g);
-                auto nrFailed = co_await await(Goals{g});
+                auto nrFailed = co_await goal.await(Goals{g});
 
                 if (nrFailed == 0) {
-                    assert(g->outputInfo);
-                    auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(g->outputInfo->outPath));
+                    assert(g->result->outputInfo);
+                    auto pathGoal = worker.makeStoreObjectSubstitutionGoal(g->result->outputInfo->outPath);
                     substGoals.push_back(pathGoal);
-                    bool pathFailed = co_await await(Goals{pathGoal}) > 0;
+                    bool pathFailed = co_await goal.await(Goals{pathGoal}) > 0;
 
-                    trace("output path substituted");
+                    goal.trace("output path substituted");
 
                     if (pathFailed)
                         debug("The output path of the derivation output '%s' could not be substituted", id.to_string());
                 }
             } else {
                 auto * cap = getDerivationCA(*drv);
-                auto pathGoal = upcast_goal(worker.makeStoreObjectSubstitutionGoal(
+                auto pathGoal = worker.makeStoreObjectSubstitutionGoal(
                     checkResult->first.outPath,
                     buildMode == bmRepair ? Repair : NoRepair,
-                    cap ? std::optional{*cap} : std::nullopt));
+                    cap ? std::optional{*cap} : std::nullopt);
                 substGoals.push_back(pathGoal);
                 waitees.push_back(pathGoal);
             }
@@ -214,14 +191,14 @@ asio::awaitable<BuildResult> DerivationGoal::init(
 
         // optimization depending on moved containers being empty afterwards
         // NOLINTNEXTLINE(bugprone-use-after-move)
-        co_await await(std::move(waitees));
+        co_await goal.await(std::move(waitees));
 
-        trace("all outputs substituted (maybe)");
+        goal.trace("all outputs substituted (maybe)");
 
         assert(!type(*drv).isImpure());
 
         bool substituterFailed = std::ranges::any_of(substGoals, [](const GoalPtr & g) {
-            auto * failure = g->buildResult ? g->buildResult->tryGetFailure() : nullptr;
+            auto * failure = g->getFailure();
             return failure && failure->status != BuildResult::Failure::NoSubstituters;
         });
 
@@ -241,7 +218,7 @@ asio::awaitable<BuildResult> DerivationGoal::init(
         }
         if (buildMode == bmRepair && allValid) {
             co_return success(
-                BuildResult::Success::AlreadyValid, co_await repairClosure(*this, drvPath, *drv, wantedOutput));
+                BuildResult::Success::AlreadyValid, co_await repairClosure(goal, drvPath, *drv, wantedOutput));
         }
         if (buildMode == bmCheck && !allValid)
             throw Error(
@@ -255,16 +232,16 @@ asio::awaitable<BuildResult> DerivationGoal::init(
         auto resolutionGoal = worker.makeDerivationResolutionGoal(drvPath, drv, buildMode);
         /* We'll handle the error below. */
         resolutionGoal->preserveFailure = true;
-        auto nrFailed = co_await await({resolutionGoal});
+        auto nrFailed = co_await goal.await({resolutionGoal});
 
         if (nrFailed != 0) {
-            auto * failure = resolutionGoal->buildResult->tryGetFailure();
+            auto * failure = resolutionGoal->getFailure();
             assert(failure);
             fail(*failure);
         }
 
-        assert(resolutionGoal->resolvedDrv);
-        auto & [pathResolved, drvResolved] = *resolutionGoal->resolvedDrv;
+        assert(resolutionGoal->result->resolvedDrv);
+        auto & [pathResolved, drvResolved] = *resolutionGoal->result->resolvedDrv;
 
         auto resolvedDrvGoal = worker.makeDerivationGoal(
             pathResolved,
@@ -272,16 +249,18 @@ asio::awaitable<BuildResult> DerivationGoal::init(
             wantedOutput,
             buildMode,
             /*storeDerivation=*/true,
-            resolutionGoal->inputOrigins);
+            resolutionGoal->result->inputOrigins);
 
         {
             Goals waitees{resolvedDrvGoal};
-            co_await await(std::move(waitees));
+            co_await goal.await(std::move(waitees));
         }
 
-        trace("resolved derivation finished");
+        goal.trace("resolved derivation finished");
 
-        auto resolvedResult = *resolvedDrvGoal->buildResult;
+        /* A failure may be thrown by the goal rather than returned. */
+        auto resolvedResult =
+            resolvedDrvGoal->result ? *resolvedDrvGoal->result : BuildResult{.inner = *resolvedDrvGoal->getFailure()};
 
         co_return std::visit(
             overloaded{
@@ -375,7 +354,7 @@ asio::awaitable<BuildResult> DerivationGoal::init(
                 worker.makeGoal(DerivedPath::fromSingle(*origin), buildMode == bmRepair ? bmRepair : bmNormal));
         }
 
-        auto nrFailed = co_await await(std::move(waitees));
+        auto nrFailed = co_await goal.await(std::move(waitees));
 
         /* Counted as elsewhere: inputs that were cancelled because
            another one failed first do not count. */
@@ -429,11 +408,12 @@ asio::awaitable<BuildResult> DerivationGoal::init(
     /* We will finish with it ourselves, as if we were the derivational goal. */
     g->preserveFailure = true;
 
-    co_await await({g});
+    co_await goal.await({g});
 
-    trace("outer build done");
+    goal.trace("outer build done");
 
-    auto result = *g->buildResult;
+    /* A failure it threw, rather than returned, is handled the same. */
+    BuildResult result = g->result ? *g->result : BuildResult{.inner = *g->getFailure()};
 
     if (auto * successP = result.tryGetSuccess()) {
         auto & success = *successP;
@@ -472,7 +452,7 @@ asio::awaitable<BuildResult> DerivationGoal::init(
 namespace derivation_goal {
 
 static asio::awaitable<UnkeyedRealisation>
-repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
+repairClosure(GoalContext & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
 {
     auto & worker = goal.worker;
 
@@ -539,7 +519,7 @@ repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, co
             worker.store.printStorePath(drvPath));
         auto drvPath2 = outputsToDrv.find(i);
         if (drvPath2 == outputsToDrv.end())
-            waitees.push_back(upcast_goal(worker.makeStoreObjectSubstitutionGoal(i, Repair)));
+            waitees.push_back(worker.makeStoreObjectSubstitutionGoal(i, Repair));
         else
             derivationsToRebuild.insert(drvPath2->second);
     }

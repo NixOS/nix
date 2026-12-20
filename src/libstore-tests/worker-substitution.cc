@@ -2,6 +2,7 @@
 #include <nlohmann/json.hpp>
 
 #include "nix/store/build/worker.hh"
+#include "nix/store/build/derived-build-trace-entry-goal.hh"
 #include "nix/store/derivations.hh"
 #include "nix/store/derivation/resolution.hh"
 #include "nix/store/derivation/full-inputs.hh"
@@ -90,7 +91,7 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     // Run the worker with -j0 semantics (no local builds, only substitution)
     // The worker.run() takes a set of goals
     Goals goals;
-    goals.push_back(upcast_goal(goal));
+    goals.push_back(goal);
     worker.run(goals);
 
     // Snapshot the destination store after (should match the substituter)
@@ -100,8 +101,8 @@ TEST_F(WorkerSubstitutionTest, singleStoreObject)
     ASSERT_TRUE(dummyStore->isValidPath(pathInSubstituter));
 
     // Verify the goal succeeded
-    ASSERT_TRUE(upcast_goal(goal)->buildResult);
-    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
+    ASSERT_TRUE(goal->result);
+    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
@@ -163,7 +164,7 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
 
     // Run the worker
     Goals goals;
-    goals.push_back(upcast_goal(goal));
+    goals.push_back(goal);
     worker.run(goals);
 
     // Snapshot the destination store after (should match the substituter)
@@ -174,8 +175,8 @@ TEST_F(WorkerSubstitutionTest, singleRootStoreObjectWithSingleDepStoreObject)
     ASSERT_TRUE(dummyStore->isValidPath(mainPath));
 
     // Verify the goal succeeded
-    ASSERT_TRUE(upcast_goal(goal)->buildResult);
-    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
+    ASSERT_TRUE(goal->result);
+    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
@@ -250,7 +251,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
 
     // Run the worker
     Goals goals;
-    goals.push_back(upcast_goal(goal));
+    goals.push_back(goal);
     worker.run(goals);
 
     // Snapshot the destination store after
@@ -265,8 +266,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
     ASSERT_EQ(realisation->outPath, outputPath);
 
     // Verify the goal succeeded
-    ASSERT_TRUE(upcast_goal(goal)->buildResult);
-    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
+    ASSERT_TRUE(goal->result);
+    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 /**
@@ -420,7 +421,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
 
     // Run the worker
     Goals goals;
-    goals.push_back(upcast_goal(goal));
+    goals.push_back(goal);
     worker.run(goals);
 
     // Snapshot the destination store after
@@ -444,8 +445,8 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
     ASSERT_FALSE(dummyStore->isValidPath(depOutputPath));
 
     // Verify the goal succeeded
-    ASSERT_TRUE(upcast_goal(goal)->buildResult);
-    ASSERT_TRUE(upcast_goal(goal)->buildResult->tryGetSuccess());
+    ASSERT_TRUE(goal->result);
+    ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
 } // namespace nix
