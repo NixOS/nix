@@ -65,9 +65,10 @@ size_t UnkeyedRealisation::checkSignatures(const DrvOutput & key, const NamedPub
     // an input-addressed one − because in that case the drv is enough to check
     // it − but we can't know that here.
 
+    auto fingerprint = this->fingerprint(key);
     size_t good = 0;
     for (const auto & [keyName, sig] : signatures.entries())
-        if (checkSignature(key, publicKeys, keyName, sig))
+        if (verifyDetached(fingerprint, keyName, sig, publicKeys))
             good++;
     return good;
 }

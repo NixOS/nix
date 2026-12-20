@@ -123,9 +123,10 @@ size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const NamedP
     if (isContentAddressed(store))
         return maxSigs;
 
+    auto fingerprint = this->fingerprint(store);
     size_t good = 0;
     for (const auto & [keyName, sig] : sigs.entries())
-        if (checkSignature(store, publicKeys, keyName, sig))
+        if (verifyDetached(fingerprint, keyName, sig, publicKeys))
             good++;
     return good;
 }

@@ -124,6 +124,7 @@ struct CmdVerify : StorePathsCommand
                     else {
 
                         std::set<std::pair<KeyName, crypto::Signature>> sigsSeen;
+                        auto fingerprint = info->fingerprint(*store);
                         size_t actualSigsNeeded = std::max(sigsNeeded, (size_t) 1);
                         size_t validSigs = 0;
 
@@ -131,7 +132,8 @@ struct CmdVerify : StorePathsCommand
                             for (const auto & [keyName, sig] : sigs.entries()) {
                                 if (!sigsSeen.emplace(keyName, sig).second)
                                     continue;
-                                if (validSigs < ValidPathInfo::maxSigs && info->checkSignature(*store, publicKeys, keyName, sig))
+                                if (validSigs < ValidPathInfo::maxSigs
+                                    && verifyDetached(fingerprint, keyName, sig, publicKeys))
                                     validSigs++;
                             }
                         };
