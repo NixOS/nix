@@ -1,4 +1,4 @@
-#include "nix/store/keys.hh"
+#include "nix/store/named-key.hh"
 #include "nix/util/tests/characterization.hh"
 #include "nix/util/strings.hh"
 #include "nix/util/util.hh"

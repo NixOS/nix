@@ -1,6 +1,6 @@
 #include "nix/util/file-system.hh"
 #include "nix/store/globals.hh"
-#include "nix/store/keys.hh"
+#include "nix/store/named-key.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/logging.hh"
 

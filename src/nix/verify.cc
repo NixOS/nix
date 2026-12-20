@@ -3,7 +3,7 @@
 #include "nix/store/store-open.hh"
 #include "nix/util/thread-pool.hh"
 #include "nix/util/signals.hh"
-#include "nix/store/keys.hh"
+#include "nix/store/named-key.hh"
 
 #include <atomic>
 
