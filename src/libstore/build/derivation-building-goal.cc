@@ -474,11 +474,13 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            an expectation that the post-build hook is still executed.
            (This is useful for e.g. logging successful deterministic rebuilds.)
 
-           In order to make that work, in the check case just load the
+           In order to make that work, and so that we report the outputs
+           that were checked, in the check case just load the
            (preexisting) infos from scratch, rather than relying on what
            `DerivationBuilder` returned to us. */
-        for (auto & [_, output] : buildMode == bmCheck ? validOutputs(outputStatuses(worker, drvPath, *drv, buildMode))
-                                                       : success.builtOutputs) {
+        if (buildMode == bmCheck)
+            success.builtOutputs = validOutputs(outputStatuses(worker, drvPath, *drv, buildMode));
+        for (auto & [_, output] : success.builtOutputs) {
             // for sake of `bmRepair`
             worker.markContentsGood(output.outPath);
             outputPaths.insert(output.outPath);
@@ -498,6 +500,13 @@ static asio::awaitable<BuildResult::Success> tryToBuild(
            (unlinked) lock files. */
         outputLocks.setDeletion(true);
         outputLocks.unlock();
+
+        /* Outputs that were valid already, and so not built again, are not
+           among those the builder returned: add them, so that whoever
+           wanted one of them gets it. */
+        for (auto & [outputName, output] : validOutputs(outputStatuses(worker, drvPath, *drv, buildMode)))
+            success.builtOutputs.try_emplace(outputName, output);
+
         co_return success;
     };
 
