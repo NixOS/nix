@@ -25,7 +25,7 @@ UnkeyedRealisation unkeyedWithSignature{
     .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
     .signatures =
         {
-            {"asdf", crypto::Signature::fromEd25519(Bytes(64, std::byte{'\0'}))},
+            {"asdf", crypto::Signature{.sig = Bytes(64, std::byte{'\0'})}},
         },
 };
 
@@ -216,11 +216,11 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace("wrong-key", SecretKey::generate()->getPublicKey());
+    publicKeys.emplace("wrong-key", SecretKey::generate(KeyType::Ed25519)->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     std::vector<std::pair<KeyName, std::unique_ptr<Signer>>> signerList;
-    signerList.emplace_back(testKeyName, SecretKey::make(testSecretKey->rawSecretKey()));
+    signerList.emplace_back(testKeyName, SecretKey::make(KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 
@@ -238,7 +238,7 @@ TEST_P(RealisationSigningTest, verify_rejects_tampered_outpath)
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     std::vector<std::pair<KeyName, std::unique_ptr<Signer>>> signerList;
-    signerList.emplace_back(testKeyName, SecretKey::make(testSecretKey->rawSecretKey()));
+    signerList.emplace_back(testKeyName, SecretKey::make(KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 

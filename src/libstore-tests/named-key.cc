@@ -5,6 +5,8 @@
 #include "nix/util/strings.hh"
 #include "nix/util/util.hh"
 
+#include <nlohmann/json.hpp>
+
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
@@ -49,7 +51,7 @@ TEST(key_name, unicode)
 TEST(key_name, unicodeRoundTrip)
 {
     auto keyName = "🔑-1";
-    auto sig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
+    auto sig = crypto::Signature{.sig = Bytes(64, std::byte{'a'})};
 
     auto [parsedName, parsedSig] = named_signature::parse(named_signature::render(keyName, sig));
     ASSERT_EQ(parsedName, keyName);
@@ -65,7 +67,9 @@ TEST(key_name, parsedKeysAndSignaturesAreChecked)
 
 TEST(named_keys, verify)
 {
-    auto signer = crypto::SecretKey::generate();
+    using namespace nix::crypto;
+
+    auto signer = SecretKey::generate(KeyType::Ed25519);
     NamedPublicKeys publicKeys;
     publicKeys.emplace("test-key-1", signer->getPublicKey());
 
@@ -76,24 +80,26 @@ TEST(named_keys, verify)
 
 TEST(named_keys, roundTrip)
 {
-    auto sk = crypto::SecretKey::generate();
+    using namespace nix::crypto;
+
+    auto sk = SecretKey::generate(KeyType::Ed25519);
     auto pk = sk->getPublicKey();
 
     auto [skName, sk2] = named_secret_key::parse(named_secret_key::render("test-key-1", *sk));
     ASSERT_EQ(skName, "test-key-1");
-    ASSERT_EQ(sk2->rawSecretKey(), sk->rawSecretKey());
+    ASSERT_EQ(sk2->render(), sk->render());
 
     auto [pkName, pk2] = named_public_key::parse(named_public_key::render("test-key-1", *pk));
     ASSERT_EQ(pkName, "test-key-1");
-    ASSERT_EQ(pk2->rawPublicKey(), pk->rawPublicKey());
+    ASSERT_TRUE(*pk2 == *pk);
 }
 
 TEST(signatures, insertDeduplicates)
 {
     using namespace nix::crypto;
 
-    auto a = Signature::fromEd25519(Bytes(64, std::byte{'a'}));
-    auto b = Signature::fromEd25519(Bytes(64, std::byte{'b'}));
+    auto a = Signature{.sig = Bytes(64, std::byte{'a'})};
+    auto b = Signature{.sig = Bytes(64, std::byte{'b'})};
 
     NamedSignatures sigs;
     ASSERT_TRUE(sigs.insert("key", a));
@@ -111,8 +117,8 @@ TEST(signatures, equalityIgnoresInsertionOrder)
 {
     using namespace nix::crypto;
 
-    auto a = Signature::fromEd25519(Bytes(64, std::byte{'a'}));
-    auto b = Signature::fromEd25519(Bytes(64, std::byte{'b'}));
+    auto a = Signature{.sig = Bytes(64, std::byte{'a'})};
+    auto b = Signature{.sig = Bytes(64, std::byte{'b'})};
 
     ASSERT_EQ((NamedSignatures{{"key", a}, {"key", b}}), (NamedSignatures{{"key", b}, {"key", a}}));
 }
@@ -122,12 +128,34 @@ TEST(signatures, stringRoundTrip)
     using namespace nix::crypto;
 
     NamedSignatures sigs{
-        {"key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
-        {"key", Signature::fromEd25519(Bytes(64, std::byte{'b'}))},
-        {"other-key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
+        {"key", Signature{.sig = Bytes(64, std::byte{'a'})}},
+        {"key", Signature{.sig = Bytes(64, std::byte{'b'})}},
+        {"other-key", Signature{.sig = Bytes(64, std::byte{'a'})}},
     };
 
     ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
+}
+
+TEST(signatures, anyLengthRoundTrips)
+{
+    using namespace nix::crypto;
+
+    /* Not an Ed25519 signature, so perhaps for an algorithm this version
+       does not support. It can still be passed on. */
+    NamedSignatures sigs{{"key", Signature{.sig = Bytes(3, std::byte{'x'})}}};
+    ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
+    ASSERT_EQ(nlohmann::json(sigs).get<NamedSignatures>(), sigs);
+}
+
+TEST(signatures, wrongLengthDoesNotVerify)
+{
+    using namespace nix::crypto;
+
+    auto signer = SecretKey::generate(KeyType::Ed25519);
+    auto sig = signer->signDetached("hello world");
+    ASSERT_TRUE(signer->getPublicKey()->verifyDetached("hello world", sig));
+    sig.sig.push_back(std::byte{0});
+    ASSERT_FALSE(signer->getPublicKey()->verifyDetached("hello world", sig));
 }
 
 } // namespace nix
@@ -272,7 +300,7 @@ public:
     }
 };
 
-static const auto zeroSig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'\0'}));
+static const auto zeroSig = crypto::Signature{.sig = Bytes(64, std::byte{'\0'})};
 
 /* Just one, to pin down the format: key names on their own are covered
    above, and the property tests round-trip any of them through it. */

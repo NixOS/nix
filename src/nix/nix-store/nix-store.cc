@@ -1098,6 +1098,8 @@ static void opServe(Strings opFlags, Strings opArgs)
 
 static void opGenerateBinaryCacheKey(Strings opFlags, Strings opArgs)
 {
+    using namespace nix::crypto;
+
     for (auto & i : opFlags)
         throw UsageError("unknown flag '%1%'", i);
 
@@ -1109,7 +1111,7 @@ static void opGenerateBinaryCacheKey(Strings opFlags, Strings opArgs)
     std::string secretKeyFile = *i++;
     std::string publicKeyFile = *i++;
 
-    auto signer = crypto::SecretKey::generate();
+    auto signer = SecretKey::generate(KeyType::Ed25519);
 
     writeFile(publicKeyFile, named_public_key::render(keyName, *signer->getPublicKey()), 0666, FsSync::Yes);
     writeFile(secretKeyFile, named_secret_key::render(keyName, *signer), 0600, FsSync::Yes);

@@ -79,8 +79,8 @@ static ValidPathInfo makeFullKeyed(const Store & store, bool includeImpureInfo)
         info.registrationTime = 23423;
         info.ultimate = true;
         info.sigs = {
-            {"asdf", Signature::fromEd25519(Bytes(64, std::byte{'\0'}))},
-            {"qwer", Signature::fromEd25519(Bytes(64, std::byte{'\0'}))},
+            {"asdf", Signature{.sig = Bytes(64, std::byte{'\0'})}},
+            {"qwer", Signature{.sig = Bytes(64, std::byte{'\0'})}},
         };
     }
     return info;

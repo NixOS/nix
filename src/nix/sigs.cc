@@ -171,9 +171,11 @@ struct CmdKeyGenerateSecret : Command
 
     void run() override
     {
+        using namespace nix::crypto;
+
         logger->stop();
         key_name::validate(keyName);
-        writeFull(getStandardOutput(), named_secret_key::render(keyName, *crypto::SecretKey::generate()));
+        writeFull(getStandardOutput(), named_secret_key::render(keyName, *SecretKey::generate(KeyType::Ed25519)));
     }
 };
 
