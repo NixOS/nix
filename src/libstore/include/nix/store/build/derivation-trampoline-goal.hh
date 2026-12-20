@@ -111,13 +111,6 @@ struct DerivationTrampolineGoal : public Goal
 
 private:
 
-    using LoadedDerivation = std::pair<StorePath, Derivation>;
-    Co<LoadedDerivation> loadDerivation();
-    Co<BuildResult> haveToLoadFromStore();
-    Co<BuildResult> haveDerivation(StorePath drvPath, Derivation drv);
-
-    BuildMode buildMode;
-
     /**
      * Shared between both constructors
      */
