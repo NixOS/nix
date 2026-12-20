@@ -145,10 +145,8 @@ static BuildError fixupBuilderFailureErrorMessage(
 
 DerivationBuildingGoal::DerivationBuildingGoal(
     const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode)
-    : Goal(worker, init())
+    : Goal(worker, init(std::move(drv), buildMode))
     , drvPath(drvPath)
-    , drv{std::move(drv)}
-    , buildMode(buildMode)
 {
     name = fmt("building derivation '%s'", worker.store.printStorePath(drvPath));
     trace("created");
@@ -430,7 +428,7 @@ static Goal::Co<void> runPostBuildHook(
     state->complete();
 }
 
-Goal::Co<BuildResult> DerivationBuildingGoal::init()
+Goal::Co<BuildResult> DerivationBuildingGoal::init(ref<const BasicDerivation> drv, BuildMode buildMode)
 {
     using namespace derivation_building_goal;
 
