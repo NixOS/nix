@@ -1,4 +1,3 @@
-#include "nix/util/crypto/public-key.hh"
 #include "nix/util/crypto/secret-key.hh"
 #include "nix/util/base-n.hh"
 
@@ -6,20 +5,20 @@
 
 namespace nix {
 
-TEST(local_keys, signAndVerify)
+TEST(secret_key, signAndVerify)
 {
-    auto sk = crypto::SecretKey::generate();
-    auto pk = sk.toPublicKey();
+    auto signer = crypto::SecretKey::generate();
+    auto pk = signer->getPublicKey();
 
-    auto sig = sk.signDetached("hello world");
-    auto sig2 = sk.signDetached("hello world");
+    auto sig = signer->signDetached("hello world");
+    auto sig2 = signer->signDetached("hello world");
     ASSERT_EQ(sig, sig2); // checks idempotence of signing
 
-    ASSERT_TRUE(pk.verifyDetached("hello world", sig));
-    ASSERT_FALSE(pk.verifyDetached("goodbye world", sig));
+    ASSERT_TRUE(pk->verifyDetached("hello world", sig));
+    ASSERT_FALSE(pk->verifyDetached("goodbye world", sig));
 }
 
-TEST(local_keys, rfc8032TestVector)
+TEST(secret_key, rfc8032TestVector)
 {
     // Test vector from RFC-8032, section 7.1.
     auto seed = base16::decode(
@@ -40,14 +39,14 @@ TEST(local_keys, rfc8032TestVector)
         "3dca179c138ac17ad9bef1177331a704");
 
     // libsodium's 64-byte secret key format is: seed (32) || public key (32).
-    auto sk = crypto::SecretKey::fromRaw(seed + pubKeyBytes);
-    auto sig = sk.signDetached(message);
+    auto signer = crypto::SecretKey::make(seed + pubKeyBytes);
+    auto sig = signer->signDetached(message);
 
     ASSERT_EQ(sig.sig, expectedSig);
 
-    auto pk = sk.toPublicKey();
-    ASSERT_EQ(pk.key, pubKeyBytes);
-    ASSERT_TRUE(pk.verifyDetached(message, sig));
+    auto pk = signer->getPublicKey();
+    ASSERT_EQ(pk->rawPublicKey(), pubKeyBytes);
+    ASSERT_TRUE(pk->verifyDetached(message, sig));
 }
 
 } // namespace nix

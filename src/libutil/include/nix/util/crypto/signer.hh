@@ -2,7 +2,6 @@
 
 #include "nix/util/types.hh"
 #include "nix/util/crypto/public-key.hh"
-#include "nix/util/crypto/secret-key.hh"
 
 namespace nix::crypto {
 
@@ -38,26 +37,7 @@ public:
     /**
      * View the public key associated with this `Signer`.
      */
-    virtual const PublicKey & getPublicKey() = 0;
-};
-
-/**
- * Local signer
- *
- * The private key is held in this machine's RAM
- */
-struct LocalSigner : Signer
-{
-    LocalSigner(SecretKey && privateKey);
-
-    Signature signDetached(std::string_view s) const override;
-
-    const PublicKey & getPublicKey() override;
-
-private:
-
-    SecretKey privateKey;
-    PublicKey publicKey;
+    virtual ref<const PublicKey> getPublicKey() const = 0;
 };
 
 } // namespace nix::crypto
