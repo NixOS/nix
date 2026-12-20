@@ -1,6 +1,7 @@
 #pragma once
 ///@file
 
+#include "nix/util/bytes.hh"
 #include "nix/util/json-impls.hh"
 
 #include <string>
@@ -17,13 +18,13 @@ struct Signature
     /**
      * The raw signature bytes.
      */
-    std::string sig;
+    Bytes sig;
 
     /**
      * @param sig the raw bytes of an Ed25519 signature. Not checked:
      * a malformed signature just fails to verify.
      */
-    static Signature fromEd25519(std::string sig)
+    static Signature fromEd25519(Bytes sig)
     {
         return Signature(std::move(sig));
     }
@@ -32,7 +33,7 @@ struct Signature
 
 private:
 
-    explicit Signature(std::string sig)
+    explicit Signature(Bytes sig)
         : sig(std::move(sig))
     {
     }

@@ -25,7 +25,7 @@ UnkeyedRealisation unkeyedWithSignature{
     .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
     .signatures =
         {
-            {"asdf", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+            {"asdf", crypto::Signature::fromEd25519(Bytes(64, std::byte{'\0'}))},
         },
 };
 

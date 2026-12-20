@@ -39,13 +39,13 @@ TEST(secret_key, rfc8032TestVector)
         "3dca179c138ac17ad9bef1177331a704");
 
     // libsodium's 64-byte secret key format is: seed (32) || public key (32).
-    auto signer = crypto::SecretKey::make(seed + pubKeyBytes);
+    auto signer = crypto::SecretKey::make(as_bytes(seed + pubKeyBytes));
     auto sig = signer->signDetached(message);
 
-    ASSERT_EQ(sig.sig, expectedSig);
+    ASSERT_EQ(sig.sig, to_owned(as_bytes(expectedSig)));
 
     auto pk = signer->getPublicKey();
-    ASSERT_EQ(pk->rawPublicKey(), pubKeyBytes);
+    ASSERT_EQ(pk->rawPublicKey(), to_owned(as_bytes(pubKeyBytes)));
     ASSERT_TRUE(pk->verifyDetached(message, sig));
 }
 

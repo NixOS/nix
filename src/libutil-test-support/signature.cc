@@ -8,7 +8,7 @@ namespace rc {
 Gen<nix::crypto::Signature> Arbitrary<nix::crypto::Signature>::arbitrary()
 {
     return gen::map(gen::nonEmpty(gen::arbitrary<std::string>()), [](std::string s) {
-        return nix::crypto::Signature::fromEd25519(std::move(s));
+        return nix::crypto::Signature::fromEd25519(nix::to_owned(nix::as_bytes(s)));
     });
 }
 

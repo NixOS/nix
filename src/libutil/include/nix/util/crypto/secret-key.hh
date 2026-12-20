@@ -23,7 +23,7 @@ public:
     /**
      * The raw secret key bytes, suitable for `make`.
      */
-    virtual std::string rawSecretKey() const = 0;
+    virtual Bytes rawSecretKey() const = 0;
 
     /**
      * A signer whose secret key is held in this machine's RAM.
@@ -31,7 +31,7 @@ public:
      * @param secretKey the raw secret key bytes: the 32-byte Ed25519 seed
      * followed by the 32-byte public key.
      */
-    static std::unique_ptr<SecretKey> make(std::string secretKey);
+    static std::unique_ptr<SecretKey> make(BytesView secretKey);
 
     /**
      * Generate a new Ed25519 secret key, held in this machine's RAM.

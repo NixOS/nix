@@ -84,15 +84,15 @@ static std::pair<KeyName, std::string> parseColonBase64(std::string_view s, std:
  * @param data The raw data to be Base64-encoded.
  * @return A string in the format `<name>:<base64-data>`.
  */
-static std::string serializeColonBase64(std::string_view name, std::string_view data)
+static std::string serializeColonBase64(std::string_view name, BytesView data)
 {
-    return concatStrings(name, ":", base64::encode(std::as_bytes(std::span(data.data(), data.size()))));
+    return concatStrings(name, ":", base64::encode(data));
 }
 
 std::pair<KeyName, crypto::Signature> named_signature::parse(std::string_view s)
 {
     auto [keyName, sig] = parseColonBase64(s, "signature");
-    return {std::move(keyName), crypto::Signature::fromEd25519(std::move(sig))};
+    return {std::move(keyName), crypto::Signature::fromEd25519(to_owned(as_bytes(sig)))};
 }
 
 std::string named_signature::render(const KeyName & keyName, const crypto::Signature & sig)
@@ -175,11 +175,11 @@ bool verifyDetached(
  * messages to avoid leaking private keys.
  */
 template<bool sensitiveValue, typename F>
-static auto parseNamedKey(std::string_view s, F fromRaw) -> std::pair<KeyName, std::invoke_result_t<F, std::string>>
+static auto parseNamedKey(std::string_view s, F fromRaw) -> std::pair<KeyName, std::invoke_result_t<F, BytesView>>
 {
     auto [name, key] = parseColonBase64(s, "key");
     try {
-        return {name, fromRaw(std::move(key))};
+        return {name, fromRaw(as_bytes(key))};
     } catch (Error & e) {
         std::string extra;
         if constexpr (!sensitiveValue)

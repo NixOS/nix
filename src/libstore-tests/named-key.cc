@@ -49,7 +49,7 @@ TEST(key_name, unicode)
 TEST(key_name, unicodeRoundTrip)
 {
     auto keyName = "🔑-1";
-    auto sig = crypto::Signature::fromEd25519(std::string(64, 'a'));
+    auto sig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
 
     auto [parsedName, parsedSig] = named_signature::parse(named_signature::render(keyName, sig));
     ASSERT_EQ(parsedName, keyName);
@@ -92,8 +92,8 @@ TEST(signatures, insertDeduplicates)
 {
     using namespace nix::crypto;
 
-    auto a = Signature::fromEd25519(std::string(64, 'a'));
-    auto b = Signature::fromEd25519(std::string(64, 'b'));
+    auto a = Signature::fromEd25519(Bytes(64, std::byte{'a'}));
+    auto b = Signature::fromEd25519(Bytes(64, std::byte{'b'}));
 
     NamedSignatures sigs;
     ASSERT_TRUE(sigs.insert("key", a));
@@ -111,8 +111,8 @@ TEST(signatures, equalityIgnoresInsertionOrder)
 {
     using namespace nix::crypto;
 
-    auto a = Signature::fromEd25519(std::string(64, 'a'));
-    auto b = Signature::fromEd25519(std::string(64, 'b'));
+    auto a = Signature::fromEd25519(Bytes(64, std::byte{'a'}));
+    auto b = Signature::fromEd25519(Bytes(64, std::byte{'b'}));
 
     ASSERT_EQ((NamedSignatures{{"key", a}, {"key", b}}), (NamedSignatures{{"key", b}, {"key", a}}));
 }
@@ -122,9 +122,9 @@ TEST(signatures, stringRoundTrip)
     using namespace nix::crypto;
 
     NamedSignatures sigs{
-        {"key", Signature::fromEd25519(std::string(64, 'a'))},
-        {"key", Signature::fromEd25519(std::string(64, 'b'))},
-        {"other-key", Signature::fromEd25519(std::string(64, 'a'))},
+        {"key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
+        {"key", Signature::fromEd25519(Bytes(64, std::byte{'b'}))},
+        {"other-key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
     };
 
     ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
@@ -272,7 +272,7 @@ public:
     }
 };
 
-static const auto zeroSig = crypto::Signature::fromEd25519(std::string(64, '\0'));
+static const auto zeroSig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'\0'}));
 
 /* Just one, to pin down the format: key names on their own are covered
    above, and the property tests round-trip any of them through it. */

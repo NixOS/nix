@@ -72,8 +72,8 @@ static NarInfo makeNarInfo(const Store & store, bool includeImpureInfo)
         info.registrationTime = 23423;
         info.ultimate = true;
         info.sigs = {
-            {"asdf", Signature::fromEd25519(std::string(64, '\0'))},
-            {"qwer", Signature::fromEd25519(std::string(64, '\0'))},
+            {"asdf", Signature::fromEd25519(Bytes(64, std::byte{'\0'}))},
+            {"qwer", Signature::fromEd25519(Bytes(64, std::byte{'\0'}))},
         };
 
         info.url = "nar/1w1fff338fvdw53sqgamddn1b2xgds473pv6y13gizdbqjv4i5p3.nar.xz";
