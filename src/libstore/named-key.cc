@@ -24,14 +24,29 @@ namespace nix {
 static std::pair<KeyName, std::string> parseColonBase64(std::string_view s, std::string_view typeName)
 {
     auto name = splitPrefixTo(s, ':');
-    if (!name || name->empty())
-        throw FormatError("%s is corrupt", Uncolored(typeName));
+    if (!name)
+        throw FormatError("%s is missing a key name (expected `<key-name>:<Base64>`)", Uncolored(typeName));
+    if (name->empty())
+        throw FormatError("%s has an empty key name", Uncolored(typeName));
+    KeyName keyName{*name};
 
-    auto data = base64::decode(s);
-    if (s.empty() || data.empty())
-        throw FormatError("%s is corrupt", Uncolored(typeName));
+    if (s.empty())
+        throw FormatError("%s with key name '%s' has no base64-encoded data after the ':'", Uncolored(typeName), *name);
 
-    return {KeyName{*name}, std::move(data)};
+    std::string data;
+    try {
+        data = base64::decode(s);
+    } catch (Error & e) {
+        e.addTrace({}, "while decoding the Base64 part of %s with key name '%s'", Uncolored(typeName), *name);
+        throw;
+    }
+    if (data.empty())
+        throw FormatError(
+            "%s with key name '%s' has data after the ':' that, once base64 decoded, is empty",
+            Uncolored(typeName),
+            *name);
+
+    return {std::move(keyName), std::move(data)};
 }
 
 /**
@@ -127,10 +142,8 @@ bool verifyDetached(
 template<bool sensitiveValue, typename F>
 static auto parseNamedKey(std::string_view s, F fromRaw) -> std::pair<KeyName, std::invoke_result_t<F, std::string>>
 {
-    KeyName name;
+    auto [name, key] = parseColonBase64(s, "key");
     try {
-        auto [parsedName, key] = parseColonBase64(s, "key");
-        name = std::move(parsedName);
         return {name, fromRaw(std::move(key))};
     } catch (Error & e) {
         std::string extra;
