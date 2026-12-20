@@ -43,6 +43,7 @@ sources = files(
   'derived-path.cc',
   'https-store.cc',
   'libstore-network.cc',
+  'named-key.cc',
   'outputs-spec.cc',
   'path.cc',
   'test-main.cc',

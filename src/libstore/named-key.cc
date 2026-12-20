@@ -15,6 +15,27 @@
 namespace nix {
 
 /**
+ * Whether @p s is a valid key name; see `KeyName`.
+ */
+static bool isValidKeyName(std::string_view s) noexcept
+{
+    if (s.empty())
+        return false;
+    for (unsigned char c : s)
+        /* `:`, and space and the other ASCII control characters. */
+        if (c == ':' || c <= ' ' || c == 0x7f)
+            return false;
+    return true;
+}
+
+void key_name::validate(std::string_view s)
+{
+    if (!isValidKeyName(s))
+        throw FormatError(
+            "invalid key name '%s': it must be non-empty, without ':', spaces, or other control characters", s);
+}
+
+/**
  * Parse a colon-separated string where the second part is Base64-encoded.
  *
  * @param s The string to parse in the format `<name>:<base64-data>`.
@@ -28,6 +49,13 @@ static std::pair<KeyName, std::string> parseColonBase64(std::string_view s, std:
         throw FormatError("%s is missing a key name (expected `<key-name>:<Base64>`)", Uncolored(typeName));
     if (name->empty())
         throw FormatError("%s has an empty key name", Uncolored(typeName));
+
+    try {
+        key_name::validate(*name);
+    } catch (Error & e) {
+        e.addTrace({}, "while parsing the key name of %s", Uncolored(typeName));
+        throw;
+    }
     KeyName keyName{*name};
 
     if (s.empty())
@@ -236,6 +264,7 @@ nix::NamedSignatures adl_serializer<nix::NamedSignatures>::from_json(const json 
         } else {
             auto & obj = getObject(sig);
             auto keyName = getString(valueAt(obj, "keyName"));
+            key_name::validate(keyName);
             sigs.insert(std::move(keyName), valueAt(obj, "sig").get<crypto::Signature>());
         }
     }

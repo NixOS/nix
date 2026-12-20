@@ -16,8 +16,39 @@ namespace nix {
 
 /**
  * The name of a key, used to say which key produced a signature.
+ *
+ * Invariants:
+ *
+ * - It is non-empty.
+ *
+ * - It contains no `:`, because `<key-name>:<Base64>` is split at the
+ *   first `:`.
+ *
+ * - It contains no whitespace or other ASCII control characters,
+ *   because key names are stored in whitespace-separated lists (the
+ *   `sigs` database column, the key settings) and line-based files
+ *   (`.narinfo`), and are printed in messages.
+ *
+ * Other bytes, including non-ASCII ones, are allowed.
+ *
+ * @note These invariants are enforced at the byte, not character, level.
+ * Decoding is not necessary. Like our `Filename` type (and Linux filenames in
+ * general), key names are arbitrary byte strings subject to certain byte-level
+ * rules; any human-readability of key names as ASCII or UTF-8 is only
+ * "conventional" and not a formal criterion.
  */
 using KeyName = std::string;
+
+namespace key_name {
+
+/**
+ * Check that @p s is a valid key name; see `KeyName`.
+ *
+ * @throws FormatError if it is not.
+ */
+void validate(std::string_view s);
+
+} // namespace key_name
 
 namespace named_signature {
 

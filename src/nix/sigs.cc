@@ -172,6 +172,7 @@ struct CmdKeyGenerateSecret : Command
     void run() override
     {
         logger->stop();
+        key_name::validate(keyName);
         writeFull(getStandardOutput(), named_secret_key::render(keyName, *crypto::SecretKey::generate()));
     }
 };

@@ -1105,6 +1105,7 @@ static void opGenerateBinaryCacheKey(Strings opFlags, Strings opArgs)
         throw UsageError("three arguments expected");
     auto i = opArgs.begin();
     std::string keyName = *i++;
+    key_name::validate(keyName);
     std::string secretKeyFile = *i++;
     std::string publicKeyFile = *i++;
 
