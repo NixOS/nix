@@ -2,7 +2,7 @@
 #include <nlohmann/json.hpp>
 
 #include "nix/store/build/worker.hh"
-#include "nix/store/build/derived-build-trace-entry-goal.hh"
+#include "nix/store/build/goals.hh"
 #include "nix/store/derivations.hh"
 #include "nix/store/derivation/resolution.hh"
 #include "nix/store/derivation/full-inputs.hh"
@@ -247,7 +247,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutput)
 
     // Create a derivation goal for the CA derivation output
     // The worker should substitute the output rather than building
-    auto goal = worker.makeDerivationGoal(drvPath, make_ref<Derivation>(drv), "out", bmNormal, true);
+    auto goal = worker.makeOutputRealisationGoal({makeConstantStorePathRef(drvPath), "out"}, bmNormal);
 
     // Run the worker
     Goals goals;
@@ -417,7 +417,7 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
 
     // Create a derivation goal for the root derivation output
     // The worker should substitute the output rather than building
-    auto goal = worker.makeDerivationGoal(rootDrvPath, make_ref<Derivation>(rootDrv), "out", bmNormal, false);
+    auto goal = worker.makeOutputRealisationGoal({makeConstantStorePathRef(rootDrvPath), "out"}, bmNormal);
 
     // Run the worker
     Goals goals;
@@ -507,14 +507,19 @@ TEST_F(WorkerSubstitutionTest, buildTraceRespectsAllowSubstitutes)
         std::list<ref<Store>> substituters{substituter};
         worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
 
-        auto goal = worker.makeDerivedBuildTraceEntryGoal({makeConstantStorePathRef(drvPath), "out"}, bmNormal);
+        auto goal = worker.makeOutputResolutionGoal({makeConstantStorePathRef(drvPath), "out"});
 
         Goals goals;
         goals.push_back(goal);
         worker.run(goals);
 
-        /* A failure may be thrown by the goal rather than returned. */
-        auto result = goal->result ? goal->result->buildResult : BuildResult{.inner = *goal->getFailure()};
+        /* A failure may be thrown by the goal rather than returned, and
+           if finding it out did not need a build, there is no build
+           result either. */
+        auto result = goal->getFailure() ? BuildResult{.inner = *goal->getFailure()}
+                      : goal->result->built
+                          ? *goal->result->built
+                          : BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
         return std::pair{std::move(result), dummyStore->queryRealisation({drvPath, "out"})};
     };
 

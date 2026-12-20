@@ -1,4 +1,8 @@
-#include "nix/store/build/derivation-building-goal.hh"
+#include "nix/store/build/goals.hh"
+#include "nix/store/build/build-log.hh"
+#include "nix/store/build/derivation-building-misc.hh"
+#include "nix/store/derivation/options.hh"
+#include "nix/store/pathlocks.hh"
 #include "nix/store/build/derivation-env-desugar.hh"
 #include "nix/store/restricted-store.hh"
 #include "nix/store/daemon.hh"
@@ -40,6 +44,10 @@
 
 namespace nix {
 
+struct ExternalBuilder;
+
+typedef enum { rpAccept, rpDecline, rpPostpone } HookReply;
+
 namespace {
 
 struct LocalBuildCapability
@@ -58,13 +66,6 @@ using LocalBuildOutcome = std::variant<Outcome, NeedsSlot>;
 } // namespace
 
 namespace derivation_building_goal {
-
-/**
- * Obtain the inputs of the derivation, returning how many could not be
- * obtained.
- */
-static asio::awaitable<size_t>
-realiseInputs(GoalContext & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
 
 static asio::awaitable<Outcome> tryToBuild(
     GoalContext & goal,
@@ -578,42 +579,16 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
 
 namespace derivation_building_goal {
 
-static asio::awaitable<size_t>
-realiseInputs(GoalContext & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
+/**
+ * The precondition of building: every input is present in the store.
+ * Obtaining missing ones (copying them from the eval store, realising
+ * the outputs they came from, or substituting them) is for whoever
+ * builds to do first.
+ */
+static void assertInputsPresent(Worker & worker, const BasicDerivation & drv)
 {
-    auto & worker = goal.worker;
-
-    Goals waitees;
-
-    /* Copy the input sources from the eval store to the build
-       store.
-
-       Note that some inputs might not be in the eval store because they
-       are (resolved) derivation outputs in a resolved derivation. */
-    if (&worker.evalStore != &worker.store) {
-        RealisedPath::Set inputSrcs;
-        for (auto & i : drv->inputs)
-            if (worker.evalStore.isValidPath(i))
-                inputSrcs.insert(i);
-        copyClosure(worker.evalStore, worker.store, inputSrcs);
-    }
-
-    for (auto & i : drv->inputs) {
-        if (worker.store.isValidPath(i))
-            continue;
-        if (!worker.settings.useSubstitutes)
-            throw Error(
-                "dependency '%s' of '%s' does not exist, and substitution is disabled",
-                worker.store.printStorePath(i),
-                worker.store.printStorePath(drvPath));
-        waitees.push_back(worker.makeStoreObjectSubstitutionGoal(i));
-    }
-
-    auto nrFailed = co_await goal.await(std::move(waitees));
-
-    goal.trace("all inputs realised");
-
-    co_return nrFailed;
+    for (auto & i : drv.inputs)
+        assert(worker.store.isValidPath(i));
 }
 
 /* At least one of the output paths could not be
@@ -628,11 +603,7 @@ static asio::awaitable<Outcome> tryToBuild(
 {
     auto & worker = goal.worker;
 
-    auto nrFailed = co_await realiseInputs(goal, drvPath, drv);
-
-    if (nrFailed != 0) {
-        co_return dependenciesFailed(worker.store, drvPath, *drv, nrFailed);
-    }
+    assertInputsPresent(worker, *drv);
 
     /* Gather information necessary for computing the closure and/or
        running the build hook. */
