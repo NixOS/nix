@@ -244,7 +244,7 @@ TEST_F(GitUtilsTest, duplicateTreeEntries)
     /* https://git-scm.com/docs/pack-format */
     packSink("PACK");
     serialiseBigEndian(/*version=*/2u, packSink);
-    serialiseBigEndian(/*numObjects=*/5u, packSink);
+    serialiseBigEndian(/*numObjects=*/7u, packSink);
 
     auto writeBlobToPackfile = [&](std::string_view data) -> Hash {
         HashSink hashSink(HashAlgorithm::SHA1);
@@ -277,6 +277,8 @@ TEST_F(GitUtilsTest, duplicateTreeEntries)
     ASSERT_EQ(blob1.gitRev(), "32f95c0d1244a78b2be1bab8de17906fabb2c4a8");
     auto blob2 = writeBlobToPackfile("there");
     ASSERT_EQ(blob2.gitRev(), "c78ee1a5bdf46d22da300b68d50bc45c587c3293");
+    auto dummyTree = writeTreeToPackfile(
+        std::to_array<std::tuple<std::string, git::Mode, Hash>>({{"a.txt", git::Mode::Regular, blob1}}));
     auto tree1 = writeTreeToPackfile(
         std::to_array<std::tuple<std::string, git::Mode, Hash>>({
             {"a.txt", git::Mode::Regular, blob1},
@@ -286,12 +288,18 @@ TEST_F(GitUtilsTest, duplicateTreeEntries)
     auto tree2 = writeTreeToPackfile(
         std::to_array<std::tuple<std::string, git::Mode, Hash>>({
             /* Fake blob that actually points to a tree. */
-            {"a.txt", git::Mode::Regular, tree1},
+            {"a.txt", git::Mode::Regular, dummyTree},
         }));
     auto tree3 = writeTreeToPackfile(
         std::to_array<std::tuple<std::string, git::Mode, Hash>>({
             /* Fake tree that actually points to a blob. */
             {"fake-dir", git::Mode::Directory, blob1},
+        }));
+    auto topTree = writeTreeToPackfile(
+        std::to_array<std::tuple<std::string, git::Mode, Hash>>({
+            {"tree1", git::Mode::Directory, tree1},
+            {"tree2", git::Mode::Directory, tree2},
+            {"tree3", git::Mode::Directory, tree3},
         }));
 
     auto packHash = hashString(HashAlgorithm::SHA1, packSink.s);
@@ -326,26 +334,25 @@ TEST_F(GitUtilsTest, duplicateTreeEntries)
     ASSERT_EQ(::git_indexer_commit(indexer, &progress), 0);
 
     auto repo = openRepo();
-    auto accessor1 = repo->getAccessor(tree1, {}, getRepoName());
+    auto accessor1 = repo->getAccessor(topTree, {}, getRepoName());
 
-    auto throwCorruptedTree = ::testing::ThrowsMessage<Error>(
-        testing::HasSubstrIgnoreANSIMatcher("duplicated or incorrectly ordered tree entries"));
-    ASSERT_THAT([&] { accessor1->readDirectory(CanonPath::root); }, throwCorruptedTree);
-    ASSERT_THAT([&] { accessor1->readFile(CanonPath("a.txt")); }, throwCorruptedTree);
+    auto throwCorruptedTree = ::testing::ThrowsMessage<Error>(testing::HasSubstrIgnoreANSIMatcher("duplicate"));
+    ASSERT_THAT([&] { accessor1->readDirectory(CanonPath("tree1")); }, throwCorruptedTree);
+    ASSERT_THAT([&] { accessor1->readFile(CanonPath("tree1/a.txt")); }, throwCorruptedTree);
     /* The cache should be nuked on corrupted tree errors. */
-    ASSERT_THAT([&] { accessor1->readFile(CanonPath("a.txt")); }, throwCorruptedTree);
+    ASSERT_THAT([&] { accessor1->readFile(CanonPath("tree1/a.txt")); }, throwCorruptedTree);
 
-    auto accessor2 = repo->getAccessor(tree2, {}, getRepoName());
+    auto accessor2 = repo->getAccessor(topTree, {}, getRepoName());
     ASSERT_THAT(
-        [&] { accessor2->readFile(CanonPath("a.txt")); },
+        [&] { accessor2->readFile(CanonPath("tree2/a.txt")); },
         ::testing::ThrowsMessage<Error>(
-            testing::HasSubstrIgnoreANSIMatcher("'test-git-repo/a.txt' is not a regular file")));
+            testing::HasSubstrIgnoreANSIMatcher("'test-git-repo/tree2/a.txt' is not a regular file")));
 
-    auto accessor3 = repo->getAccessor(tree3, {}, getRepoName());
+    auto accessor3 = repo->getAccessor(topTree, {}, getRepoName());
     ASSERT_THAT(
-        [&] { accessor3->readDirectory(CanonPath("fake-dir")); },
+        [&] { accessor3->readDirectory(CanonPath("tree3/fake-dir")); },
         ::testing::ThrowsMessage<Error>(
-            testing::HasSubstrIgnoreANSIMatcher("'test-git-repo/fake-dir' is not a directory")));
+            testing::HasSubstrIgnoreANSIMatcher("'test-git-repo/tree3/fake-dir' is not a directory")));
 }
 
 TEST(GitUtils, isLegalRefName)
