@@ -62,8 +62,7 @@ asio::awaitable<BuildResult> realiseDerivationOutput(
     OutputName wantedOutput,
     BuildMode buildMode,
     bool storeDerivation,
-    std::map<StorePath, SingleDerivedPath::Built> inputOrigins,
-    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds)
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
 {
     using namespace derivation_goal;
 
@@ -71,17 +70,11 @@ asio::awaitable<BuildResult> realiseDerivationOutput(
 
     /* Finish with the given outcome. `statsFrom` is the result whose
        statistics of the build (e.g. its start time and CPU time) to
-       keep, if any. */
+       keep, if any. Builds are counted by `buildBasicDerivation`, which
+       does them. */
     auto success = [&](BuildResult::Success::Status status,
                        UnkeyedRealisation builtOutput,
                        BuildResult statsFrom = {}) -> BuildResult {
-        mcExpectedBuilds.reset();
-
-        if (status == BuildResult::Success::Built)
-            worker.doneBuilds++;
-
-        worker.updateProgress();
-
         auto res = std::move(statsFrom);
         res.inner = BuildResult::Success{
             .status = status,
@@ -90,18 +83,10 @@ asio::awaitable<BuildResult> realiseDerivationOutput(
         return res;
     };
 
-    /* Account for having failed with `ex`, without finishing yet: for
-       when the failure is still to be returned, along with more of a
-       `BuildResult`. */
-    auto noteFailure = [&](const BuildError & ex) {
-        mcExpectedBuilds.reset();
-
-        worker.exitStatusFlags.updateFromStatus(ex.status);
-        if (ex.status != BuildResult::Failure::DependencyFailed)
-            worker.failedBuilds++;
-
-        worker.updateProgress();
-    };
+    /* Account for having failed with `ex` in the exit status, without
+       finishing yet: for when the failure is still to be returned, along
+       with more of a `BuildResult`. */
+    auto noteFailure = [&](const BuildError & ex) { worker.exitStatusFlags.updateFromStatus(ex.status); };
 
     /* Finish by failing with `ex`. */
     auto fail = [&](BuildError ex) {

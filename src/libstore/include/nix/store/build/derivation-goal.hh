@@ -42,9 +42,6 @@ using std::map;
  * its input store paths came from (see
  * `DerivationResolutionResult::inputOrigins`), so that inputs which
  * cannot be substituted can be built instead.
- *
- * @param mcExpectedBuilds Counts this goal among the expected builds
- * until it finishes.
  */
 asio::awaitable<BuildResult> realiseDerivationOutput(
     GoalContext & goal,
@@ -53,7 +50,6 @@ asio::awaitable<BuildResult> realiseDerivationOutput(
     OutputName wantedOutput,
     BuildMode buildMode,
     bool storeDerivation,
-    std::map<StorePath, SingleDerivedPath::Built> inputOrigins,
-    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds);
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins);
 
 } // namespace nix

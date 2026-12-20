@@ -415,8 +415,12 @@ static asio::awaitable<void> runPostBuildHook(
     state->complete();
 }
 
-asio::awaitable<BuildResult>
-buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDerivation> drv, BuildMode buildMode)
+asio::awaitable<BuildResult> buildBasicDerivation(
+    GoalContext & goal,
+    StorePath drvPath,
+    ref<const BasicDerivation> drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds)
 {
     using namespace derivation_building_goal;
 
@@ -432,6 +436,7 @@ buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDeriv
     auto result = co_await tryToBuild(goal, drvPath, drv, buildMode, mcRunningBuilds, timings);
 
     mcRunningBuilds.reset();
+    mcExpectedBuilds.reset();
 
     std::visit(
         overloaded{

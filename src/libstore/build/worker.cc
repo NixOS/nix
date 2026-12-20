@@ -162,20 +162,8 @@ std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationGoal(
         [&](GoalImpl<BuildResult> & goal) {
             goal.name = fmt("getting output '%s' from derivation '%s'", wantedOutput, store.printStorePath(drvPath));
             goal.trace("created");
-
-            /* Counted from now on, rather than from when the goal starts. */
-            auto mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(expectedBuilds);
-            updateProgress();
-
             return realiseDerivationOutput(
-                goal,
-                drvPath,
-                std::move(drv),
-                wantedOutput,
-                buildMode,
-                storeDerivation,
-                std::move(inputOrigins),
-                std::move(mcExpectedBuilds));
+                goal, drvPath, std::move(drv), wantedOutput, buildMode, storeDerivation, std::move(inputOrigins));
         });
 }
 
@@ -206,7 +194,11 @@ Worker::makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDer
                garbage-collected. (See isActiveTempFile() in gc.cc.) */
             store.addTempRoot(drvPath);
 
-            return buildBasicDerivation(goal, drvPath, std::move(drv), buildMode);
+            /* Counted from now on, rather than from when the goal starts. */
+            auto mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(expectedBuilds);
+            updateProgress();
+
+            return buildBasicDerivation(goal, drvPath, std::move(drv), buildMode, std::move(mcExpectedBuilds));
         });
 }
 

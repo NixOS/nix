@@ -35,8 +35,15 @@ typedef enum { rpAccept, rpDecline, rpPostpone } HookReply;
  *
  * @param drv The derivation to build, with the outputs of its input
  * derivations already added to its input sources.
+ *
+ * @param mcExpectedBuilds Counts this build among the expected builds
+ * until it finishes.
  */
-asio::awaitable<BuildResult>
-buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDerivation> drv, BuildMode buildMode);
+asio::awaitable<BuildResult> buildBasicDerivation(
+    GoalContext & goal,
+    StorePath drvPath,
+    ref<const BasicDerivation> drv,
+    BuildMode buildMode,
+    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds);
 
 } // namespace nix
