@@ -54,3 +54,12 @@ clearStore
 nix build --accept-flake-config
 diff -q post-hook-ran previous-post-hook-run || \
     fail "Both post hook runs should report the same filename"
+
+# `:load-flake` in the repl applies `nixConfig` like `nix repl .` does.
+rm -f post-hook-ran
+clearStore
+nix repl --accept-flake-config <<< "
+:lf .
+:b packages.$system.default
+"
+test -f post-hook-ran || fail "The post hook should have run after ':load-flake'"

@@ -759,6 +759,7 @@ void NixRepl::loadFlake(const std::string & flakeRefS)
             flake::LockFlags{
                 .updateLockFile = false,
                 .useRegistries = !isPureEval,
+                .applyNixConfig = true,
                 .allowUnlocked = !isPureEval,
             }),
         v);
