@@ -36,13 +36,13 @@ BinaryCacheStore::BinaryCacheStore(Config & config)
     : config{config}
 {
     if (auto & skf = config.secretKeyFile.get())
-        signers.push_back(std::make_unique<LocalSigner>(SecretKey{readFile(*skf)}));
+        signers.push_back(std::make_unique<crypto::LocalSigner>(crypto::SecretKey{readFile(*skf)}));
 
     if (config.secretKeyFiles != "") {
         std::stringstream ss(config.secretKeyFiles);
         std::string keyPath;
         while (std::getline(ss, keyPath, ',')) {
-            signers.push_back(std::make_unique<LocalSigner>(SecretKey{readFile(keyPath)}));
+            signers.push_back(std::make_unique<crypto::LocalSigner>(crypto::SecretKey{readFile(keyPath)}));
         }
     }
 
@@ -706,7 +706,7 @@ std::shared_ptr<SourceAccessor> BinaryCacheStore::getFSAccessor(const StorePath 
     return getRemoteFSAccessor(requireValidPath)->accessObject(storePath);
 }
 
-void BinaryCacheStore::addSignatures(const StorePath & storePath, const std::set<Signature> & sigs)
+void BinaryCacheStore::addSignatures(const StorePath & storePath, const std::set<crypto::Signature> & sigs)
 {
     /* Note: this is inherently racy since there is no locking on
        binary caches. In particular, with S3 this unreliable, even

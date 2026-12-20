@@ -1,12 +1,13 @@
 #pragma once
 
 #include "nix/util/types.hh"
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/public-key.hh"
+#include "nix/util/crypto/secret-key.hh"
 
 #include <map>
 #include <optional>
 
-namespace nix {
+namespace nix::crypto {
 
 /**
  * An abstract signer
@@ -64,4 +65,4 @@ private:
     PublicKey publicKey;
 };
 
-} // namespace nix
+} // namespace nix::crypto

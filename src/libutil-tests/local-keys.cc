@@ -1,4 +1,5 @@
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/public-key.hh"
+#include "nix/util/crypto/secret-key.hh"
 #include "nix/util/base-n.hh"
 
 #include <gtest/gtest.h>
@@ -7,7 +8,7 @@ namespace nix {
 
 TEST(local_keys, signAndVerify)
 {
-    auto sk = SecretKey::generate("test-key-1");
+    auto sk = crypto::SecretKey::generate("test-key-1");
     auto pk = sk.toPublicKey();
 
     auto sig = sk.signDetached("hello world");
@@ -17,11 +18,11 @@ TEST(local_keys, signAndVerify)
     ASSERT_EQ(sig.keyName, "test-key-1");
     ASSERT_TRUE(pk.verifyDetached("hello world", sig));
 
-    auto sk2 = SecretKey(sk.to_string());
+    auto sk2 = crypto::SecretKey(sk.to_string());
     ASSERT_EQ(sk2.name, sk.name);
     ASSERT_EQ(sk2.key, sk.key);
 
-    auto pk2 = PublicKey(pk.to_string());
+    auto pk2 = crypto::PublicKey(pk.to_string());
     ASSERT_EQ(pk2.name, pk.name);
     ASSERT_EQ(pk2.key, pk.key);
 }
@@ -50,7 +51,7 @@ TEST(local_keys, rfc8032TestVector)
     auto skBytes = seed + pubKeyBytes;
     auto skString = "test:" + base64::encode(std::as_bytes(std::span<const char>{skBytes.data(), skBytes.size()}));
 
-    auto sk = SecretKey(skString);
+    auto sk = crypto::SecretKey(skString);
     auto sig = sk.signDetached(message);
 
     ASSERT_EQ(sig.keyName, "test");

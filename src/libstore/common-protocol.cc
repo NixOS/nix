@@ -6,7 +6,7 @@
 #include "nix/store/common-protocol-impl.hh"
 #include "nix/store/derivations.hh"
 #include "nix/store/store-dir-config.hh"
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/public-key.hh"
 
 #include <nlohmann/json.hpp>
 
@@ -74,13 +74,14 @@ void CommonProto::Serialise<std::optional<ContentAddress>>::write(
     conn.to << (caOpt ? renderContentAddress(*caOpt) : "");
 }
 
-Signature CommonProto::Serialise<Signature>::read(const StoreDirConfig & store, CommonProto::ReadConn conn)
+crypto::Signature
+CommonProto::Serialise<crypto::Signature>::read(const StoreDirConfig & store, CommonProto::ReadConn conn)
 {
-    return Signature::parse(readString(conn.from));
+    return crypto::Signature::parse(readString(conn.from));
 }
 
-void CommonProto::Serialise<Signature>::write(
-    const StoreDirConfig & store, CommonProto::WriteConn conn, const Signature & sig)
+void CommonProto::Serialise<crypto::Signature>::write(
+    const StoreDirConfig & store, CommonProto::WriteConn conn, const crypto::Signature & sig)
 {
     conn.to << sig.to_string();
 }

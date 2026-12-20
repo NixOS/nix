@@ -56,12 +56,12 @@ std::string ValidPathInfo::fingerprint(const StoreDirConfig & store) const
            + std::to_string(narSize) + ";" + concatStringsSep(",", store.printStorePathSet(references));
 }
 
-void ValidPathInfo::sign(const Store & store, const Signer & signer)
+void ValidPathInfo::sign(const Store & store, const crypto::Signer & signer)
 {
     sigs.insert(signer.signDetached(fingerprint(store)));
 }
 
-void ValidPathInfo::sign(const Store & store, const std::vector<std::unique_ptr<Signer>> & signers)
+void ValidPathInfo::sign(const Store & store, const std::vector<std::unique_ptr<crypto::Signer>> & signers)
 {
     auto fingerprint = this->fingerprint(store);
     for (auto & signer : signers) {
@@ -123,7 +123,7 @@ bool ValidPathInfo::isContentAddressed(const StoreDirConfig & store) const
     return res;
 }
 
-size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const PublicKeys & publicKeys) const
+size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const crypto::PublicKeys & publicKeys) const
 {
     if (isContentAddressed(store))
         return maxSigs;
@@ -136,7 +136,7 @@ size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const Public
 }
 
 bool ValidPathInfo::checkSignature(
-    const StoreDirConfig & store, const PublicKeys & publicKeys, const Signature & sig) const
+    const StoreDirConfig & store, const crypto::PublicKeys & publicKeys, const crypto::Signature & sig) const
 {
     return verifyDetached(fingerprint(store), sig, publicKeys);
 }

@@ -1,6 +1,6 @@
 #include "nix/store/build/worker.hh"
 #include "nix/util/logging.hh"
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/public-key.hh"
 #include "nix/util/source-accessor.hh"
 #include "nix/store/globals.hh"
 #include "nix/store/derived-path.hh"
@@ -1302,8 +1302,8 @@ void Store::signPathInfo(ValidPathInfo & info)
     auto secretKeyFiles = settings.secretKeyFiles;
 
     for (auto & secretKeyFile : secretKeyFiles.get()) {
-        SecretKey secretKey(readFile(secretKeyFile));
-        LocalSigner signer(std::move(secretKey));
+        crypto::SecretKey secretKey(readFile(secretKeyFile));
+        crypto::LocalSigner signer(std::move(secretKey));
         info.sign(*this, signer);
     }
 }
@@ -1315,8 +1315,8 @@ void Store::signRealisation(Realisation & realisation)
     auto secretKeyFiles = settings.secretKeyFiles;
 
     for (auto & secretKeyFile : secretKeyFiles.get()) {
-        SecretKey secretKey(readFile(secretKeyFile));
-        LocalSigner signer(std::move(secretKey));
+        crypto::SecretKey secretKey(readFile(secretKeyFile));
+        crypto::LocalSigner signer(std::move(secretKey));
         realisation.sign(realisation.id, signer);
     }
 }

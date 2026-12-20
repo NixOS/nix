@@ -1,10 +1,10 @@
 #pragma once
 ///@file
 
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/public-key.hh"
 
 namespace nix {
 
-PublicKeys getDefaultPublicKeys();
+crypto::PublicKeys getDefaultPublicKeys();
 
 }

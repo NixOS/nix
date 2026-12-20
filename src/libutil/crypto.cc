@@ -1,4 +1,4 @@
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/signer.hh"
 #include "nix/util/base-n.hh"
 #include "nix/util/json-utils.hh"
 #include "nix/util/split.hh"
@@ -10,7 +10,7 @@
 
 #include <ranges>
 
-namespace nix {
+namespace nix::crypto {
 
 /**
  * Parse a colon-separated string where the second part is Base64-encoded.
@@ -239,10 +239,27 @@ bool verifyDetached(std::string_view data, const Signature & sig, const PublicKe
     return key->second.verifyDetachedAnon(data, sig);
 }
 
-} // namespace nix
+void Signer::anchor() {}
+
+LocalSigner::LocalSigner(SecretKey && privateKey)
+    : privateKey(privateKey)
+    , publicKey(privateKey.toPublicKey())
+{
+}
+
+Signature LocalSigner::signDetached(std::string_view s) const
+{
+    return privateKey.signDetached(s);
+}
+
+const PublicKey & LocalSigner::getPublicKey()
+{
+    return publicKey;
+}
+} // namespace nix::crypto
 
 namespace nlohmann {
-void adl_serializer<nix::Signature>::to_json(json & j, const nix::Signature & s)
+void adl_serializer<nix::crypto::Signature>::to_json(json & j, const nix::crypto::Signature & s)
 {
     j = {
         {"keyName", s.keyName},
@@ -250,13 +267,13 @@ void adl_serializer<nix::Signature>::to_json(json & j, const nix::Signature & s)
     };
 }
 
-nix::Signature adl_serializer<nix::Signature>::from_json(const json & j)
+nix::crypto::Signature adl_serializer<nix::crypto::Signature>::from_json(const json & j)
 {
     using namespace nix;
     if (j.is_string())
-        return Signature::parse(getString(j));
+        return crypto::Signature::parse(getString(j));
     auto obj = getObject(j);
-    return Signature{
+    return crypto::Signature{
         .keyName = getString(valueAt(obj, "keyName")),
         .sig = base64::decode(getString(valueAt(obj, "sig"))),
     };

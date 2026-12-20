@@ -6,15 +6,15 @@
 
 namespace nix {
 
-PublicKeys getDefaultPublicKeys()
+crypto::PublicKeys getDefaultPublicKeys()
 {
-    PublicKeys publicKeys;
+    crypto::PublicKeys publicKeys;
 
     // FIXME: filter duplicates
 
     for (const auto & s : settings.trustedPublicKeys.get()) {
         try {
-            PublicKey key(s);
+            crypto::PublicKey key(s);
             publicKeys.emplace(key.name, key);
         } catch (Error & e) {
             auto name = s.substr(0, s.find(':'));
@@ -24,7 +24,7 @@ PublicKeys getDefaultPublicKeys()
 
     for (const auto & secretKeyFile : settings.secretKeyFiles.get()) {
         try {
-            SecretKey secretKey(readFile(secretKeyFile));
+            crypto::SecretKey secretKey(readFile(secretKeyFile));
             publicKeys.emplace(secretKey.name, secretKey.toPublicKey());
         } catch (SystemError & e) {
             /* Ignore unreadable key files. That's normal in a

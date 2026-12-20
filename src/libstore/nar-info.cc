@@ -84,7 +84,7 @@ NarInfo::NarInfo(const StoreDirConfig & store, const std::string & s, const std:
             if (value != "unknown-deriver")
                 deriver = StorePath(value);
         } else if (name == "Sig")
-            sigs.insert(Signature::parse(value));
+            sigs.insert(crypto::Signature::parse(value));
         else if (name == "CA") {
             if (ca)
                 throw corrupt("extra CA");

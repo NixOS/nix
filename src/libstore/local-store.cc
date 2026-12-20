@@ -690,7 +690,7 @@ void LocalStore::registerDrvOutputUnchecked(const Realisation & info)
                 auto combinedSignatures = oldR->signatures;
                 combinedSignatures.insert(info.signatures.begin(), info.signatures.end());
                 state->stmts->UpdateRealisedOutput.use()
-                    .apply(concatStringsSep(" ", Signature::toStrings(combinedSignatures)))
+                    .apply(concatStringsSep(" ", crypto::Signature::toStrings(combinedSignatures)))
                     .apply(info.id.drvPath.to_string())
                     .apply(info.id.outputName)
                     .exec();
@@ -709,7 +709,7 @@ void LocalStore::registerDrvOutputUnchecked(const Realisation & info)
                 .apply(info.id.drvPath.to_string())
                 .apply(info.id.outputName)
                 .apply(printStorePath(info.outPath))
-                .apply(concatStringsSep(" ", Signature::toStrings(info.signatures)))
+                .apply(concatStringsSep(" ", crypto::Signature::toStrings(info.signatures)))
                 .exec();
         }
     });
@@ -750,7 +750,7 @@ uint64_t LocalStore::addValidPath(State & state, const ValidPathInfo & info)
         .apply(info.deriver ? printStorePath(*info.deriver) : "", (bool) info.deriver)
         .apply(info.narSize, info.narSize != 0)
         .apply(info.ultimate ? 1 : 0, info.ultimate)
-        .apply(concatStringsSep(" ", Signature::toStrings(info.sigs)), !info.sigs.empty())
+        .apply(concatStringsSep(" ", crypto::Signature::toStrings(info.sigs)), !info.sigs.empty())
         .apply(renderContentAddress(info.ca), (bool) info.ca)
         .exec();
     uint64_t id = state.db.getLastInsertedRowId();
@@ -825,7 +825,7 @@ std::shared_ptr<const ValidPathInfo> LocalStore::queryPathInfoInternal(State & s
 
     s = (const char *) sqlite3_column_text(state.stmts->QueryPathInfo, 6);
     if (s)
-        info->sigs = Signature::parseMany(tokenizeString<StringSet>(s, " "));
+        info->sigs = crypto::Signature::parseMany(tokenizeString<StringSet>(s, " "));
 
     s = (const char *) sqlite3_column_text(state.stmts->QueryPathInfo, 7);
     if (s)
@@ -847,7 +847,7 @@ void LocalStore::updatePathInfo(State & state, const ValidPathInfo & info)
         .apply(info.narSize, info.narSize != 0)
         .apply(info.narHash.to_string(HashFormat::Base16, true))
         .apply(info.ultimate ? 1 : 0, info.ultimate)
-        .apply(concatStringsSep(" ", Signature::toStrings(info.sigs)), !info.sigs.empty())
+        .apply(concatStringsSep(" ", crypto::Signature::toStrings(info.sigs)), !info.sigs.empty())
         .apply(renderContentAddress(info.ca), (bool) info.ca)
         .apply(printStorePath(info.path))
         .exec();
@@ -1063,11 +1063,11 @@ void LocalStore::invalidatePath(State & state, const StorePath & path)
     invalidatePathInfoCacheFor(path);
 }
 
-const PublicKeys & LocalStore::getPublicKeys()
+const crypto::PublicKeys & LocalStore::getPublicKeys()
 {
     auto state(_state->lock());
     if (!state->publicKeys)
-        state->publicKeys = std::make_unique<PublicKeys>(getDefaultPublicKeys());
+        state->publicKeys = std::make_unique<crypto::PublicKeys>(getDefaultPublicKeys());
     return *state->publicKeys;
 }
 
@@ -1689,7 +1689,7 @@ void LocalStore::vacuumDB()
     _state->lock()->db.exec("vacuum");
 }
 
-void LocalStore::addSignatures(const StorePath & storePath, const std::set<Signature> & sigs)
+void LocalStore::addSignatures(const StorePath & storePath, const std::set<crypto::Signature> & sigs)
 {
     retrySQLite<void>([&]() {
         auto state(_state->lock());
@@ -1726,7 +1726,7 @@ LocalStore::queryRealisationCore_(LocalStore::State & state, const DrvOutput & i
         {realisationDbId,
          UnkeyedRealisation{
              .outPath = outputPath,
-             .signatures = Signature::parseMany(signatures),
+             .signatures = crypto::Signature::parseMany(signatures),
          }}};
 }
 

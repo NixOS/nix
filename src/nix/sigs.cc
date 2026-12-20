@@ -59,7 +59,7 @@ struct CmdCopySigs : StorePathsCommand
 
             auto info = store->queryPathInfo(storePath);
 
-            std::set<Signature> newSigs;
+            std::set<crypto::Signature> newSigs;
 
             for (auto & store2 : substituters) {
                 try {
@@ -121,8 +121,8 @@ struct CmdSign : StorePathsCommand
 
     void run(ref<Store> store, StorePaths && storePaths) override
     {
-        SecretKey secretKey(readFile(secretKeyFile));
-        LocalSigner signer(std::move(secretKey));
+        crypto::SecretKey secretKey(readFile(secretKeyFile));
+        crypto::LocalSigner signer(std::move(secretKey));
 
         size_t added{0};
 
@@ -176,7 +176,7 @@ struct CmdKeyGenerateSecret : Command
     void run() override
     {
         logger->stop();
-        writeFull(getStandardOutput(), SecretKey::generate(keyName).to_string());
+        writeFull(getStandardOutput(), crypto::SecretKey::generate(keyName).to_string());
     }
 };
 
@@ -196,7 +196,7 @@ struct CmdKeyConvertSecretToPublic : Command
 
     void run() override
     {
-        SecretKey secretKey(drainFD(STDIN_FILENO));
+        crypto::SecretKey secretKey(drainFD(STDIN_FILENO));
         logger->stop();
         writeFull(getStandardOutput(), secretKey.toPublicKey().to_string());
     }

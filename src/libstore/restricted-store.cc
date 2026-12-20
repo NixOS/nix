@@ -140,7 +140,7 @@ public:
 
     void deleteBuildTraces(const std::set<DrvOutput> & keys) override {}
 
-    void addSignatures(const StorePath & storePath, const std::set<Signature> & sigs) override
+    void addSignatures(const StorePath & storePath, const std::set<crypto::Signature> & sigs) override
     {
         unsupported("addSignatures");
     }

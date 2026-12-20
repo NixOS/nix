@@ -1,6 +1,6 @@
 #include "nix/store/realisation.hh"
 #include "nix/store/store-api.hh"
-#include "nix/util/signature/local-keys.hh"
+#include "nix/util/crypto/public-key.hh"
 #include "nix/util/json-utils.hh"
 #include <nlohmann/json.hpp>
 
@@ -42,23 +42,23 @@ std::string UnkeyedRealisation::fingerprint(const DrvOutput & key) const
     return serialised.dump();
 }
 
-Signature UnkeyedRealisation::sign(const DrvOutput & key, const Signer & signer) const
+crypto::Signature UnkeyedRealisation::sign(const DrvOutput & key, const crypto::Signer & signer) const
 {
     return signer.signDetached(fingerprint(key));
 }
 
-void UnkeyedRealisation::sign(const DrvOutput & key, const Signer & signer)
+void UnkeyedRealisation::sign(const DrvOutput & key, const crypto::Signer & signer)
 {
     signatures.insert(std::as_const(*this).sign(key, signer));
 }
 
 bool UnkeyedRealisation::checkSignature(
-    const DrvOutput & key, const PublicKeys & publicKeys, const Signature & sig) const
+    const DrvOutput & key, const crypto::PublicKeys & publicKeys, const crypto::Signature & sig) const
 {
     return verifyDetached(fingerprint(key), sig, publicKeys);
 }
 
-size_t UnkeyedRealisation::checkSignatures(const DrvOutput & key, const PublicKeys & publicKeys) const
+size_t UnkeyedRealisation::checkSignatures(const DrvOutput & key, const crypto::PublicKeys & publicKeys) const
 {
     // FIXME: Maybe we should return `maxSigs` if the realisation corresponds to
     // an input-addressed one − because in that case the drv is enough to check
@@ -123,7 +123,7 @@ nix::UnkeyedRealisation adl_serializer<nix::UnkeyedRealisation>::from_json(const
 
     return UnkeyedRealisation{
         .outPath = valueAt(json, "outPath"),
-        .signatures = [&] -> std::set<Signature> {
+        .signatures = [&] -> std::set<crypto::Signature> {
             if (auto signaturesOpt = optionalValueAt(json, "signatures"))
                 return *signaturesOpt;
             return {};
