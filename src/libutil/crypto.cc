@@ -7,6 +7,9 @@
 
 #include "openssl-private.hh"
 
+#include <openssl/asn1t.h>
+#include <openssl/x509.h>
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -23,6 +26,113 @@ Signature Signature::fromEd25519(Bytes sig)
     };
 }
 
+namespace {
+
+/**
+ * The DER form of a signature: its X.509 `AlgorithmIdentifier` and
+ * `signatureValue` together, in a `SEQUENCE`.
+ */
+struct Asn1Signature
+{
+    X509_ALGOR * algorithm;
+    ASN1_BIT_STRING * value;
+};
+
+ASN1_SEQUENCE(Asn1Signature) =
+    {
+        ASN1_SIMPLE(Asn1Signature, algorithm, X509_ALGOR),
+        ASN1_SIMPLE(Asn1Signature, value, ASN1_BIT_STRING),
+} ASN1_SEQUENCE_END(Asn1Signature)
+
+        IMPLEMENT_ASN1_FUNCTIONS(Asn1Signature)
+
+            using OwnedAsn1Signature = std::unique_ptr<Asn1Signature, Deleter<Asn1Signature_free>>;
+
+} // namespace
+
+static Bytes encode(const Asn1Signature & s)
+{
+    unsigned char * der = nullptr;
+    int len = i2d_Asn1Signature(&s, &der);
+    if (len < 0)
+        throw OpenSSLError("encoding a signature as DER: %s");
+    Bytes res(reinterpret_cast<const std::byte *>(der), reinterpret_cast<const std::byte *>(der) + len);
+    ::OPENSSL_free(der);
+    return res;
+}
+
+static Oid toOid(const ASN1_OBJECT & obj)
+{
+    /* `1` means numeric form, never a name. */
+    int len = ::OBJ_obj2txt(nullptr, 0, &obj, 1);
+    if (len <= 0)
+        throw FormatError("invalid OID in DER-encoded signature");
+    std::string s(len, '\0');
+    ::OBJ_obj2txt(s.data(), len + 1, &obj, 1);
+    return Oid::parse(s);
+}
+
+Bytes Signature::toDER() const
+{
+    auto s = OwnedAsn1Signature(Asn1Signature_new());
+    if (!s)
+        throw OpenSSLError("allocating a signature: %s");
+
+    /* `1` means numeric form, never a name. */
+    auto oid = openssl::ASN1Object(::OBJ_txt2obj(algorithm.to_string().c_str(), 1));
+    if (!oid)
+        throw OpenSSLError("encoding OID '%s': %s", algorithm.to_string());
+    /* No parameters. This takes ownership of the OID. */
+    if (::X509_ALGOR_set0(s->algorithm, oid.get(), V_ASN1_UNDEF, nullptr) != 1)
+        throw OpenSSLError("setting the signature algorithm: %s");
+    oid.release();
+
+    if (::ASN1_STRING_set(s->value, sig.data(), sig.size()) != 1)
+        throw OpenSSLError("setting the signature value: %s");
+    /* The value is whole bytes. Without saying so, OpenSSL would count
+       the trailing zero bits of the last byte as unused. */
+    s->value->flags = (s->value->flags & ~0x07) | ASN1_STRING_FLAG_BITS_LEFT;
+
+    return encode(*s);
+}
+
+Signature Signature::parseDER(BytesView der)
+{
+    try {
+        auto p = reinterpret_cast<const unsigned char *>(der.data());
+        auto s = OwnedAsn1Signature(d2i_Asn1Signature(nullptr, &p, der.size()));
+        if (!s) {
+            ::ERR_clear_error();
+            throw FormatError("not a DER-encoded signature");
+        }
+        /* `d2i` also accepts BER, and stops after the signature, so
+           insist on exactly its DER encoding. */
+        if (!std::ranges::equal(encode(*s), der))
+            throw FormatError("not in DER form, or followed by other data");
+
+        const ASN1_OBJECT * oid;
+        int parametersType;
+        ::X509_ALGOR_get0(&oid, &parametersType, nullptr, s->algorithm);
+        if (parametersType != V_ASN1_UNDEF)
+            throw FormatError("signature algorithm parameters are not supported");
+
+        if (s->value->flags & 0x07)
+            throw FormatError("signature value is not a whole number of bytes");
+
+        return Signature{
+            .algorithm = toOid(*oid),
+            .sig = to_owned(
+                BytesView{
+                    reinterpret_cast<const std::byte *>(::ASN1_STRING_get0_data(s->value)),
+                    static_cast<std::size_t>(::ASN1_STRING_length(s->value)),
+                }),
+        };
+    } catch (Error & e) {
+        e.addTrace({}, "while parsing a DER-encoded signature");
+        throw;
+    }
+}
+
 void Signer::anchor() {}
 
 void SecretKey::anchor() {}
@@ -31,7 +141,7 @@ void PublicKey::anchor() {}
 
 bool PublicKey::operator==(const PublicKey & other) const
 {
-    return getKeyType() == other.getKeyType() && render() == other.render();
+    return toDER() == other.toDER();
 }
 
 /* crypto_sign_SEEDBYTES, size of the private key. */
@@ -90,6 +200,32 @@ static openssl::EVPPKey publicPart(::EVP_PKEY & pkey)
     return publicKey;
 }
 
+/**
+ * Encode `x` with an OpenSSL `i2d_*` function.
+ */
+template<typename T>
+static Bytes derEncode(int (*i2d)(const T *, unsigned char **), const T & x)
+{
+    unsigned char * der = nullptr;
+    int len = i2d(&x, &der);
+    if (len < 0)
+        throw OpenSSLError("encoding as DER: %s");
+    Bytes res(reinterpret_cast<const std::byte *>(der), reinterpret_cast<const std::byte *>(der) + len);
+    ::OPENSSL_free(der);
+    return res;
+}
+
+/**
+ * @return the type of `pkey`, or `std::nullopt` if it is not one we
+ * support.
+ */
+static std::optional<KeyType> keyTypeOf(::EVP_PKEY & pkey)
+{
+    if (::EVP_PKEY_is_a(&pkey, "ED25519") == 1)
+        return KeyType::Ed25519;
+    return std::nullopt;
+}
+
 namespace {
 
 /**
@@ -108,9 +244,19 @@ struct PublicKey : crypto::PublicKey
         return KeyType::Ed25519;
     }
 
-    Bytes render() const override
+    Bytes raw() const
     {
         return rawEd25519PublicKey(*publicKey);
+    }
+
+    Bytes render() const override
+    {
+        return getKeyType() == KeyType::Ed25519 ? raw() : toDER();
+    }
+
+    Bytes toDER() const override
+    {
+        return derEncode(::i2d_PUBKEY, *publicKey);
     }
 
     bool verifyDetached(std::string_view data, const Signature & sig) const override;
@@ -170,7 +316,17 @@ struct SecretKey : crypto::SecretKey
         return publicKey;
     }
 
-    Bytes render() const override;
+    Bytes raw() const;
+
+    Bytes render() const override
+    {
+        return getKeyType() == KeyType::Ed25519 ? raw() : toDER();
+    }
+
+    Bytes toDER() const override
+    {
+        return derEncode(::i2d_PrivateKey, *keyPair);
+    }
 
     KeyType getKeyType() const override
     {
@@ -195,7 +351,7 @@ Signature SecretKey::signDetached(std::string_view data) const
     return Signature::fromEd25519(to_owned(std::as_bytes(std::span{sig}).first(sigLen)));
 }
 
-Bytes SecretKey::render() const
+Bytes SecretKey::raw() const
 {
     std::array<unsigned char, ed25519SeedBytes> seed;
     std::size_t seedLen = seed.size();
@@ -211,6 +367,31 @@ Bytes SecretKey::render() const
 }
 
 } // namespace
+
+/**
+ * @return the key in `der`, or a null pointer if `der` is not a key in
+ * the form that `d2i` and `i2d` read and write.
+ *
+ * @param what what sort of key it is, for error messages.
+ */
+static EVPPKey parseDERKey(
+    std::string_view what,
+    ::EVP_PKEY * (*d2i)(::EVP_PKEY **, const unsigned char **, long),
+    int (*i2d)(const ::EVP_PKEY *, unsigned char **),
+    BytesView der)
+{
+    auto p = reinterpret_cast<const unsigned char *>(der.data());
+    auto key = EVPPKey(d2i(nullptr, &p, der.size()));
+    /* `d2i` also accepts BER, and stops after the key, so insist on
+       exactly its DER encoding. */
+    if (!key || !std::ranges::equal(derEncode(i2d, *key), der)) {
+        ::ERR_clear_error();
+        return nullptr;
+    }
+    if (!keyTypeOf(*key))
+        throw Error("%s is for an unsupported algorithm '%s'", Uncolored(what), ::EVP_PKEY_get0_type_name(key.get()));
+    return key;
+}
 
 } // namespace nix::openssl
 
@@ -261,6 +442,114 @@ std::unique_ptr<SecretKey> SecretKey::make(KeyType type, BytesView secretKey)
     }
 }
 
+/**
+ * Parse `bytes` in either of its two forms: the legacy one, which only
+ * holds Ed25519, or DER.
+ *
+ * @tparam T something nullable. `parseLegacy` and `parseDER` return
+ * null if `bytes` is not in their form at all, and throw if it is but
+ * there is something else wrong with it.
+ *
+ * @param what what is being parsed, for error messages, like the
+ * descriptions of its two forms.
+ *
+ * @return never null: exactly one of the forms must parse.
+ */
+template<typename T>
+static T parseEitherForm(
+    std::string_view what,
+    std::string_view legacyForm,
+    std::string_view derForm,
+    BytesView bytes,
+    std::size_t legacySize,
+    auto && parseLegacy,
+    auto && parseDER)
+{
+    /* Always try both, rather than going by the length: something in DER
+       can happen to be as long as the legacy form. */
+    T der = parseDER(bytes);
+    T legacy{};
+    if (bytes.size() == legacySize) {
+        try {
+            legacy = parseLegacy(bytes);
+        } catch (Error &) {
+            if (!der)
+                throw;
+        }
+    }
+    if (legacy && der)
+        throw Error(
+            "%s is ambiguous: it is both %s and %s", Uncolored(what), Uncolored(legacyForm), Uncolored(derForm));
+    if (legacy)
+        return legacy;
+    if (der)
+        return der;
+    throw Error("%s is not valid: it is neither %s nor %s", Uncolored(what), Uncolored(legacyForm), Uncolored(derForm));
+}
+
+ref<const PublicKey> PublicKey::parse(BytesView key)
+{
+    using Res = std::optional<ref<const PublicKey>>;
+
+    return *parseEitherForm<Res>(
+        "public key",
+        "a raw Ed25519 key",
+        "a DER `SubjectPublicKeyInfo`",
+        key,
+        ed25519PublicKeyBytes,
+        [](BytesView key) -> Res { return make(KeyType::Ed25519, key); },
+        [](BytesView key) -> Res {
+            auto publicKey = openssl::parseDERKey("public key", ::d2i_PUBKEY, ::i2d_PUBKEY, key);
+            if (!publicKey)
+                return std::nullopt;
+            return make_ref<openssl::PublicKey>(std::move(publicKey));
+        });
+}
+
+std::unique_ptr<SecretKey> SecretKey::parse(BytesView secretKey)
+{
+    using Res = std::unique_ptr<SecretKey>;
+
+    return parseEitherForm<Res>(
+        "secret key",
+        "a raw Ed25519 key",
+        "a DER PKCS#8 `PrivateKeyInfo`",
+        secretKey,
+        ed25519SecretKeyBytes,
+        [](BytesView secretKey) -> Res { return make(KeyType::Ed25519, secretKey); },
+        [](BytesView secretKey) -> Res {
+            auto keyPair = openssl::parseDERKey("secret key", ::d2i_AutoPrivateKey, ::i2d_PrivateKey, secretKey);
+            if (!keyPair)
+                return nullptr;
+            return std::make_unique<openssl::SecretKey>(std::move(keyPair));
+        });
+}
+
+Signature Signature::parse(BytesView sig)
+{
+    using Res = std::optional<Signature>;
+
+    return *parseEitherForm<Res>(
+        "signature",
+        "a raw Ed25519 signature",
+        "DER",
+        sig,
+        ed25519SignatureBytes,
+        [](BytesView sig) -> Res { return fromEd25519(to_owned(sig)); },
+        [](BytesView sig) -> Res {
+            try {
+                return parseDER(sig);
+            } catch (Error &) {
+                return std::nullopt;
+            }
+        });
+}
+
+Bytes Signature::render() const
+{
+    return algorithm == key_type::oid(KeyType::Ed25519) ? sig : toDER();
+}
+
 std::unique_ptr<SecretKey> SecretKey::generate(KeyType type)
 {
     switch (type) {
@@ -287,16 +576,12 @@ namespace nlohmann {
 
 void adl_serializer<nix::crypto::Signature>::to_json(json & j, const nix::crypto::Signature & sig)
 {
-    /* This form does not say what the algorithm is, so it can only hold
-       the one there was before. */
-    if (sig.algorithm != nix::crypto::key_type::oid(nix::crypto::KeyType::Ed25519))
-        throw nix::Error("cannot write a signature for the algorithm with OID '%s' as JSON", sig.algorithm.to_string());
-    j = nix::base64::encode(sig.sig);
+    j = nix::base64::encode(sig.toDER());
 }
 
 nix::crypto::Signature adl_serializer<nix::crypto::Signature>::from_json(const json & j)
 {
-    return nix::crypto::Signature::fromEd25519(nix::to_owned(nix::as_bytes(nix::base64::decode(nix::getString(j)))));
+    return nix::crypto::Signature::parseDER(nix::as_bytes(nix::base64::decode(nix::getString(j))));
 }
 
 } // namespace nlohmann

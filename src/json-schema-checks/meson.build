@@ -53,7 +53,7 @@ schemas = [
   },
   {
     'stem' : 'signature',
-    'schema' : schema_dir / 'signature-v2.yaml',
+    'schema' : schema_dir / 'signature-v3.yaml',
     'files' : [
       'simple.json',
     ],

@@ -134,11 +134,21 @@ static crypto::Signature otherSig(Bytes sig = Bytes(3, std::byte{'x'}))
     };
 }
 
-TEST(signatures, otherAlgorithmCannotBeWritten)
+TEST(signatures, otherAlgorithmRoundTripsThroughText)
 {
-    /* Neither form says what the algorithm is. */
-    ASSERT_THROW(named_signature::render("key", otherSig()), Error);
-    ASSERT_THROW(nlohmann::json(NamedSignatures{{"key", otherSig()}}), Error);
+    /* Written in the DER form, which does say what the algorithm is. */
+    auto [keyName, sig] = named_signature::parse(named_signature::render("key", otherSig()));
+    ASSERT_EQ(keyName, "key");
+    ASSERT_EQ(sig, otherSig());
+}
+
+TEST(signatures, otherAlgorithmRoundTripsThroughJson)
+{
+    /* The JSON form does say what the algorithm is, so a signature for
+       one we do not support can be passed on. */
+    NamedSignatures sigs{{"key", otherSig()}};
+    nlohmann::json j = sigs;
+    ASSERT_EQ(j.get<NamedSignatures>(), sigs);
 }
 
 TEST(signatures, otherAlgorithmDoesNotVerify)

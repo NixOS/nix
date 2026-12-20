@@ -2,9 +2,15 @@
 
 source common.sh
 
-nix-store --generate-binary-cache-key cache1.example.org "$TEST_ROOT"/sk1 "$TEST_ROOT"/pk1
+runTests() {
+
+keyType="$1"
+
+nix key generate-secret --key-name cache1.example.org --key-type "$keyType" > "$TEST_ROOT"/sk1
+nix key convert-secret-to-public < "$TEST_ROOT"/sk1 > "$TEST_ROOT"/pk1
 pk1=$(cat "$TEST_ROOT"/pk1)
-nix-store --generate-binary-cache-key cache2.example.org "$TEST_ROOT"/sk2 "$TEST_ROOT"/pk2
+nix key generate-secret --key-name cache2.example.org --key-type "$keyType" > "$TEST_ROOT"/sk2
+nix key convert-secret-to-public < "$TEST_ROOT"/sk2 > "$TEST_ROOT"/pk2
 pk2=$(cat "$TEST_ROOT"/pk2)
 
 # Build a path.
@@ -162,3 +168,7 @@ if isDaemonNewer "2.37.0pre"; then
     expectStderr 0 nix store sign --key-file "$TEST_ROOT"/sk3 "$outPath2" \
         | grepQuiet "multiple different signatures with key name 'cache1.example.org'"
 fi
+
+}
+
+runTests ed25519

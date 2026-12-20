@@ -46,6 +46,7 @@ sources = files(
   'config.cc',
   'crypto/oid.cc',
   'crypto/secret-key.cc',
+  'crypto/signature.cc',
   'current-process.cc',
   'environment-variables.cc',
   'error.cc',

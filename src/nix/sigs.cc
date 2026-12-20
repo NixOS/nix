@@ -145,6 +145,7 @@ static auto rCmdSign = registerCommand2<CmdSign>({"store", "sign"});
 struct CmdKeyGenerateSecret : Command
 {
     std::string keyName;
+    std::string keyType = "ed25519";
 
     CmdKeyGenerateSecret()
     {
@@ -154,6 +155,13 @@ struct CmdKeyGenerateSecret : Command
             .labels = {"name"},
             .handler = {&keyName},
             .required = true,
+        });
+
+        addFlag({
+            .longName = "key-type",
+            .description = fmt("Type of key: one of %s.", concatStringsSep(", ", crypto::key_type::getAll())),
+            .labels = {"type"},
+            .handler = {&keyType},
         });
     }
 
@@ -175,7 +183,7 @@ struct CmdKeyGenerateSecret : Command
         key_name::validate(keyName);
         writeFull(
             getStandardOutput(),
-            named_secret_key::render(keyName, *crypto::SecretKey::generate(crypto::KeyType::Ed25519)));
+            named_secret_key::render(keyName, *crypto::SecretKey::generate(crypto::key_type::parse(keyType))));
     }
 };
 

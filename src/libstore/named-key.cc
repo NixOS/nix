@@ -92,20 +92,12 @@ static std::string serializeColonBase64(std::string_view name, BytesView data)
 std::pair<KeyName, crypto::Signature> named_signature::parse(std::string_view s)
 {
     auto [keyName, sig] = parseColonBase64(s, "signature");
-    /* This format does not say what the signature algorithm is. */
-    return {std::move(keyName), crypto::Signature::fromEd25519(to_owned(as_bytes(sig)))};
+    return {std::move(keyName), crypto::Signature::parse(as_bytes(sig))};
 }
 
 std::string named_signature::render(const KeyName & keyName, const crypto::Signature & sig)
 {
-    /* This format does not say what the signature algorithm is, so it can
-       only hold the one there was before. */
-    if (sig.algorithm != crypto::key_type::oid(crypto::KeyType::Ed25519))
-        throw Error(
-            "cannot write signature with key name '%s' for the algorithm with OID '%s' as `<key-name>:<signature-in-Base64>`",
-            keyName,
-            sig.algorithm.to_string());
-    return serializeColonBase64(keyName, sig.sig);
+    return serializeColonBase64(keyName, sig.render());
 }
 
 NamedSignatures::NamedSignatures(std::initializer_list<std::pair<KeyName, crypto::Signature>> sigs)
@@ -199,17 +191,12 @@ static auto parseNamedKey(std::string_view s, F fromRaw) -> std::pair<KeyName, s
 
 std::pair<KeyName, std::unique_ptr<crypto::SecretKey>> named_secret_key::parse(std::string_view s)
 {
-    /* This format does not say what type the key is, so it can only
-       hold the one there was before. */
-    return parseNamedKey<true>(s, [](BytesView key) { return crypto::SecretKey::make(crypto::KeyType::Ed25519, key); });
+    return parseNamedKey<true>(s, crypto::SecretKey::parse);
 }
 
 std::pair<KeyName, ref<const crypto::PublicKey>> named_public_key::parse(std::string_view s)
 {
-    /* This format does not say what type the key is, so it can only
-       hold the one there was before. */
-    return parseNamedKey<false>(
-        s, [](BytesView key) { return crypto::PublicKey::make(crypto::KeyType::Ed25519, key); });
+    return parseNamedKey<false>(s, crypto::PublicKey::parse);
 }
 
 std::string named_secret_key::render(const KeyName & name, const crypto::SecretKey & signer)

@@ -177,7 +177,7 @@ $defs:
 
           > This is an "impure" field that may not be included in certain contexts.
         items:
-          "$ref": "./signature-v2.yaml"
+          "$ref": "./signature-v3.yaml"
 
       # Computed closure fields
       closureSize:
