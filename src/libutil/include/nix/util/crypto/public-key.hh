@@ -25,7 +25,7 @@ public:
     /**
      * The raw public key bytes.
      */
-    virtual std::string rawPublicKey() const = 0;
+    virtual Bytes rawPublicKey() const = 0;
 
     /**
      * @return true iff `sig` is a correct signature over `data` using
@@ -36,7 +36,7 @@ public:
     /**
      * @param key the raw bytes of an Ed25519 public key.
      */
-    static ref<const PublicKey> make(std::string key);
+    static ref<const PublicKey> make(BytesView key);
 };
 
 } // namespace nix::crypto

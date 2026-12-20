@@ -7,6 +7,7 @@
 
 #include "openssl-private.hh"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 
@@ -44,14 +45,14 @@ using crypto::Signature;
 /**
  * Extract the raw bytes of the public key of `pkey`.
  */
-static std::string rawEd25519PublicKey(::EVP_PKEY & pkey)
+static Bytes rawEd25519PublicKey(::EVP_PKEY & pkey)
 {
     std::array<unsigned char, ed25519PublicKeyBytes> pk;
     std::size_t pkLen = pk.size();
     if (::EVP_PKEY_get_raw_public_key(&pkey, pk.data(), &pkLen) != 1)
         throw OpenSSLError("extracting the public ed25519 key: %s");
     assert(pkLen == pk.size()); /* Sanity check. */
-    return std::string(reinterpret_cast<const char *>(pk.data()), pkLen);
+    return to_owned(std::as_bytes(std::span{pk}).first(pkLen));
 }
 
 /**
@@ -91,9 +92,9 @@ struct PublicKey : crypto::PublicKey
     /**
      * @param key the raw bytes of an Ed25519 public key.
      */
-    static ref<const PublicKey> make(std::string_view key);
+    static ref<const PublicKey> make(BytesView key);
 
-    std::string rawPublicKey() const override
+    Bytes rawPublicKey() const override
     {
         return rawEd25519PublicKey(*publicKey);
     }
@@ -106,7 +107,7 @@ struct PublicKey : crypto::PublicKey
     }
 };
 
-ref<const PublicKey> PublicKey::make(std::string_view key)
+ref<const PublicKey> PublicKey::make(BytesView key)
 {
     if (key.size() != ed25519PublicKeyBytes)
         throw Error("public key is not valid");
@@ -165,7 +166,7 @@ struct SecretKey : crypto::SecretKey
         return publicKey;
     }
 
-    std::string rawSecretKey() const override;
+    Bytes rawSecretKey() const override;
 };
 
 Signature SecretKey::signDetached(std::string_view data) const
@@ -182,10 +183,10 @@ Signature SecretKey::signDetached(std::string_view data) const
         != 1)
         throw OpenSSLError("failed to create ed25519 signature: %s");
     assert(sigLen == sig.size()); /* Sanity check. */
-    return Signature::fromEd25519(std::string(reinterpret_cast<const char *>(sig.data()), sigLen));
+    return Signature::fromEd25519(to_owned(std::as_bytes(std::span{sig}).first(sigLen)));
 }
 
-std::string SecretKey::rawSecretKey() const
+Bytes SecretKey::rawSecretKey() const
 {
     std::array<unsigned char, ed25519SeedBytes> seed;
     std::size_t seedLen = seed.size();
@@ -194,7 +195,10 @@ std::string SecretKey::rawSecretKey() const
     assert(seedLen == seed.size()); /* Sanity check. */
     /* libsodium stored the public key in the second 32 byte chunk of the
        "secret" key, so that is the format we use too. */
-    return std::string(reinterpret_cast<const char *>(seed.data()), seedLen) + rawEd25519PublicKey(*keyPair);
+    auto res = to_owned(std::as_bytes(std::span{seed}).first(seedLen));
+    auto publicKey = rawEd25519PublicKey(*keyPair);
+    res.insert(res.end(), publicKey.begin(), publicKey.end());
+    return res;
 }
 
 } // namespace
@@ -203,12 +207,12 @@ std::string SecretKey::rawSecretKey() const
 
 namespace nix::crypto {
 
-ref<const PublicKey> PublicKey::make(std::string key)
+ref<const PublicKey> PublicKey::make(BytesView key)
 {
     return openssl::PublicKey::make(key);
 }
 
-std::unique_ptr<SecretKey> SecretKey::make(std::string secretKey)
+std::unique_ptr<SecretKey> SecretKey::make(BytesView secretKey)
 {
     if (secretKey.size() != ed25519SecretKeyBytes)
         throw Error("secret key is not valid");
@@ -221,7 +225,7 @@ std::unique_ptr<SecretKey> SecretKey::make(std::string secretKey)
        "secret" key. Check that it is the one belonging to the seed:
        signing with a mismatched public key can leak the private key, see
        https://arxiv.org/abs/2308.15009. */
-    if (openssl::rawEd25519PublicKey(*keyPair) != std::string_view(secretKey).substr(ed25519SeedBytes))
+    if (!std::ranges::equal(openssl::rawEd25519PublicKey(*keyPair), secretKey.subspan(ed25519SeedBytes)))
         throw Error("secret key is not valid: its public key part does not match its seed");
     return std::make_unique<openssl::SecretKey>(std::move(keyPair));
 }
@@ -246,12 +250,12 @@ namespace nlohmann {
 
 void adl_serializer<nix::crypto::Signature>::to_json(json & j, const nix::crypto::Signature & sig)
 {
-    j = nix::base64::encode(std::as_bytes(std::span<const char>{sig.sig}));
+    j = nix::base64::encode(sig.sig);
 }
 
 nix::crypto::Signature adl_serializer<nix::crypto::Signature>::from_json(const json & j)
 {
-    return nix::crypto::Signature::fromEd25519(nix::base64::decode(nix::getString(j)));
+    return nix::crypto::Signature::fromEd25519(nix::to_owned(nix::as_bytes(nix::base64::decode(nix::getString(j)))));
 }
 
 } // namespace nlohmann

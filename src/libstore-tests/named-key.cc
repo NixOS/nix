@@ -48,7 +48,7 @@ TEST(key_name, unicode)
 TEST(key_name, unicodeRoundTrip)
 {
     auto keyName = "🔑-1";
-    auto sig = crypto::Signature::fromEd25519(std::string(64, 'a'));
+    auto sig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
 
     auto [parsedName, parsedSig] = named_signature::parse(named_signature::render(keyName, sig));
     ASSERT_EQ(parsedName, keyName);
@@ -89,8 +89,8 @@ TEST(named_keys, roundTrip)
 
 TEST(signatures, insertDeduplicates)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    auto a = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
+    auto b = crypto::Signature::fromEd25519(Bytes(64, std::byte{'b'}));
 
     NamedSignatures sigs;
     ASSERT_TRUE(sigs.insert("key", a));
@@ -106,8 +106,8 @@ TEST(signatures, insertDeduplicates)
 
 TEST(signatures, equalityIgnoresInsertionOrder)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    auto a = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
+    auto b = crypto::Signature::fromEd25519(Bytes(64, std::byte{'b'}));
 
     ASSERT_EQ((NamedSignatures{{"key", a}, {"key", b}}), (NamedSignatures{{"key", b}, {"key", a}}));
 }
@@ -115,9 +115,9 @@ TEST(signatures, equalityIgnoresInsertionOrder)
 TEST(signatures, stringRoundTrip)
 {
     NamedSignatures sigs{
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'b'))},
-        {"other-key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
+        {"key", crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
+        {"key", crypto::Signature::fromEd25519(Bytes(64, std::byte{'b'}))},
+        {"other-key", crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
     };
 
     ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
@@ -241,7 +241,7 @@ public:
     }
 };
 
-static const auto zeroSig = crypto::Signature::fromEd25519(std::string(64, '\0'));
+static const auto zeroSig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'\0'}));
 
 /* Just one, to pin down the format: key names on their own are covered
    above, and the property tests round-trip any of them through it. */
