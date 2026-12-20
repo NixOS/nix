@@ -58,7 +58,7 @@ public:
      */
     std::shared_ptr<const UnkeyedRealisation> outputInfo;
 
-    Co<BuildResult> init();
+    asio::awaitable<BuildResult> init();
 };
 
 } // namespace nix

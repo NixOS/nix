@@ -21,7 +21,7 @@ class StoreObjectSubstitutionGoal : public Goal
      * @param repair Whether to try to repair a valid path.
      * @param ca Content address for recomputing the store path.
      */
-    Co<BuildResult> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
+    asio::awaitable<BuildResult> substitute(RepairFlag repair, std::optional<ContentAddress> ca);
 
 public:
     StoreObjectSubstitutionGoal(

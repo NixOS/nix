@@ -49,10 +49,6 @@ typedef std::map<StorePath, WeakGoalPtr> WeakGoalMap;
 
 struct Goal : public std::enable_shared_from_this<Goal>
 {
-public:
-    template<typename T>
-    using Co = asio::awaitable<T>;
-
 private:
     friend class Worker;
 
@@ -100,12 +96,12 @@ private:
     /**
      * Await for the goal to complete.
      */
-    static Co<void> join(GoalPtr goal);
+    static asio::awaitable<void> join(GoalPtr goal);
 
     /**
      * Await for a set of goals to complete.
      */
-    static Co<void> join(Goals goals, bool keepGoing);
+    static asio::awaitable<void> join(Goals goals, bool keepGoing);
 
     /**
      * Lazily spawn the top-level coroutine.
@@ -183,7 +179,7 @@ public:
      */
     bool preserveFailure = false;
 
-    Goal(Worker & worker, Co<BuildResult> topCoroutine)
+    Goal(Worker & worker, asio::awaitable<BuildResult> topCoroutine)
         : topCoroutine(std::move(topCoroutine))
         , worker(worker)
     {
@@ -224,13 +220,13 @@ public:
      * If any goal throws an exception, we'll receive it and are expected to propagate it up
      * the awaitable chain to the top level.
      */
-    Co<size_t> await(Goals waitees);
+    asio::awaitable<size_t> await(Goals waitees);
 
     /**
      * Awaiting on the resulting coroutine yields the goal for several seconds.
      * Used for retrying goals blocked on acquiring lockfiles.
      */
-    Co<void> waitForAWhile();
+    asio::awaitable<void> waitForAWhile();
 };
 
 void addToWeakGoals(WeakGoals & goals, GoalPtr p);

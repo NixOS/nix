@@ -70,7 +70,7 @@ struct DerivationGoal : public Goal
 
 private:
 
-    Co<BuildResult> init(
+    asio::awaitable<BuildResult> init(
         ref<const Derivation> drv,
         BuildMode buildMode,
         bool storeDerivation,

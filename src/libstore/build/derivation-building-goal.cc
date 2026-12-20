@@ -63,9 +63,10 @@ namespace derivation_building_goal {
  * Obtain the inputs of the derivation, returning how many could not be
  * obtained.
  */
-static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
+static asio::awaitable<size_t>
+realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv);
 
-static Goal::Co<Outcome> tryToBuild(
+static asio::awaitable<Outcome> tryToBuild(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -73,7 +74,7 @@ static Goal::Co<Outcome> tryToBuild(
     std::unique_ptr<MaintainCount<uint64_t>> & mcRunningBuilds,
     BuildTimings & timings);
 
-static Goal::Co<Outcome> buildWithHook(
+static asio::awaitable<Outcome> buildWithHook(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -84,7 +85,7 @@ static Goal::Co<Outcome> buildWithHook(
     std::map<std::string, InitialOutput> & initialOutputs,
     PathLocks outputLocks);
 
-static Goal::Co<LocalBuildOutcome> buildLocally(
+static asio::awaitable<LocalBuildOutcome> buildLocally(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -284,7 +285,7 @@ class ChildTimeouts
     Clock::time_point timeStarted = Clock::now();
     Clock::time_point lastOutput = timeStarted;
 
-    friend Goal::Co<size_t> readChild(AutoCloseStreamFD &, asio::mutable_buffer, ChildTimeouts *);
+    friend asio::awaitable<size_t> readChild(AutoCloseStreamFD &, asio::mutable_buffer, ChildTimeouts *);
 
     /**
      * A deadline, paired with the limit that produced it. Empty when there
@@ -339,7 +340,8 @@ static bool isChildEOF(const boost::system::error_code & ec)
  * @ref TimedOut if one of `timeouts` passes first; the timeout is part
  * of the read's completion token, see @ref Timeout.
  */
-Goal::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
+asio::awaitable<size_t>
+readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf, ChildTimeouts * timeouts = nullptr)
 {
     const auto token = asio::as_tuple(asio::use_awaitable);
     auto deadline = timeouts ? timeouts->deadline() : std::nullopt;
@@ -379,7 +381,7 @@ Goal::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf,
  * Run the post-build hook for `drvPath`, streaming its output to the
  * logger, and wait for it to finish.
  */
-static Goal::Co<void> runPostBuildHook(
+static asio::awaitable<void> runPostBuildHook(
     const WorkerSettings & workerSettings,
     const StoreDirConfig & store,
     Logger & logger,
@@ -428,7 +430,7 @@ static Goal::Co<void> runPostBuildHook(
     state->complete();
 }
 
-Goal::Co<BuildResult> DerivationBuildingGoal::init(ref<const BasicDerivation> drv, BuildMode buildMode)
+asio::awaitable<BuildResult> DerivationBuildingGoal::init(ref<const BasicDerivation> drv, BuildMode buildMode)
 {
     using namespace derivation_building_goal;
 
@@ -486,7 +488,7 @@ struct LogFile
  * ends. Throws @ref TimedOut, or what `logLimitExceeded` makes if the
  * log gets larger than `maxLogSize`.
  */
-static Goal::Co<void> readBuilderLog(
+static asio::awaitable<void> readBuilderLog(
     AutoCloseStreamFD & stream,
     ChildTimeouts * timeouts,
     uint64_t maxLogSize,
@@ -585,7 +587,8 @@ static BuildError reject(const LocalBuildRejection & rejection, std::string_view
 
 namespace derivation_building_goal {
 
-static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
+static asio::awaitable<size_t>
+realiseInputs(Goal & goal, const StorePath & drvPath, const ref<const BasicDerivation> & drv)
 {
     auto & worker = goal.worker;
 
@@ -624,7 +627,7 @@ static Goal::Co<size_t> realiseInputs(Goal & goal, const StorePath & drvPath, co
 
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
-static Goal::Co<Outcome> tryToBuild(
+static asio::awaitable<Outcome> tryToBuild(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -740,7 +743,7 @@ static Goal::Co<Outcome> tryToBuild(
             goal.addFinalizer([slot = std::move(buildSlot)]() mutable { slot.reset(); });
     });
 
-    auto acquireResources = [&](PathLocks & outputLocks) -> Goal::Co<bool> {
+    auto acquireResources = [&](PathLocks & outputLocks) -> asio::awaitable<bool> {
         goal.trace("trying to build");
 
         /**
@@ -819,7 +822,7 @@ static Goal::Co<Outcome> tryToBuild(
         co_return false;
     };
 
-    auto tryHookLoop = [&]() -> Goal::Co<std::optional<Outcome>> {
+    auto tryHookLoop = [&]() -> asio::awaitable<std::optional<Outcome>> {
         {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
@@ -913,7 +916,7 @@ static Goal::Co<Outcome> tryToBuild(
         }
     };
 
-    auto tryBuildLocally = [&]() -> Goal::Co<std::optional<LocalBuildOutcome>> {
+    auto tryBuildLocally = [&]() -> asio::awaitable<std::optional<LocalBuildOutcome>> {
         if (auto * cap = std::get_if<LocalBuildCapability>(&localBuildResult)) {
             PathLocks outputLocks;
             if (co_await acquireResources(outputLocks))
@@ -973,7 +976,7 @@ static Goal::Co<Outcome> tryToBuild(
     co_return reject(*rejection, storePath);
 }
 
-static Goal::Co<Outcome> buildWithHook(
+static asio::awaitable<Outcome> buildWithHook(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
@@ -1054,7 +1057,7 @@ static Goal::Co<Outcome> buildWithHook(
     worker.updateProgress();
 
     /* The hook's own messages. */
-    auto readFromHook = [&]() -> Goal::Co<void> {
+    auto readFromHook = [&]() -> asio::awaitable<void> {
         std::array<char, 4096> buf;
         std::string currentHookLine;
         while (auto n = co_await readChild(fromHook, asio::buffer(buf)))
@@ -1189,7 +1192,7 @@ static Goal::Co<Outcome> buildWithHook(
 #endif
 }
 
-static Goal::Co<LocalBuildOutcome> buildLocally(
+static asio::awaitable<LocalBuildOutcome> buildLocally(
     Goal & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,

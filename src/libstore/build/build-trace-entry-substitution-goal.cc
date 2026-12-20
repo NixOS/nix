@@ -16,7 +16,7 @@ BuildTraceEntrySubstitutionGoal::BuildTraceEntrySubstitutionGoal(const DrvOutput
     trace("created");
 }
 
-Goal::Co<BuildResult> BuildTraceEntrySubstitutionGoal::init()
+asio::awaitable<BuildResult> BuildTraceEntrySubstitutionGoal::init()
 {
     trace("init");
 
@@ -26,7 +26,9 @@ Goal::Co<BuildResult> BuildTraceEntrySubstitutionGoal::init()
     }
 
     auto search = co_await findFromSubstituters<std::shared_ptr<const UnkeyedRealisation>>(
-        worker, worker.getSubstituters(), [&](ref<Store> sub) -> Co<std::shared_ptr<const UnkeyedRealisation>> {
+        worker,
+        worker.getSubstituters(),
+        [&](ref<Store> sub) -> asio::awaitable<std::shared_ptr<const UnkeyedRealisation>> {
             trace("trying next substituter");
 
             auto info = co_await callbackToAwaitable<std::shared_ptr<const UnkeyedRealisation>>(

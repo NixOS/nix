@@ -57,7 +57,7 @@ private:
      *
      * @param drv The derivation to build.
      */
-    Co<BuildResult> init(ref<const BasicDerivation> drv, BuildMode buildMode);
+    asio::awaitable<BuildResult> init(ref<const BasicDerivation> drv, BuildMode buildMode);
 };
 
 } // namespace nix

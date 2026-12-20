@@ -78,12 +78,12 @@ static UnkeyedRealisation assertPathValidity(
  * Repair the closure of the wanted output of @p drv, whose own outputs
  * are known to be valid, returning its realisation once it is.
  */
-static Goal::Co<UnkeyedRealisation>
+static asio::awaitable<UnkeyedRealisation>
 repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput);
 
 } // namespace derivation_goal
 
-Goal::Co<BuildResult> DerivationGoal::init(
+asio::awaitable<BuildResult> DerivationGoal::init(
     ref<const Derivation> drv,
     BuildMode buildMode,
     bool storeDerivation,
@@ -471,7 +471,7 @@ Goal::Co<BuildResult> DerivationGoal::init(
 
 namespace derivation_goal {
 
-static Goal::Co<UnkeyedRealisation>
+static asio::awaitable<UnkeyedRealisation>
 repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, const OutputName & wantedOutput)
 {
     auto & worker = goal.worker;

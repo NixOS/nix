@@ -78,7 +78,7 @@ private:
      */
     StorePath drvPath;
 
-    Co<BuildResult> init(ref<const Derivation> drvRef, BuildMode buildMode);
+    asio::awaitable<BuildResult> init(ref<const Derivation> drvRef, BuildMode buildMode);
 };
 
 } // namespace nix

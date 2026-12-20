@@ -12,17 +12,17 @@ namespace derivation_trampoline_goal {
 /**
  * Obtain the derivation @p drvReq refers to, and read it.
  */
-static Goal::Co<std::pair<StorePath, Derivation>>
+static asio::awaitable<std::pair<StorePath, Derivation>>
 loadDerivation(Goal & goal, ref<const SingleDerivedPath> drvReq, BuildMode buildMode);
 
 /**
  * Realise @p wantedOutputs of the derivation @p drv, with a
  * `DerivationGoal` per output.
  */
-static Goal::Co<BuildResult>
+static asio::awaitable<BuildResult>
 haveDerivation(Goal & goal, StorePath drvPath, Derivation drv, OutputsSpec wantedOutputs, BuildMode buildMode);
 
-static Goal::Co<BuildResult>
+static asio::awaitable<BuildResult>
 haveToLoadFromStore(Goal & goal, ref<const SingleDerivedPath> drvReq, OutputsSpec wantedOutputs, BuildMode buildMode)
 {
     auto [drvPath, drv] = co_await loadDerivation(goal, drvReq, buildMode);
@@ -73,7 +73,7 @@ DerivationTrampolineGoal::~DerivationTrampolineGoal() {}
 
 namespace derivation_trampoline_goal {
 
-static Goal::Co<std::pair<StorePath, Derivation>>
+static asio::awaitable<std::pair<StorePath, Derivation>>
 loadDerivation(Goal & goal, ref<const SingleDerivedPath> drvReq, BuildMode buildMode)
 {
     auto & worker = goal.worker;
@@ -151,7 +151,7 @@ loadDerivation(Goal & goal, ref<const SingleDerivedPath> drvReq, BuildMode build
     co_return std::pair{std::move(drvPath), std::move(drv)};
 }
 
-static Goal::Co<BuildResult>
+static asio::awaitable<BuildResult>
 haveDerivation(Goal & goal, StorePath drvPath, Derivation drv, OutputsSpec wantedOutputs, BuildMode buildMode)
 {
     auto & worker = goal.worker;

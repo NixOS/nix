@@ -36,7 +36,7 @@ void Goal::maybeSpawnLazily()
         worker.ex,
         /* Taking the top-level coroutine as an argument, so that it lives
            in this coroutine's frame. */
-        [](Co<BuildResult> top) -> Co<BuildResult> {
+        [](asio::awaitable<BuildResult> top) -> asio::awaitable<BuildResult> {
             /* A goal may fail by throwing a `BuildError` rather than
                returning it: that is a failure of the goal, like any
                other, not an error for its waiters to propagate. */
@@ -99,7 +99,7 @@ void Goal::finish(std::exception_ptr ex, BuildResult result)
     worker.removeGoal(shared_from_this());
 }
 
-Goal::Co<void> Goal::join(GoalPtr goal)
+asio::awaitable<void> Goal::join(GoalPtr goal)
 {
     goal->maybeSpawnLazily();
 
@@ -169,7 +169,7 @@ Goal::Co<void> Goal::join(GoalPtr goal)
     assert(goal->buildResult);
 }
 
-Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
+asio::awaitable<void> Goal::join(Goals goals, bool keepGoing)
 {
     if (goals.empty())
         co_return;
@@ -184,7 +184,7 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
                    [&ex](const GoalPtr & goal) {
                        return asio::co_spawn(
                            ex,
-                           [](GoalPtr goal) -> Co<bool> {
+                           [](GoalPtr goal) -> asio::awaitable<bool> {
                                co_await join(goal);
                                auto * failure = goal->buildResult ? goal->buildResult->tryGetFailure() : nullptr;
                                co_return failure && failure->status != BuildResult::Failure::NoSubstituters;
@@ -217,7 +217,7 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
         throw boost::system::system_error(asio::error::operation_aborted);
 }
 
-Goal::Co<size_t> Goal::await(Goals waitees)
+asio::awaitable<size_t> Goal::await(Goals waitees)
 {
     co_await join(waitees, worker.settings.keepGoing);
 
@@ -230,7 +230,7 @@ Goal::Co<size_t> Goal::await(Goals waitees)
     co_return nrFailed;
 }
 
-Goal::Co<void> Goal::waitForAWhile()
+asio::awaitable<void> Goal::waitForAWhile()
 {
     trace("wait for a while");
     asio::steady_timer timer(co_await asio::this_coro::executor);

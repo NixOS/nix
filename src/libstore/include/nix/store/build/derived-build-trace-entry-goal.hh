@@ -55,7 +55,7 @@ public:
     std::shared_ptr<const build_trace::Value> outputInfo;
 
 private:
-    Co<BuildResult> init(BuildMode buildMode);
+    asio::awaitable<BuildResult> init(BuildMode buildMode);
 };
 
 } // namespace nix

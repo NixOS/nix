@@ -19,17 +19,17 @@ DerivedBuildTraceEntryGoal::DerivedBuildTraceEntryGoal(
     trace("created");
 }
 
-Goal::Co<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMode)
+asio::awaitable<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMode)
 {
     trace("init");
 
     auto drvPath = co_await std::visit(
         overloaded{
-            [&](const SingleDerivedPath::Opaque & opaque) -> Co<StorePath> {
+            [&](const SingleDerivedPath::Opaque & opaque) -> asio::awaitable<StorePath> {
                 // At least we know the drv path statically, can proceed
                 co_return opaque.path;
             },
-            [&](const SingleDerivedPath::Built & outputDeriving) -> Co<StorePath> {
+            [&](const SingleDerivedPath::Built & outputDeriving) -> asio::awaitable<StorePath> {
                 // Dynamic derivation case, need to get the derivation first.
                 trace("need to get dynamic derivation first");
 
@@ -56,7 +56,7 @@ Goal::Co<BuildResult> DerivedBuildTraceEntryGoal::init(BuildMode buildMode)
 
     /* Look the output path up: statically, or in the build trace. Not
        finding it is not a failure: we then build it below. */
-    auto lookUp = [&]() -> Co<std::shared_ptr<const build_trace::Value>> {
+    auto lookUp = [&]() -> asio::awaitable<std::shared_ptr<const build_trace::Value>> {
         /* The key to look the build trace up by. We may mutate this far
            below. */
         DrvOutput key{

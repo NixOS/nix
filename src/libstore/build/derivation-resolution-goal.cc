@@ -73,7 +73,7 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
     return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
 }
 
-Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRef, BuildMode buildMode)
+asio::awaitable<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRef, BuildMode buildMode)
 {
     const Derivation & drv = *drvRef;
 

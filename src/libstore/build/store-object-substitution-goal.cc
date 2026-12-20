@@ -20,7 +20,7 @@ enum class SubstitutionResult {
     Ok,
 };
 
-Goal::Co<SubstitutionResult> tryToRun(
+asio::awaitable<SubstitutionResult> tryToRun(
     Goal & goal,
     Worker & worker,
     StorePath storePath,
@@ -45,7 +45,8 @@ StoreObjectSubstitutionGoal::StoreObjectSubstitutionGoal(
 
 StoreObjectSubstitutionGoal::~StoreObjectSubstitutionGoal() {}
 
-Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
+asio::awaitable<BuildResult>
+StoreObjectSubstitutionGoal::substitute(RepairFlag repair, std::optional<ContentAddress> ca)
 {
     trace("init");
 
@@ -64,7 +65,7 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
 
     bool substituterFailed = false;
 
-    auto attempt = [&](ref<Store> sub) -> Co<std::optional<BuildResult>> {
+    auto attempt = [&](ref<Store> sub) -> asio::awaitable<std::optional<BuildResult>> {
         trace("trying next substituter");
 
         /* The path the substituter refers to the path as. This will be
@@ -206,7 +207,7 @@ Goal::Co<BuildResult> StoreObjectSubstitutionGoal::substitute(RepairFlag repair,
 
 namespace {
 
-Goal::Co<SubstitutionResult> tryToRun(
+asio::awaitable<SubstitutionResult> tryToRun(
     Goal & goal,
     Worker & worker,
     StorePath storePath,
