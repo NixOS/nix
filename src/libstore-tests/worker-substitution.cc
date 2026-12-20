@@ -449,4 +449,89 @@ TEST_F(WorkerSubstitutionTest, floatingDerivationOutputWithDepDrv)
     ASSERT_TRUE(goal->result->tryGetSuccess());
 }
 
+/**
+ * A derivation with `allowSubstitutes = false` is cheaper to build than
+ * to substitute, so its build trace entries are not looked up in
+ * substituters, only locally.
+ */
+TEST_F(WorkerSubstitutionTest, buildTraceRespectsAllowSubstitutes)
+{
+    EnableExperimentalFeature enableCA{"ca-derivations"};
+
+    auto lookUp = [&](bool allowSubstitutes) {
+        Derivation drv{
+            .outputs{
+                {
+                    "out",
+                    DerivationOutput{DerivationOutput::CAFloating{
+                        .method = ContentAddressMethod::Raw::NixArchive,
+                        .hashAlgo = HashAlgorithm::SHA256,
+                    }},
+                },
+            },
+            .env{
+                {"allowSubstitutes", allowSubstitutes ? "1" : ""},
+            },
+            .name = "test-ca-drv",
+        };
+        auto drvPath = dummyStore->writeDerivation(drv);
+
+        auto outputPath = substituter->addToStore(
+            "test-ca-drv-out",
+            SourcePath{
+                [] {
+                    auto sc = make_ref<MemorySourceAccessor>();
+                    sc->root = MemorySourceAccessor::File{MemorySourceAccessor::File::Regular{
+                        .executable = false,
+                        .contents = "I am the output of a CA derivation",
+                    }};
+                    return sc;
+                }(),
+            },
+            ContentAddressMethod::Raw::NixArchive,
+            HashAlgorithm::SHA256);
+
+        substituter->buildTrace.insert_or_assign(
+            drvPath,
+            std::map<std::string, UnkeyedRealisation>{
+                {
+                    "out",
+                    UnkeyedRealisation{
+                        .outPath = outputPath,
+                    },
+                },
+            });
+
+        Worker worker{*dummyStore, *dummyStore};
+
+        std::list<ref<Store>> substituters{substituter};
+        worker.getSubstituters = [&substituters]() -> const std::list<ref<Store>> & { return substituters; };
+
+        auto goal = worker.makeDerivedBuildTraceEntryGoal({makeConstantStorePathRef(drvPath), "out"}, bmNormal);
+
+        Goals goals;
+        goals.push_back(goal);
+        worker.run(goals);
+
+        /* A failure may be thrown by the goal rather than returned. */
+        auto result = goal->result ? goal->result->buildResult : BuildResult{.inner = *goal->getFailure()};
+        return std::pair{std::move(result), dummyStore->queryRealisation({drvPath, "out"})};
+    };
+
+    {
+        auto [result, realisation] = lookUp(true);
+        ASSERT_TRUE(result.tryGetSuccess());
+        ASSERT_TRUE(realisation);
+    }
+
+    {
+        auto [result, realisation] = lookUp(false);
+        // Not looked up in the substituter, so it falls back on building,
+        // which this store cannot do.
+        auto * failure = result.tryGetFailure();
+        ASSERT_TRUE(failure);
+        ASSERT_FALSE(realisation);
+    }
+}
+
 } // namespace nix
