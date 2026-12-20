@@ -78,12 +78,19 @@ Strings Signature::toStrings(const std::set<Signature> & sigs)
     return res;
 }
 
-Key::Key(std::string_view s, bool sensitiveValue)
+/**
+ * Parse a key in the format `<name>:<key-in-base64>`.
+ *
+ * @param sensitiveValue Avoid displaying the raw Base64 in error
+ * messages to avoid leaking private keys.
+ */
+static std::pair<std::string, std::string> parseKey(std::string_view s, bool sensitiveValue)
 {
+    std::string name;
     try {
-        auto [parsedName, parsedKey] = parseColonBase64(s, "key");
+        auto [parsedName, key] = parseColonBase64(s, "key");
         name = std::move(parsedName);
-        key = std::move(parsedKey);
+        return {name, std::move(key)};
     } catch (Error & e) {
         std::string extra;
         if (!sensitiveValue)
@@ -93,7 +100,12 @@ Key::Key(std::string_view s, bool sensitiveValue)
     }
 }
 
-std::string Key::to_string() const
+std::string SecretKey::to_string() const
+{
+    return serializeColonBase64(name, key);
+}
+
+std::string PublicKey::to_string() const
 {
     return serializeColonBase64(name, key);
 }
@@ -111,8 +123,8 @@ static constexpr std::size_t ed25519SecretKeyBytes = ed25519SeedBytes + ed25519P
 static constexpr std::size_t ed25519SignatureBytes = 64;
 
 SecretKey::SecretKey(std::string_view s)
-    : Key{s, true}
 {
+    std::tie(name, key) = parseKey(s, true);
     /* TODO: Check that the public key part stored in the second 32 byte chunk actually corresponds
        to the private key. */
     if (key.size() != ed25519SecretKeyBytes)
@@ -178,8 +190,8 @@ SecretKey SecretKey::generate(std::string_view name)
 }
 
 PublicKey::PublicKey(std::string_view s)
-    : Key{s, false}
 {
+    std::tie(name, key) = parseKey(s, false);
     if (key.size() != ed25519PublicKeyBytes)
         throw Error("public key is not valid");
 }

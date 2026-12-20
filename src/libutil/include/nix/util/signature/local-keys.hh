@@ -44,36 +44,22 @@ struct Signature
 extern template std::set<Signature> Signature::parseMany(const Strings &);
 extern template std::set<Signature> Signature::parseMany(const StringSet &);
 
-struct Key
+struct PublicKey;
+
+struct SecretKey
 {
     std::string name;
     std::string key;
 
-    std::string to_string() const;
-
-protected:
-
     /**
-     * Construct Key from a string in the format
-     * ‘<name>:<key-in-base64>’.
+     * Parse a secret key in the format `<name>:<key-in-Base64>`.
      *
-     * @param sensitiveValue Avoid displaying the raw Base64 in error
-     * messages to avoid leaking private keys.
+     * The raw Base64 is not displayed in error messages, to avoid
+     * leaking private keys.
      */
-    Key(std::string_view s, bool sensitiveValue);
-
-    Key(std::string_view name, std::string && key)
-        : name(name)
-        , key(std::move(key))
-    {
-    }
-};
-
-struct PublicKey;
-
-struct SecretKey : Key
-{
     SecretKey(std::string_view s);
+
+    std::string to_string() const;
 
     /**
      * Return a detached signature of the given string.
@@ -86,14 +72,23 @@ struct SecretKey : Key
 
 private:
     SecretKey(std::string_view name, std::string && key)
-        : Key(name, std::move(key))
+        : name(name)
+        , key(std::move(key))
     {
     }
 };
 
-struct PublicKey : Key
+struct PublicKey
 {
+    std::string name;
+    std::string key;
+
+    /**
+     * Parse a public key in the format `<name>:<key-in-Base64>`.
+     */
     PublicKey(std::string_view data);
+
+    std::string to_string() const;
 
     /**
      * @return true iff `sig` and this key's names match, and `sig` is a
@@ -111,7 +106,8 @@ struct PublicKey : Key
 
 private:
     PublicKey(std::string_view name, std::string && key)
-        : Key(name, std::move(key))
+        : name(name)
+        , key(std::move(key))
     {
     }
     friend struct SecretKey;
