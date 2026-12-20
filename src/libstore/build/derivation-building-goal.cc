@@ -661,42 +661,33 @@ LogFile::~LogFile()
     }
 }
 
-std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
-    Worker & worker,
-    const StorePath & drvPath,
-    const BasicDerivation & drv,
-    const OutputName & outputName,
-    BuildMode buildMode)
+std::map<std::string, InitialOutput>
+outputStatuses(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
-    if (type(drv).isImpure())
-        return std::nullopt;
+    std::map<std::string, InitialOutput> outputs;
+    for (auto & [outputName, output] : drv.outputs) {
+        auto & initialOutput = outputs[outputName];
 
-    auto drvOutput = DrvOutput{drvPath, outputName};
+        /* The outputs of an impure derivation are never known
+           beforehand. */
+        if (type(drv).isImpure())
+            continue;
 
-    std::optional<UnkeyedRealisation> mRealisation;
+        /* Where the output is, if known: from a realisation, or else
+           statically. */
+        std::optional<UnkeyedRealisation> realisation;
+        if (auto path = output.path(worker.store, drv.name, outputName))
+            realisation = UnkeyedRealisation{.outPath = std::move(*path)};
+        if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations))
+            for (auto * drvStore : {&worker.evalStore, &worker.store})
+                if (auto real = drvStore->queryRealisation(DrvOutput{drvPath, outputName})) {
+                    realisation = *real;
+                    break;
+                }
+        if (!realisation)
+            continue;
 
-    if (auto * mOutput = get(drv.outputs, outputName)) {
-        if (auto mPath = mOutput->path(worker.store, drv.name, outputName)) {
-            mRealisation = UnkeyedRealisation{
-                .outPath = std::move(*mPath),
-            };
-        }
-    } else {
-        throw Error(
-            "derivation '%s' does not have wanted outputs '%s'", worker.store.printStorePath(drvPath), outputName);
-    }
-
-    if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations)) {
-        for (auto * drvStore : {&worker.evalStore, &worker.store}) {
-            if (auto real = drvStore->queryRealisation(drvOutput)) {
-                mRealisation = *real;
-                break;
-            }
-        }
-    }
-
-    if (mRealisation) {
-        auto & outputPath = mRealisation->outPath;
+        auto & outputPath = realisation->outPath;
         bool checkHash = buildMode == bmRepair;
         PathStatus status = !worker.store.isValidPath(outputPath)               ? PathStatus::Absent
                             : !checkHash || worker.pathContentsGood(outputPath) ? PathStatus::Valid
@@ -714,29 +705,15 @@ std::optional<std::pair<UnkeyedRealisation, PathStatus>> checkOutput(
                             .drvPath = drvPath,
                             .outputName = outputName,
                         },
-                    .value = *mRealisation,
+                    .value = *realisation,
                 },
                 NoCheckSigs);
         }
 
-        return {{*mRealisation, status}};
-    } else
-        return std::nullopt;
-}
-
-std::map<std::string, InitialOutput>
-outputStatuses(Worker & worker, const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
-{
-    std::map<std::string, InitialOutput> outputs;
-    for (auto & [outputName, _] : drv.outputs) {
-        auto checked = checkOutput(worker, drvPath, drv, outputName, buildMode);
-        outputs.insert_or_assign(
-            outputName,
-            checked ? InitialOutput{InitialOutputStatus{
-                          .path = checked->first.outPath,
-                          .status = checked->second,
-                      }}
-                    : std::nullopt);
+        initialOutput = InitialOutputStatus{
+            .path = outputPath,
+            .status = status,
+        };
     }
     return outputs;
 }
