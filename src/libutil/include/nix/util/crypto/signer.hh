@@ -4,9 +4,6 @@
 #include "nix/util/crypto/public-key.hh"
 #include "nix/util/crypto/secret-key.hh"
 
-#include <map>
-#include <optional>
-
 namespace nix::crypto {
 
 /**
@@ -43,8 +40,6 @@ public:
      */
     virtual const PublicKey & getPublicKey() = 0;
 };
-
-using Signers = std::map<std::string, Signer *>;
 
 /**
  * Local signer

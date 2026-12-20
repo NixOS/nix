@@ -3,19 +3,180 @@
 #include "nix/store/named-key.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/logging.hh"
+#include "nix/util/base-n.hh"
+#include "nix/util/json-utils.hh"
+#include "nix/util/split.hh"
+#include "nix/util/util.hh"
+
+#include <nlohmann/json.hpp>
+
+#include <ranges>
 
 namespace nix {
 
-crypto::PublicKeys getDefaultPublicKeys()
+/**
+ * Parse a colon-separated string where the second part is Base64-encoded.
+ *
+ * @param s The string to parse in the format `<name>:<base64-data>`.
+ * @param typeName Name of the type being parsed (for error messages).
+ * @return A pair of (name, decoded-data).
+ */
+static std::pair<KeyName, std::string> parseColonBase64(std::string_view s, std::string_view typeName)
 {
-    crypto::PublicKeys publicKeys;
+    auto name = splitPrefixTo(s, ':');
+    if (!name || name->empty())
+        throw FormatError("%s is corrupt", Uncolored(typeName));
 
-    // FIXME: filter duplicates
+    auto data = base64::decode(s);
+    if (s.empty() || data.empty())
+        throw FormatError("%s is corrupt", Uncolored(typeName));
+
+    return {KeyName{*name}, std::move(data)};
+}
+
+/**
+ * Serialize a name and data to a colon-separated string with Base64 encoding.
+ *
+ * @param name The name part.
+ * @param data The raw data to be Base64-encoded.
+ * @return A string in the format `<name>:<base64-data>`.
+ */
+static std::string serializeColonBase64(std::string_view name, std::string_view data)
+{
+    return concatStrings(name, ":", base64::encode(std::as_bytes(std::span(data.data(), data.size()))));
+}
+
+std::pair<KeyName, crypto::Signature> named_signature::parse(std::string_view s)
+{
+    auto [keyName, sig] = parseColonBase64(s, "signature");
+    return {std::move(keyName), crypto::Signature::fromEd25519(std::move(sig))};
+}
+
+std::string named_signature::render(const KeyName & keyName, const crypto::Signature & sig)
+{
+    return serializeColonBase64(keyName, sig.sig);
+}
+
+NamedSignatures::NamedSignatures(std::initializer_list<std::pair<KeyName, crypto::Signature>> sigs)
+{
+    for (auto & [keyName, sig] : sigs)
+        insert(keyName, sig);
+}
+
+bool NamedSignatures::insert(KeyName keyName, crypto::Signature sig)
+{
+    return map[keyName].insert(std::move(sig)).second;
+}
+
+void NamedSignatures::insert(const NamedSignatures & sigs)
+{
+    for (const auto & [keyName, sig] : sigs.entries())
+        insert(keyName, sig);
+}
+
+bool NamedSignatures::contains(const KeyName & keyName, const crypto::Signature & sig) const
+{
+    auto keySigs = map.find(keyName);
+    return keySigs != map.end() && keySigs->second.contains(sig);
+}
+
+size_t NamedSignatures::total_size() const
+{
+    size_t n = 0;
+    for (auto & [_, keySigs] : map)
+        n += keySigs.size();
+    return n;
+}
+
+template<typename Container>
+NamedSignatures NamedSignatures::parse(const Container & sigStrs)
+{
+    NamedSignatures sigs;
+    for (auto & s : sigStrs)
+        sigs.insert(named_signature::parse(s));
+    return sigs;
+}
+
+template NamedSignatures NamedSignatures::parse(const Strings &);
+template NamedSignatures NamedSignatures::parse(const StringSet &);
+
+Strings NamedSignatures::toStrings() const
+{
+    Strings res;
+    for (const auto & [keyName, sig] : entries())
+        res.push_back(named_signature::render(keyName, sig));
+    return res;
+}
+
+bool verifyDetached(
+    std::string_view data, const KeyName & keyName, const crypto::Signature & sig, const NamedPublicKeys & publicKeys)
+{
+    auto key = publicKeys.find(keyName);
+    if (key == publicKeys.end())
+        return false;
+
+    return key->second.verifyDetached(data, sig);
+}
+
+/**
+ * Parse a key in the format `<name>:<key-in-base64>`.
+ *
+ * @tparam sensitiveValue Avoid displaying the raw Base64 in error
+ * messages to avoid leaking private keys.
+ */
+template<typename K, bool sensitiveValue>
+static std::pair<KeyName, K> parseNamedKey(std::string_view s)
+{
+    KeyName name;
+    try {
+        auto [parsedName, key] = parseColonBase64(s, "key");
+        name = std::move(parsedName);
+        return {name, K::fromRaw(std::move(key))};
+    } catch (Error & e) {
+        std::string extra;
+        if constexpr (!sensitiveValue)
+            extra = fmt(" with raw value '%s'", s);
+        e.addTrace({}, "while decoding key named '%s'%s", name, Uncolored(extra));
+        throw;
+    }
+}
+
+std::pair<KeyName, crypto::SecretKey> named_secret_key::parse(std::string_view s)
+{
+    return parseNamedKey<crypto::SecretKey, true>(s);
+}
+
+std::pair<KeyName, crypto::PublicKey> named_public_key::parse(std::string_view s)
+{
+    return parseNamedKey<crypto::PublicKey, false>(s);
+}
+
+std::string named_secret_key::render(const KeyName & name, const crypto::SecretKey & key)
+{
+    return serializeColonBase64(name, key.key);
+}
+
+std::string named_public_key::render(const KeyName & name, const crypto::PublicKey & key)
+{
+    return serializeColonBase64(name, key.key);
+}
+
+NamedSigners::NamedSigners(std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signers)
+{
+    for (auto & [keyName, signer] : signers)
+        map.emplace(std::move(keyName), std::move(signer));
+}
+
+NamedPublicKeys getDefaultPublicKeys()
+{
+    NamedPublicKeys publicKeys;
+
+    auto addKey = [&](KeyName name, crypto::PublicKey key) { publicKeys.try_emplace(std::move(name), std::move(key)); };
 
     for (const auto & s : settings.trustedPublicKeys.get()) {
         try {
-            crypto::PublicKey key(s);
-            publicKeys.emplace(key.name, key);
+            auto [name, key] = named_public_key::parse(s);
+            addKey(std::move(name), std::move(key));
         } catch (Error & e) {
             auto name = s.substr(0, s.find(':'));
             warn("ignoring unsupported or invalid trusted public key '%s'", name);
@@ -24,8 +185,8 @@ crypto::PublicKeys getDefaultPublicKeys()
 
     for (const auto & secretKeyFile : settings.secretKeyFiles.get()) {
         try {
-            crypto::SecretKey secretKey(readFile(secretKeyFile));
-            publicKeys.emplace(secretKey.name, secretKey.toPublicKey());
+            auto [name, secretKey] = named_secret_key::parse(readFile(secretKeyFile));
+            addKey(std::move(name), secretKey.toPublicKey());
         } catch (SystemError & e) {
             /* Ignore unreadable key files. That's normal in a
                multi-user installation. */
@@ -38,3 +199,34 @@ crypto::PublicKeys getDefaultPublicKeys()
 }
 
 } // namespace nix
+
+namespace nlohmann {
+void adl_serializer<nix::NamedSignatures>::to_json(json & j, const nix::NamedSignatures & sigs)
+{
+    j = json::array();
+    for (const auto & [keyName, sig] : sigs.entries())
+        j.push_back({
+            {"keyName", keyName},
+            {"sig", sig},
+        });
+}
+
+nix::NamedSignatures adl_serializer<nix::NamedSignatures>::from_json(const json & j)
+{
+    using namespace nix;
+    NamedSignatures sigs;
+    for (auto & sig : getArray(j)) {
+        /* Either a JSON object with `keyName` and `sig` fields, or a string
+           in the format `<key-name>:<signature-in-Base64>`. */
+        if (sig.is_string()) {
+            sigs.insert(named_signature::parse(getString(sig)));
+        } else {
+            auto & obj = getObject(sig);
+            auto keyName = getString(valueAt(obj, "keyName"));
+            sigs.insert(std::move(keyName), valueAt(obj, "sig").get<crypto::Signature>());
+        }
+    }
+    return sigs;
+}
+
+} // namespace nlohmann

@@ -1,7 +1,7 @@
 #pragma once
 ///@file
 
-#include "nix/util/crypto/signer.hh"
+#include "nix/store/named-key.hh"
 #include "nix/store/path.hh"
 #include "nix/util/hash.hh"
 #include "nix/store/content-address.hh"
@@ -96,7 +96,7 @@ struct UnkeyedValidPathInfo
      */
     bool ultimate = false;
 
-    std::set<crypto::Signature> sigs;
+    NamedSignatures sigs;
 
     /**
      * If non-empty, an assertion that the path is content-addressed,
@@ -172,8 +172,7 @@ struct ValidPathInfo : virtual UnkeyedValidPathInfo
      */
     std::string fingerprint(const StoreDirConfig & store) const;
 
-    void sign(const Store & store, const crypto::Signer & signer);
-    void sign(const Store & store, const std::vector<std::unique_ptr<crypto::Signer>> & signers);
+    void sign(const Store & store, const NamedSigners & signers);
 
     /**
      * @return The `ContentAddressWithReferences` that determines the
@@ -194,13 +193,16 @@ struct ValidPathInfo : virtual UnkeyedValidPathInfo
      * produced by one of the specified keys, or maxSigs if the path
      * is content-addressed.
      */
-    size_t checkSignatures(const StoreDirConfig & store, const crypto::PublicKeys & publicKeys) const;
+    size_t checkSignatures(const StoreDirConfig & store, const NamedPublicKeys & publicKeys) const;
 
     /**
      * Verify a single signature.
      */
     bool checkSignature(
-        const StoreDirConfig & store, const crypto::PublicKeys & publicKeys, const crypto::Signature & sig) const;
+        const StoreDirConfig & store,
+        const NamedPublicKeys & publicKeys,
+        const KeyName & keyName,
+        const crypto::Signature & sig) const;
 
     /**
      * References as store path basenames, including a self reference if it has one.

@@ -1,113 +1,33 @@
 #include "nix/util/crypto/signer.hh"
+#include "nix/util/error.hh"
 #include "nix/util/base-n.hh"
 #include "nix/util/json-utils.hh"
-#include "nix/util/split.hh"
-#include "nix/util/util.hh"
 
 #include "openssl-private.hh"
 
-#include <nlohmann/json.hpp>
+#include <array>
+#include <cassert>
 
-#include <ranges>
+#include <nlohmann/json.hpp>
 
 namespace nix::crypto {
 
-/**
- * Parse a colon-separated string where the second part is Base64-encoded.
- *
- * @param s The string to parse in the format `<name>:<base64-data>`.
- * @param typeName Name of the type being parsed (for error messages).
- * @return A pair of (name, decoded-data).
- */
-static std::pair<std::string, std::string> parseColonBase64(std::string_view s, std::string_view typeName)
+void Signer::anchor() {}
+
+LocalSigner::LocalSigner(SecretKey && privateKey)
+    : privateKey(privateKey)
+    , publicKey(privateKey.toPublicKey())
 {
-    auto name = splitPrefixTo(s, ':');
-    if (!name || name->empty())
-        throw FormatError("%s is corrupt", Uncolored(typeName));
-
-    auto data = base64::decode(s);
-    if (s.empty() || data.empty())
-        throw FormatError("%s is corrupt", Uncolored(typeName));
-
-    return {std::string(*name), std::move(data)};
 }
 
-/**
- * Serialize a name and data to a colon-separated string with Base64 encoding.
- *
- * @param name The name part.
- * @param data The raw data to be Base64-encoded.
- * @return A string in the format `<name>:<base64-data>`.
- */
-static std::string serializeColonBase64(std::string_view name, std::string_view data)
+Signature LocalSigner::signDetached(std::string_view s) const
 {
-    return concatStrings(name, ":", base64::encode(std::as_bytes(std::span(data.data(), data.size()))));
+    return privateKey.signDetached(s);
 }
 
-Signature Signature::parse(std::string_view s)
+const PublicKey & LocalSigner::getPublicKey()
 {
-    auto [keyName, sig] = parseColonBase64(s, "signature");
-    return Signature{
-        .keyName = std::move(keyName),
-        .sig = std::move(sig),
-    };
-}
-
-std::string Signature::to_string() const
-{
-    return serializeColonBase64(keyName, sig);
-}
-
-template<typename Container>
-std::set<Signature> Signature::parseMany(const Container & sigStrs)
-{
-    auto parsed = sigStrs | std::views::transform([](const auto & s) { return Signature::parse(s); });
-    return std::set<Signature>(parsed.begin(), parsed.end());
-}
-
-template std::set<Signature> Signature::parseMany(const Strings &);
-template std::set<Signature> Signature::parseMany(const StringSet &);
-
-Strings Signature::toStrings(const std::set<Signature> & sigs)
-{
-    Strings res;
-    for (const auto & sig : sigs) {
-        res.push_back(sig.to_string());
-    }
-
-    return res;
-}
-
-/**
- * Parse a key in the format `<name>:<key-in-base64>`.
- *
- * @param sensitiveValue Avoid displaying the raw Base64 in error
- * messages to avoid leaking private keys.
- */
-static std::pair<std::string, std::string> parseKey(std::string_view s, bool sensitiveValue)
-{
-    std::string name;
-    try {
-        auto [parsedName, key] = parseColonBase64(s, "key");
-        name = std::move(parsedName);
-        return {name, std::move(key)};
-    } catch (Error & e) {
-        std::string extra;
-        if (!sensitiveValue)
-            extra = fmt(" with raw value '%s'", s);
-        e.addTrace({}, "while decoding key named '%s'%s", name, extra);
-        throw;
-    }
-}
-
-std::string SecretKey::to_string() const
-{
-    return serializeColonBase64(name, key);
-}
-
-std::string PublicKey::to_string() const
-{
-    return serializeColonBase64(name, key);
+    return publicKey;
 }
 
 /* crypto_sign_SEEDBYTES, size of the private key. */
@@ -122,13 +42,13 @@ static constexpr std::size_t ed25519SecretKeyBytes = ed25519SeedBytes + ed25519P
 /* crypto_sign_BYTES, size of the ed25519 signature. */
 static constexpr std::size_t ed25519SignatureBytes = 64;
 
-SecretKey::SecretKey(std::string_view s)
+SecretKey SecretKey::fromRaw(std::string key)
 {
-    std::tie(name, key) = parseKey(s, true);
     /* TODO: Check that the public key part stored in the second 32 byte chunk actually corresponds
        to the private key. */
     if (key.size() != ed25519SecretKeyBytes)
         throw Error("secret key is not valid");
+    return SecretKey(std::move(key));
 }
 
 Signature SecretKey::signDetached(std::string_view data) const
@@ -153,20 +73,17 @@ Signature SecretKey::signDetached(std::string_view data) const
         != 1)
         throw OpenSSLError("failed to create ed25519 signature: %s");
     assert(sigLen == sig.size()); /* Sanity check. */
-    return Signature{
-        .keyName = name,
-        .sig = std::string(reinterpret_cast<const char *>(sig.data()), sigLen),
-    };
+    return Signature::fromEd25519(std::string(reinterpret_cast<const char *>(sig.data()), sigLen));
 }
 
 PublicKey SecretKey::toPublicKey() const
 {
     /* libsodium stored the public key in the second 32 byte chunk of the "secret"
        key. Just grab it from there like libsodium used to do. */
-    return PublicKey(name, key.substr(ed25519SeedBytes));
+    return PublicKey::fromRaw(key.substr(ed25519SeedBytes));
 }
 
-SecretKey SecretKey::generate(std::string_view name)
+SecretKey SecretKey::generate()
 {
     auto pctx = openssl::EVPPKeyCtx(::EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr));
     if (!pctx)
@@ -186,25 +103,17 @@ SecretKey SecretKey::generate(std::string_view name)
     if (::EVP_PKEY_get_raw_public_key(pkey.get(), sk.data() + skLen, &pkLen) != 1)
         throw OpenSSLError("extracting the public ed25519 key: %s");
     assert(pkLen == ed25519PublicKeyBytes); /* Sanity check. */
-    return SecretKey(name, std::string(reinterpret_cast<const char *>(sk.data()), sk.size()));
+    return SecretKey(std::string(reinterpret_cast<const char *>(sk.data()), sk.size()));
 }
 
-PublicKey::PublicKey(std::string_view s)
+PublicKey PublicKey::fromRaw(std::string key)
 {
-    std::tie(name, key) = parseKey(s, false);
     if (key.size() != ed25519PublicKeyBytes)
         throw Error("public key is not valid");
+    return PublicKey(std::move(key));
 }
 
 bool PublicKey::verifyDetached(std::string_view data, const Signature & sig) const
-{
-    if (sig.keyName != name)
-        return false;
-
-    return verifyDetachedAnon(data, sig);
-}
-
-bool PublicKey::verifyDetachedAnon(std::string_view data, const Signature & sig) const
 {
     if (sig.sig.size() != ed25519SignatureBytes)
         throw Error("signature is not valid");
@@ -230,53 +139,18 @@ bool PublicKey::verifyDetachedAnon(std::string_view data, const Signature & sig)
     return res == 1;
 }
 
-bool verifyDetached(std::string_view data, const Signature & sig, const PublicKeys & publicKeys)
-{
-    auto key = publicKeys.find(sig.keyName);
-    if (key == publicKeys.end())
-        return false;
-
-    return key->second.verifyDetachedAnon(data, sig);
-}
-
-void Signer::anchor() {}
-
-LocalSigner::LocalSigner(SecretKey && privateKey)
-    : privateKey(privateKey)
-    , publicKey(privateKey.toPublicKey())
-{
-}
-
-Signature LocalSigner::signDetached(std::string_view s) const
-{
-    return privateKey.signDetached(s);
-}
-
-const PublicKey & LocalSigner::getPublicKey()
-{
-    return publicKey;
-}
 } // namespace nix::crypto
 
 namespace nlohmann {
-void adl_serializer<nix::crypto::Signature>::to_json(json & j, const nix::crypto::Signature & s)
+
+void adl_serializer<nix::crypto::Signature>::to_json(json & j, const nix::crypto::Signature & sig)
 {
-    j = {
-        {"keyName", s.keyName},
-        {"sig", nix::base64::encode(std::as_bytes(std::span<const char>{s.sig}))},
-    };
+    j = nix::base64::encode(std::as_bytes(std::span<const char>{sig.sig}));
 }
 
 nix::crypto::Signature adl_serializer<nix::crypto::Signature>::from_json(const json & j)
 {
-    using namespace nix;
-    if (j.is_string())
-        return crypto::Signature::parse(getString(j));
-    auto obj = getObject(j);
-    return crypto::Signature{
-        .keyName = getString(valueAt(obj, "keyName")),
-        .sig = base64::decode(getString(valueAt(obj, "sig"))),
-    };
+    return nix::crypto::Signature::fromEd25519(nix::base64::decode(nix::getString(j)));
 }
 
 } // namespace nlohmann

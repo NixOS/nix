@@ -1070,7 +1070,7 @@ static void opServe(Strings opFlags, Strings opArgs)
                 info.deriver = store->parseStorePath(deriver);
             info.references = ServeProto::Serialise<StorePathSet>::read(*store, rconn);
             in >> info.registrationTime >> info.narSize >> info.ultimate;
-            info.sigs = ServeProto::Serialise<std::set<crypto::Signature>>::read(*store, rconn);
+            info.sigs = ServeProto::Serialise<NamedSignatures>::read(*store, rconn);
             info.ca = ContentAddress::parseOpt(readString(in));
 
             if (info.narSize == 0)
@@ -1108,10 +1108,10 @@ static void opGenerateBinaryCacheKey(Strings opFlags, Strings opArgs)
     std::string secretKeyFile = *i++;
     std::string publicKeyFile = *i++;
 
-    auto secretKey = crypto::SecretKey::generate(keyName);
+    auto secretKey = crypto::SecretKey::generate();
 
-    writeFile(publicKeyFile, secretKey.toPublicKey().to_string(), 0666, FsSync::Yes);
-    writeFile(secretKeyFile, secretKey.to_string(), 0600, FsSync::Yes);
+    writeFile(publicKeyFile, named_public_key::render(keyName, secretKey.toPublicKey()), 0666, FsSync::Yes);
+    writeFile(secretKeyFile, named_secret_key::render(keyName, secretKey), 0600, FsSync::Yes);
 }
 
 static void opVersion(Strings opFlags, Strings opArgs)

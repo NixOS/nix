@@ -105,8 +105,10 @@ VERSIONED_CHARACTERIZATION_TEST(
     (UnkeyedRealisation{
         .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
         .signatures =
-            {crypto::Signature{.keyName = "asdf", .sig = std::string(64, '\0')},
-             crypto::Signature{.keyName = "qwer", .sig = std::string(64, '\0')}},
+            {
+                {"asdf", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+                {"qwer", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+            },
     }))
 
 VERSIONED_CHARACTERIZATION_TEST(
@@ -121,8 +123,10 @@ VERSIONED_CHARACTERIZATION_TEST(
         UnkeyedRealisation{
             .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
             .signatures =
-                {crypto::Signature{.keyName = "asdf", .sig = std::string(64, '\0')},
-                 crypto::Signature{.keyName = "qwer", .sig = std::string(64, '\0')}},
+                {
+                    {"asdf", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+                    {"qwer", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+                },
         },
         {
             .drvPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
@@ -408,8 +412,8 @@ VERSIONED_CHARACTERIZATION_TEST(
             info.narSize = 34878;
             info.sigs =
                 {
-                    crypto::Signature{.keyName = "fake-sig-1", .sig = std::string(64, '\0')},
-                    crypto::Signature{.keyName = "fake-sig-2", .sig = std::string(64, '\0')},
+                    {"fake-sig-1", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+                    {"fake-sig-2", crypto::Signature::fromEd25519(std::string(64, '\0'))},
                 },
             static_cast<UnkeyedValidPathInfo>(std::move(info));
         }),

@@ -56,16 +56,11 @@ std::string ValidPathInfo::fingerprint(const StoreDirConfig & store) const
            + std::to_string(narSize) + ";" + concatStringsSep(",", store.printStorePathSet(references));
 }
 
-void ValidPathInfo::sign(const Store & store, const crypto::Signer & signer)
-{
-    sigs.insert(signer.signDetached(fingerprint(store)));
-}
-
-void ValidPathInfo::sign(const Store & store, const std::vector<std::unique_ptr<crypto::Signer>> & signers)
+void ValidPathInfo::sign(const Store & store, const NamedSigners & signers)
 {
     auto fingerprint = this->fingerprint(store);
-    for (auto & signer : signers) {
-        sigs.insert(signer->signDetached(fingerprint));
+    for (auto & [keyName, signer] : signers.get()) {
+        sigs.insert(keyName, signer->signDetached(fingerprint));
     }
 }
 
@@ -123,22 +118,25 @@ bool ValidPathInfo::isContentAddressed(const StoreDirConfig & store) const
     return res;
 }
 
-size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const crypto::PublicKeys & publicKeys) const
+size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const NamedPublicKeys & publicKeys) const
 {
     if (isContentAddressed(store))
         return maxSigs;
 
     size_t good = 0;
-    for (auto & sig : sigs)
-        if (checkSignature(store, publicKeys, sig))
+    for (const auto & [keyName, sig] : sigs.entries())
+        if (checkSignature(store, publicKeys, keyName, sig))
             good++;
     return good;
 }
 
 bool ValidPathInfo::checkSignature(
-    const StoreDirConfig & store, const crypto::PublicKeys & publicKeys, const crypto::Signature & sig) const
+    const StoreDirConfig & store,
+    const NamedPublicKeys & publicKeys,
+    const KeyName & keyName,
+    const crypto::Signature & sig) const
 {
-    return verifyDetached(fingerprint(store), sig, publicKeys);
+    return verifyDetached(fingerprint(store), keyName, sig, publicKeys);
 }
 
 Strings ValidPathInfo::shortRefs() const
@@ -222,8 +220,8 @@ UnkeyedValidPathInfo::toJSON(const StoreDirConfig * store, bool includeImpureInf
             jsonObject["signatures"] = sigs;
         } else {
             auto & sigsObj = jsonObject["signatures"] = json::array();
-            for (auto & sig : sigs)
-                sigsObj.push_back(sig.to_string());
+            for (auto & sig : sigs.toStrings())
+                sigsObj.push_back(std::move(sig));
         }
     }
 

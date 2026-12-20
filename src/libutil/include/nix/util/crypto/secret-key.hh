@@ -10,18 +10,16 @@ namespace nix::crypto {
 
 struct SecretKey
 {
-    std::string name;
+    /**
+     * The raw secret key bytes: the 32-byte seed followed by the
+     * 32-byte public key.
+     */
     std::string key;
 
     /**
-     * Parse a secret key in the format `<name>:<key-in-Base64>`.
-     *
-     * The raw Base64 is not displayed in error messages, to avoid
-     * leaking private keys.
+     * @param key the raw secret key bytes.
      */
-    SecretKey(std::string_view s);
-
-    std::string to_string() const;
+    static SecretKey fromRaw(std::string key);
 
     /**
      * Return a detached signature of the given string.
@@ -30,12 +28,12 @@ struct SecretKey
 
     PublicKey toPublicKey() const;
 
-    static SecretKey generate(std::string_view name);
+    static SecretKey generate();
 
 private:
-    SecretKey(std::string_view name, std::string && key)
-        : name(name)
-        , key(std::move(key))
+
+    explicit SecretKey(std::string key)
+        : key(std::move(key))
     {
     }
 };

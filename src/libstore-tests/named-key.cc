@@ -7,6 +7,77 @@
 
 namespace nix {
 
+TEST(key_name, unicodeRoundTrip)
+{
+    auto keyName = "🔑-1";
+    auto sig = crypto::Signature::fromEd25519(std::string(64, 'a'));
+
+    auto [parsedName, parsedSig] = named_signature::parse(named_signature::render(keyName, sig));
+    ASSERT_EQ(parsedName, keyName);
+    ASSERT_EQ(parsedSig, sig);
+}
+
+TEST(named_keys, verify)
+{
+    auto sk = crypto::SecretKey::generate();
+    NamedPublicKeys publicKeys;
+    publicKeys.emplace("test-key-1", sk.toPublicKey());
+
+    auto sig = sk.signDetached("hello world");
+    ASSERT_TRUE(verifyDetached("hello world", "test-key-1", sig, publicKeys));
+    ASSERT_FALSE(verifyDetached("hello world", "test-key-2", sig, publicKeys));
+}
+
+TEST(named_keys, roundTrip)
+{
+    auto sk = crypto::SecretKey::generate();
+    auto pk = sk.toPublicKey();
+
+    auto [skName, sk2] = named_secret_key::parse(named_secret_key::render("test-key-1", sk));
+    ASSERT_EQ(skName, "test-key-1");
+    ASSERT_EQ(sk2.key, sk.key);
+
+    auto [pkName, pk2] = named_public_key::parse(named_public_key::render("test-key-1", pk));
+    ASSERT_EQ(pkName, "test-key-1");
+    ASSERT_EQ(pk2.key, pk.key);
+}
+
+TEST(signatures, insertDeduplicates)
+{
+    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
+    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+
+    NamedSignatures sigs;
+    ASSERT_TRUE(sigs.insert("key", a));
+    ASSERT_FALSE(sigs.insert("key", a));
+    ASSERT_TRUE(sigs.insert("key", b));
+    ASSERT_TRUE(sigs.insert("other-key", a));
+
+    ASSERT_EQ(sigs.total_size(), 3);
+    ASSERT_TRUE(sigs.contains("key", a));
+    ASSERT_TRUE(sigs.contains("other-key", a));
+    ASSERT_FALSE(sigs.contains("other-key", b));
+}
+
+TEST(signatures, equalityIgnoresInsertionOrder)
+{
+    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
+    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+
+    ASSERT_EQ((NamedSignatures{{"key", a}, {"key", b}}), (NamedSignatures{{"key", b}, {"key", a}}));
+}
+
+TEST(signatures, stringRoundTrip)
+{
+    NamedSignatures sigs{
+        {"key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
+        {"key", crypto::Signature::fromEd25519(std::string(64, 'b'))},
+        {"other-key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
+    };
+
+    ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
+}
+
 /**
  * `foo_1` → `foo-1`, for the file names.
  */
@@ -31,32 +102,32 @@ public:
     }
 };
 
-static const crypto::Signature zeroSig{
-    .keyName = "cache.nixos.org-1",
-    .sig = std::string(64, '\0'),
-};
+static const auto zeroSig = crypto::Signature::fromEd25519(std::string(64, '\0'));
 
 /* Just one, to pin down the format. */
 
 TEST_F(SignatureTest, ascii_from_text)
 {
-    readTest(
-        "ascii.txt", [](const std::string & encoded) { ASSERT_EQ(crypto::Signature::parse(chomp(encoded)), zeroSig); });
+    readTest("ascii.txt", [](const std::string & encoded) {
+        auto [keyName, sig] = named_signature::parse(chomp(encoded));
+        ASSERT_EQ(keyName, "cache.nixos.org-1");
+        ASSERT_EQ(sig, zeroSig);
+    });
 }
 
 TEST_F(SignatureTest, ascii_to_text)
 {
-    writeTest("ascii.txt", [] { return zeroSig.to_string() + "\n"; });
+    writeTest("ascii.txt", [] { return named_signature::render("cache.nixos.org-1", zeroSig) + "\n"; });
 }
 
 /* Signatures that are bad other than in their key name. These files are
    written by hand, since they cannot be produced. */
-#define BAD_SIGNATURE_TEST(STEM)                                                 \
-    TEST_F(SignatureTest, bad_##STEM)                                            \
-    {                                                                            \
-        readTest(fileStem("bad_" #STEM), [](const std::string & encoded) {       \
-            ASSERT_THROW(crypto::Signature::parse(chomp(encoded)), FormatError); \
-        });                                                                      \
+#define BAD_SIGNATURE_TEST(STEM)                                               \
+    TEST_F(SignatureTest, bad_##STEM)                                          \
+    {                                                                          \
+        readTest(fileStem("bad_" #STEM), [](const std::string & encoded) {     \
+            ASSERT_THROW(named_signature::parse(chomp(encoded)), FormatError); \
+        });                                                                    \
     }
 
 BAD_SIGNATURE_TEST(base64)

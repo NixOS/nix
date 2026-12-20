@@ -123,15 +123,15 @@ struct CmdVerify : StorePathsCommand
 
                     else {
 
-                        std::set<crypto::Signature> sigsSeen;
+                        std::set<std::pair<KeyName, crypto::Signature>> sigsSeen;
                         size_t actualSigsNeeded = std::max(sigsNeeded, (size_t) 1);
                         size_t validSigs = 0;
 
-                        auto doSigs = [&](std::set<crypto::Signature> sigs) {
-                            for (const auto & sig : sigs) {
-                                if (!sigsSeen.insert(sig).second)
+                        auto doSigs = [&](const NamedSignatures & sigs) {
+                            for (const auto & [keyName, sig] : sigs.entries()) {
+                                if (!sigsSeen.emplace(keyName, sig).second)
                                     continue;
-                                if (validSigs < ValidPathInfo::maxSigs && info->checkSignature(*store, publicKeys, sig))
+                                if (validSigs < ValidPathInfo::maxSigs && info->checkSignature(*store, publicKeys, keyName, sig))
                                     validSigs++;
                             }
                         };
