@@ -29,17 +29,21 @@ DerivationGoal::DerivationGoal(
     BuildMode buildMode,
     bool storeDerivation,
     std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
-    : Goal(worker, init(storeDerivation, std::move(inputOrigins)))
+    : Goal(
+          worker,
+          init(
+              std::move(drv),
+              buildMode,
+              storeDerivation,
+              std::move(inputOrigins),
+              /* Counted from now on, rather than from when the goal starts. */
+              std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds)))
     , drvPath(drvPath)
     , wantedOutput(wantedOutput)
-    , drv{std::move(drv)}
-    , buildMode(buildMode)
 {
-
     name = fmt("getting output '%s' from derivation '%s'", wantedOutput, worker.store.printStorePath(drvPath));
     trace("created");
 
-    mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(worker.expectedBuilds);
     worker.updateProgress();
 }
 
@@ -79,8 +83,12 @@ repairClosure(Goal & goal, const StorePath & drvPath, const Derivation & drv, co
 
 } // namespace derivation_goal
 
-Goal::Co<BuildResult>
-DerivationGoal::init(bool storeDerivation, std::map<StorePath, SingleDerivedPath::Built> inputOrigins)
+Goal::Co<BuildResult> DerivationGoal::init(
+    ref<const Derivation> drv,
+    BuildMode buildMode,
+    bool storeDerivation,
+    std::map<StorePath, SingleDerivedPath::Built> inputOrigins,
+    std::unique_ptr<MaintainCount<uint64_t>> mcExpectedBuilds)
 {
     using namespace derivation_goal;
 
