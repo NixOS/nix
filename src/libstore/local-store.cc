@@ -750,7 +750,7 @@ uint64_t LocalStore::addValidPath(State & state, const ValidPathInfo & info)
         .apply(info.deriver ? printStorePath(*info.deriver) : "", (bool) info.deriver)
         .apply(info.narSize, info.narSize != 0)
         .apply(info.ultimate ? 1 : 0, info.ultimate)
-        .apply(concatStringsSep(" ", info.sigs.toStrings()), !info.sigs.get().empty())
+        .apply(concatStringsSep(" ", info.sigs.toStrings()), !info.sigs.empty())
         .apply(renderContentAddress(info.ca), (bool) info.ca)
         .exec();
     uint64_t id = state.db.getLastInsertedRowId();
@@ -825,7 +825,7 @@ std::shared_ptr<const ValidPathInfo> LocalStore::queryPathInfoInternal(State & s
 
     s = (const char *) sqlite3_column_text(state.stmts->QueryPathInfo, 6);
     if (s)
-        info->sigs = NamedSignatures::parse(tokenizeString<StringSet>(s, " "));
+        info->sigs = Signatures::parse(tokenizeString<StringSet>(s, " "));
 
     s = (const char *) sqlite3_column_text(state.stmts->QueryPathInfo, 7);
     if (s)
@@ -847,7 +847,7 @@ void LocalStore::updatePathInfo(State & state, const ValidPathInfo & info)
         .apply(info.narSize, info.narSize != 0)
         .apply(info.narHash.to_string(HashFormat::Base16, true))
         .apply(info.ultimate ? 1 : 0, info.ultimate)
-        .apply(concatStringsSep(" ", info.sigs.toStrings()), !info.sigs.get().empty())
+        .apply(concatStringsSep(" ", info.sigs.toStrings()), !info.sigs.empty())
         .apply(renderContentAddress(info.ca), (bool) info.ca)
         .apply(printStorePath(info.path))
         .exec();
@@ -1063,11 +1063,11 @@ void LocalStore::invalidatePath(State & state, const StorePath & path)
     invalidatePathInfoCacheFor(path);
 }
 
-const NamedPublicKeys & LocalStore::getPublicKeys()
+const PublicKeys & LocalStore::getPublicKeys()
 {
     auto state(_state->lock());
     if (!state->publicKeys)
-        state->publicKeys = std::make_unique<NamedPublicKeys>(getDefaultPublicKeys());
+        state->publicKeys = std::make_unique<PublicKeys>(getDefaultPublicKeys());
     return *state->publicKeys;
 }
 
@@ -1689,7 +1689,7 @@ void LocalStore::vacuumDB()
     _state->lock()->db.exec("vacuum");
 }
 
-void LocalStore::addSignatures(const StorePath & storePath, const NamedSignatures & sigs)
+void LocalStore::addSignatures(const StorePath & storePath, const Signatures & sigs)
 {
     retrySQLite<void>([&]() {
         auto state(_state->lock());
@@ -1700,7 +1700,12 @@ void LocalStore::addSignatures(const StorePath & storePath, const NamedSignature
         if (!info)
             throw InvalidPath("path '%s' is not valid", printStorePath(storePath));
 
-        info->sigs.insert(sigs);
+        try {
+            info->sigs.insert(sigs);
+        } catch (Error & e) {
+            e.addTrace({}, "while adding signatures to path '%s'", printStorePath(storePath));
+            throw;
+        }
 
         updatePathInfo(*state, *info);
 
@@ -1726,7 +1731,7 @@ LocalStore::queryRealisationCore_(LocalStore::State & state, const DrvOutput & i
         {realisationDbId,
          UnkeyedRealisation{
              .outPath = outputPath,
-             .signatures = NamedSignatures::parse(signatures),
+             .signatures = Signatures::parse(signatures),
          }}};
 }
 

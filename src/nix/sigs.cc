@@ -59,7 +59,7 @@ struct CmdCopySigs : StorePathsCommand
 
             auto info = store->queryPathInfo(storePath);
 
-            NamedSignatures newSigs;
+            Signatures newSigs;
 
             for (auto & store2 : substituters) {
                 try {
@@ -71,14 +71,21 @@ struct CmdCopySigs : StorePathsCommand
                         || info->references != info2->references)
                         continue;
 
-                    for (const auto & [keyName, sig] : info2->sigs.entries())
-                        if (!info->sigs.contains(keyName, sig))
-                            newSigs.insert(keyName, sig);
+                    for (const auto & [keyId, sig] : info2->sigs.entries())
+                        if (!info->sigs.contains(keyId, sig))
+                            newSigs.insert(keyId, sig);
                 } catch (InvalidPath &) {
+                } catch (Error & e) {
+                    e.addTrace(
+                        {},
+                        "while getting the signatures of path '%s' from '%s'",
+                        store->printStorePath(storePath),
+                        store2->config.getHumanReadableURI());
+                    throw;
                 }
             }
 
-            if (!newSigs.get().empty()) {
+            if (!newSigs.empty()) {
                 store->addSignatures(storePath, newSigs);
                 added += newSigs.total_size();
             }
@@ -121,7 +128,7 @@ struct CmdSign : StorePathsCommand
 
     void run(ref<Store> store, StorePaths && storePaths) override
     {
-        auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
+        auto [keyId, signer] = named_secret_key::parse(readFile(secretKeyFile));
 
         size_t added{0};
 
@@ -130,8 +137,8 @@ struct CmdSign : StorePathsCommand
 
             auto sig = signer->signDetached(info->fingerprint(*store));
 
-            if (!info->sigs.contains(keyName, sig)) {
-                store->addSignatures(storePath, {{keyName, sig}});
+            if (!info->sigs.contains(keyId, sig)) {
+                store->addSignatures(storePath, {{keyId, sig}});
                 added++;
             }
         }
@@ -144,7 +151,8 @@ static auto rCmdSign = registerCommand2<CmdSign>({"store", "sign"});
 
 struct CmdKeyGenerateSecret : Command
 {
-    std::string keyName;
+    std::optional<std::string> keyName;
+    std::string keyType = "ed25519";
 
     CmdKeyGenerateSecret()
     {
@@ -153,7 +161,13 @@ struct CmdKeyGenerateSecret : Command
             .description = "Identifier of the key (e.g. `cache.example.org-1`).",
             .labels = {"name"},
             .handler = {&keyName},
-            .required = true,
+        });
+
+        addFlag({
+            .longName = "key-type",
+            .description = fmt("Type of key: one of %s.", concatStringsSep(", ", crypto::key_type::getAll())),
+            .labels = {"type"},
+            .handler = {&keyType},
         });
     }
 
@@ -174,8 +188,11 @@ struct CmdKeyGenerateSecret : Command
         using namespace nix::crypto;
 
         logger->stop();
-        key_name::validate(keyName);
-        writeFull(getStandardOutput(), named_secret_key::render(keyName, *SecretKey::generate(KeyType::Ed25519)));
+        auto secretKey = SecretKey::generate(key_type::parse(keyType));
+        auto publicKey = secretKey->getPublicKey();
+        auto keyId = keyName ? KeyId{*keyName} : KeyId::hashOf(*publicKey);
+        keyId.check(*publicKey);
+        writeFull(getStandardOutput(), named_secret_key::render(keyId, *secretKey));
     }
 };
 
@@ -195,9 +212,9 @@ struct CmdKeyConvertSecretToPublic : Command
 
     void run() override
     {
-        auto [keyName, signer] = named_secret_key::parse(drainFD(STDIN_FILENO));
+        auto [keyId, signer] = named_secret_key::parse(drainFD(STDIN_FILENO));
         logger->stop();
-        writeFull(getStandardOutput(), named_public_key::render(keyName, *signer->getPublicKey()));
+        writeFull(getStandardOutput(), named_public_key::render(keyId, *signer->getPublicKey()));
     }
 };
 

@@ -73,6 +73,7 @@ schemas = [
     'files' : [
       'simple.json',
       'with-signature.json',
+      'with-content-addressed-key.json',
     ],
   },
   {
@@ -173,6 +174,7 @@ schemas += [
     'files' : [
       'json-3' / 'pure.json',
       'json-3' / 'impure.json',
+      'json-3' / 'impure_content_addressed_key.json',
       'json-3' / 'empty_pure.json',
       'json-3' / 'empty_impure.json',
     ],
@@ -208,6 +210,7 @@ schemas += [
     'schema' : schema_dir / 'store-object-info-v3.yaml#/$defs/impure',
     'files' : [
       'json-3' / 'impure.json',
+      'json-3' / 'impure_content_addressed_key.json',
       'json-3' / 'empty_impure.json',
     ],
   },

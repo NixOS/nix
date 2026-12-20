@@ -123,17 +123,17 @@ struct CmdVerify : StorePathsCommand
 
                     else {
 
-                        std::set<std::pair<KeyName, crypto::Signature>> sigsSeen;
+                        std::set<std::pair<KeyId, crypto::Signature>> sigsSeen;
                         auto fingerprint = info->fingerprint(*store);
                         size_t actualSigsNeeded = std::max(sigsNeeded, (size_t) 1);
                         size_t validSigs = 0;
 
-                        auto doSigs = [&](const NamedSignatures & sigs) {
-                            for (const auto & [keyName, sig] : sigs.entries()) {
-                                if (!sigsSeen.emplace(keyName, sig).second)
+                        auto doSigs = [&](const Signatures & sigs) {
+                            for (const auto & [keyId, sig] : sigs.entries()) {
+                                if (!sigsSeen.emplace(keyId, sig).second)
                                     continue;
                                 if (validSigs < ValidPathInfo::maxSigs
-                                    && verifyDetached(fingerprint, keyName, sig, publicKeys))
+                                    && verifyDetached(fingerprint, keyId, sig, publicKeys))
                                     validSigs++;
                             }
                         };

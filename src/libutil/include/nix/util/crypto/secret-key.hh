@@ -22,10 +22,9 @@ private:
 
 public:
     /**
-     * The key in the form it is written in, suitable for `make`: for
-     * Ed25519, the 32-byte seed followed by the 32-byte public key.
+     * @return the key as a DER PKCS#8 `PrivateKeyInfo`.
      */
-    virtual Bytes render() const = 0;
+    virtual Bytes toDER() const = 0;
 
     /**
      * A signer whose secret key is held in this machine's RAM.
@@ -35,6 +34,23 @@ public:
      * public key.
      */
     static std::unique_ptr<SecretKey> make(KeyType type, BytesView secretKey);
+
+    /**
+     * Parse a secret key in either of its forms: the libsodium-style
+     * bytes of an Ed25519 key (the legacy form), or a DER PKCS#8
+     * `PrivateKeyInfo`.
+     *
+     * Both forms are tried, and exactly one of them must parse correctly
+     * for this function to succeed.
+     */
+    static std::unique_ptr<SecretKey> parse(BytesView secretKey);
+
+    /**
+     * The inverse of `parse`: the legacy form for Ed25519 keys, so that
+     * anything that only knows that form can read them, and DER
+     * otherwise.
+     */
+    virtual Bytes render() const = 0;
 
     /**
      * Generate a new secret key, held in this machine's RAM.

@@ -1070,7 +1070,7 @@ static void opServe(Strings opFlags, Strings opArgs)
                 info.deriver = store->parseStorePath(deriver);
             info.references = ServeProto::Serialise<StorePathSet>::read(*store, rconn);
             in >> info.registrationTime >> info.narSize >> info.ultimate;
-            info.sigs = ServeProto::Serialise<NamedSignatures>::read(*store, rconn);
+            info.sigs = ServeProto::Serialise<Signatures>::read(*store, rconn);
             info.ca = ContentAddress::parseOpt(readString(in));
 
             if (info.narSize == 0)
@@ -1106,15 +1106,15 @@ static void opGenerateBinaryCacheKey(Strings opFlags, Strings opArgs)
     if (opArgs.size() != 3)
         throw UsageError("three arguments expected");
     auto i = opArgs.begin();
-    std::string keyName = *i++;
-    key_name::validate(keyName);
+    KeyId keyId{*i++};
     std::string secretKeyFile = *i++;
     std::string publicKeyFile = *i++;
 
     auto signer = SecretKey::generate(KeyType::Ed25519);
+    keyId.check(*signer->getPublicKey());
 
-    writeFile(publicKeyFile, named_public_key::render(keyName, *signer->getPublicKey()), 0666, FsSync::Yes);
-    writeFile(secretKeyFile, named_secret_key::render(keyName, *signer), 0600, FsSync::Yes);
+    writeFile(publicKeyFile, named_public_key::render(keyId, *signer->getPublicKey()), 0666, FsSync::Yes);
+    writeFile(secretKeyFile, named_secret_key::render(keyId, *signer), 0600, FsSync::Yes);
 }
 
 static void opVersion(Strings opFlags, Strings opArgs)

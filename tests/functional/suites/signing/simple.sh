@@ -1,10 +1,13 @@
 # shellcheck shell=bash
 
 : "${cacheDir:?}"
+: "${keyType:?}"
 
-nix-store --generate-binary-cache-key cache1.example.org "$TEST_ROOT"/sk1 "$TEST_ROOT"/pk1
+nix key generate-secret --key-name cache1.example.org --key-type "$keyType" > "$TEST_ROOT"/sk1
+nix key convert-secret-to-public < "$TEST_ROOT"/sk1 > "$TEST_ROOT"/pk1
 pk1=$(cat "$TEST_ROOT"/pk1)
-nix-store --generate-binary-cache-key cache2.example.org "$TEST_ROOT"/sk2 "$TEST_ROOT"/pk2
+nix key generate-secret --key-name cache2.example.org --key-type "$keyType" > "$TEST_ROOT"/sk2
+nix key convert-secret-to-public < "$TEST_ROOT"/sk2 > "$TEST_ROOT"/pk2
 pk2=$(cat "$TEST_ROOT"/pk2)
 
 # Build a path.
@@ -132,7 +135,8 @@ done
 
 # Test warnings about different keys and signatures sharing a key name.
 # `sk3` has the same name as `sk1`, but is a different key.
-nix-store --generate-binary-cache-key cache1.example.org "$TEST_ROOT"/sk3 "$TEST_ROOT"/pk3
+nix key generate-secret --key-name cache1.example.org --key-type "$keyType" > "$TEST_ROOT"/sk3
+nix key convert-secret-to-public < "$TEST_ROOT"/sk3 > "$TEST_ROOT"/pk3
 pk3=$(cat "$TEST_ROOT"/pk3)
 
 # Different public keys with the same name: the first one wins, with a warning.
@@ -153,6 +157,38 @@ expectStderr 0 nix copy --to "file://$TEST_ROOT/storedupname?secret-keys=$TEST_R
 # the identical signature it makes again, which `$outPath2` already has.
 expectStderr 0 nix copy --to "file://$TEST_ROOT/storesamekey?secret-keys=$TEST_ROOT/sk1,$TEST_ROOT/sk1" "$outPath2" \
     | grepQuietInverse -E "signing keys are named|multiple different signatures"
+
+# Test content-addressed keys, which are named after their hash.
+nix key generate-secret --key-type "$keyType" > "$TEST_ROOT"/sk-ca
+nix key convert-secret-to-public < "$TEST_ROOT"/sk-ca > "$TEST_ROOT"/pk-ca
+pkCA=$(cat "$TEST_ROOT"/pk-ca)
+caKeyName=${pkCA%%:*}
+[[ "$caKeyName" =~ ^sha256-.{43}=$ ]]
+
+expect 2 nix store verify "$outPath2" --sigs-needed 1 --trusted-public-keys "$pkCA"
+nix store sign --key-file "$TEST_ROOT"/sk-ca "$outPath2"
+nix store verify "$outPath2" --sigs-needed 1 --trusted-public-keys "$pkCA"
+# Signing again does not add another signature.
+nix store sign --key-file "$TEST_ROOT"/sk-ca "$outPath2" 2>&1 | grepQuiet "added 0 signatures"
+
+# A key with the hash of another one is ignored.
+expectStderr 2 nix store verify "$outPath2" --sigs-needed 1 --trusted-public-keys "$caKeyName:${pk1#*:}" \
+    | grepQuiet "is a hash, but not that of the key"
+expectStderr 1 nix key generate-secret --key-name "$caKeyName" --key-type "$keyType" \
+    | grepQuiet "is a hash, but not that of the key"
+
+# Two different signatures by the same content-addressed key are an error.
+caCache=$TEST_ROOT/ca-key-cache
+nix copy --to "file://$caCache" "$outPath2"
+narInfo=$caCache/$(basename "$outPath2" | cut -c1-32).narinfo
+grepQuiet "^Sig: $caKeyName:" "$narInfo"
+nix path-info --store "file://$caCache" "$outPath2"
+echo "Sig: $caKeyName:$(head -c 64 /dev/zero | base64 -w0)" >> "$narInfo"
+clearCacheCache
+expectStderr 1 nix path-info --store "file://$caCache" "$outPath2" \
+    | grepQuiet "two different signatures by the key with hash '$caKeyName'"
+expectStderr 1 nix store copy-sigs --substituter "file://$caCache" "$outPath2" \
+    | grepQuiet "two different signatures by the key with hash '$caKeyName'"
 
 # Different signatures with the same key name on one path: kept, with a warning.
 # (This is last, since every later read of `$outPath2` would warn too.)

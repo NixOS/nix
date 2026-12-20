@@ -91,6 +91,14 @@ static UnkeyedValidPathInfo makeFull(const Store & store, bool includeImpureInfo
     return makeFullKeyed(store, includeImpureInfo);
 }
 
+static UnkeyedValidPathInfo makeWithContentAddressedKey(const Store & store)
+{
+    auto info = makeFull(store, true);
+    info.sigs.insert(
+        "sha256-BuP9j9opu2CrWVV95h7bCuzbIxE0vjDnW0Vfjht5L6k=", crypto::Signature{.sig = Bytes(64, std::byte{'\0'})});
+    return info;
+}
+
 #define JSON_READ_TEST_V1(STEM, OBJ)                                                     \
     TEST_F(PathInfoTestV1, PathInfo_##STEM##_from_json)                                  \
     {                                                                                    \
@@ -183,6 +191,7 @@ JSON_TEST_V3(empty_pure, makeEmpty(), false)
 JSON_TEST_V3(empty_impure, makeEmpty(), true)
 JSON_TEST_V3(pure, makeFull(*store, false), false)
 JSON_TEST_V3(impure, makeFull(*store, true), true)
+JSON_TEST_V3(impure_content_addressed_key, makeWithContentAddressedKey(*store), true)
 
 #undef JSON_TEST_V1
 #undef JSON_READ_TEST_V1

@@ -96,7 +96,7 @@ struct UnkeyedValidPathInfo
      */
     bool ultimate = false;
 
-    NamedSignatures sigs;
+    Signatures sigs;
 
     /**
      * If non-empty, an assertion that the path is content-addressed,
@@ -193,15 +193,15 @@ struct ValidPathInfo : virtual UnkeyedValidPathInfo
      * produced by one of the specified keys, or maxSigs if the path
      * is content-addressed.
      */
-    size_t checkSignatures(const StoreDirConfig & store, const NamedPublicKeys & publicKeys) const;
+    size_t checkSignatures(const StoreDirConfig & store, const PublicKeys & publicKeys) const;
 
     /**
      * Verify a single signature.
      */
     bool checkSignature(
         const StoreDirConfig & store,
-        const NamedPublicKeys & publicKeys,
-        const KeyName & keyName,
+        const PublicKeys & publicKeys,
+        const KeyId & keyId,
         const crypto::Signature & sig) const;
 
     /**

@@ -35,7 +35,9 @@ std::string DrvOutput::to_string() const
 
 std::string UnkeyedRealisation::fingerprint(const DrvOutput & key) const
 {
-    auto serialised = static_cast<nlohmann::json>(Realisation{*this, key});
+    auto withoutSignatures = *this;
+    withoutSignatures.signatures = {};
+    auto serialised = static_cast<nlohmann::json>(Realisation{withoutSignatures, key});
     auto value = serialised.find("value");
     assert(value != serialised.end());
     value->erase("signatures");
@@ -45,21 +47,18 @@ std::string UnkeyedRealisation::fingerprint(const DrvOutput & key) const
 void UnkeyedRealisation::sign(const DrvOutput & key, const NamedSigners & signers)
 {
     auto fingerprint = this->fingerprint(key);
-    for (auto & [keyName, signer] : signers.get()) {
-        signatures.insert(keyName, signer->signDetached(fingerprint));
+    for (auto & [keyId, signer] : signers.get()) {
+        signatures.insert(keyId, signer->signDetached(fingerprint));
     }
 }
 
 bool UnkeyedRealisation::checkSignature(
-    const DrvOutput & key,
-    const NamedPublicKeys & publicKeys,
-    const KeyName & keyName,
-    const crypto::Signature & sig) const
+    const DrvOutput & key, const PublicKeys & publicKeys, const KeyId & keyId, const crypto::Signature & sig) const
 {
-    return verifyDetached(fingerprint(key), keyName, sig, publicKeys);
+    return verifyDetached(fingerprint(key), keyId, sig, publicKeys);
 }
 
-size_t UnkeyedRealisation::checkSignatures(const DrvOutput & key, const NamedPublicKeys & publicKeys) const
+size_t UnkeyedRealisation::checkSignatures(const DrvOutput & key, const PublicKeys & publicKeys) const
 {
     // FIXME: Maybe we should return `maxSigs` if the realisation corresponds to
     // an input-addressed one − because in that case the drv is enough to check
@@ -67,8 +66,8 @@ size_t UnkeyedRealisation::checkSignatures(const DrvOutput & key, const NamedPub
 
     auto fingerprint = this->fingerprint(key);
     size_t good = 0;
-    for (const auto & [keyName, sig] : signatures.entries())
-        if (verifyDetached(fingerprint, keyName, sig, publicKeys))
+    for (const auto & [keyId, sig] : signatures.entries())
+        if (verifyDetached(fingerprint, keyId, sig, publicKeys))
             good++;
     return good;
 }
@@ -125,11 +124,7 @@ nix::UnkeyedRealisation adl_serializer<nix::UnkeyedRealisation>::from_json(const
 
     return UnkeyedRealisation{
         .outPath = valueAt(json, "outPath"),
-        .signatures = [&] -> NamedSignatures {
-            if (auto signaturesOpt = optionalValueAt(json, "signatures"))
-                return *signaturesOpt;
-            return {};
-        }(),
+        .signatures = json0,
     };
 }
 
@@ -137,8 +132,8 @@ void adl_serializer<nix::UnkeyedRealisation>::to_json(json & json, const nix::Un
 {
     json = {
         {"outPath", r.outPath},
-        {"signatures", r.signatures},
     };
+    json.update(static_cast<nlohmann::json>(r.signatures));
 }
 
 nix::Realisation adl_serializer<nix::Realisation>::from_json(const json & json)

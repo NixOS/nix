@@ -2,6 +2,9 @@
 
 { set +x; } 2>/dev/null
 
+# shellcheck disable=SC2034
+keyType=@KEY_TYPE@
+
 source "$_NIX_TEST_SOURCE_DIR"/common.sh
 
 set -x

@@ -81,3 +81,18 @@ additionalProperties: false
           A set of cryptographic signatures attesting to the authenticity of this build trace entry.
         items:
           "$ref": "signature-v2.yaml"
+
+      signaturesByKeyHash:
+        type: object
+        title: Signatures by Content-Addressed Keys
+        description: |
+          Like `signatures`, but by keys that are named by their hash.
+          It maps the hash of each public key to the Base64-encoded signature by that key, so there is at most one for each.
+
+          The hash is the SHA-256 of the DER X.509 `SubjectPublicKeyInfo` of the key, in [SRI](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity) form.
+
+          This field is left out if there are none.
+        patternProperties:
+          "^sha256-[A-Za-z0-9+/]{43}=$":
+            type: string
+        additionalProperties: false

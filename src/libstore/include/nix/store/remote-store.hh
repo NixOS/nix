@@ -145,7 +145,7 @@ public:
 
     bool verifyStore(bool checkContents, RepairFlag repair) override;
 
-    void addSignatures(const StorePath & storePath, const NamedSignatures & sigs) override;
+    void addSignatures(const StorePath & storePath, const Signatures & sigs) override;
 
     MissingPaths queryMissing(const std::vector<DerivedPath> & targets) override;
 

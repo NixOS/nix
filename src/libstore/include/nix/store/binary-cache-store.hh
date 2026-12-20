@@ -252,7 +252,7 @@ public:
 
     std::shared_ptr<SourceAccessor> getFSAccessor(const StorePath &, bool requireValidPath = true) override;
 
-    void addSignatures(const StorePath & storePath, const NamedSignatures & sigs) override;
+    void addSignatures(const StorePath & storePath, const Signatures & sigs) override;
 
     std::optional<std::string> getBuildLogExact(const StorePath & path) override;
 

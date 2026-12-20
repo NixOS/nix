@@ -26,8 +26,14 @@ properties:
   keyName:
     type: string
     title: Key Name
-    description: The name of the key used to produce this signature
+    description: |
+      The name of the key used to produce this signature.
+
+      Signatures by keys that are named by their hash are not in this format, but in a separate `signaturesByKeyHash` field.
   sig:
     type: string
     title: Signature Data
-    description: The raw signature bytes, Base64-encoded
+    description: |
+      The raw signature bytes, Base64-encoded.
+
+      The algorithm is not included: it is that of the public key, without which a signature cannot be used anyway.

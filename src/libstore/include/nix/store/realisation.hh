@@ -62,19 +62,16 @@ struct UnkeyedRealisation
 {
     StorePath outPath;
 
-    NamedSignatures signatures;
+    Signatures signatures;
 
     std::string fingerprint(const DrvOutput & key) const;
 
     void sign(const DrvOutput & key, const NamedSigners & signers);
 
     bool checkSignature(
-        const DrvOutput & key,
-        const NamedPublicKeys & publicKeys,
-        const KeyName & keyName,
-        const crypto::Signature & sig) const;
+        const DrvOutput & key, const PublicKeys & publicKeys, const KeyId & keyId, const crypto::Signature & sig) const;
 
-    size_t checkSignatures(const DrvOutput & key, const NamedPublicKeys & publicKeys) const;
+    size_t checkSignatures(const DrvOutput & key, const PublicKeys & publicKeys) const;
 
     /**
      * Just check the `outPath`. Signatures don't matter for this.

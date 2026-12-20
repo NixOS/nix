@@ -330,7 +330,8 @@ public:
                         std::make_shared<Realisation>(
                             UnkeyedRealisation{
                                 .outPath = StorePath{queryRealisation.getStr(0)},
-                                .signatures = nlohmann::json::parse(queryRealisation.getStr(1)),
+                                .signatures =
+                                    nlohmann::json{{"signatures", nlohmann::json::parse(queryRealisation.getStr(1))}},
                             },
                             id),
                     };
@@ -396,7 +397,9 @@ public:
                 .apply(realisation.id.drvPath.to_string())
                 .apply(realisation.id.outputName)
                 .apply(realisation.outPath.to_string())
-                .apply(static_cast<nlohmann::json>(realisation.signatures).dump())
+                /* An array with all of them, since older versions, which use
+                   the same database, only understand that. */
+                .apply(nlohmann::json(realisation.signatures.toStrings()).dump())
                 .apply(time(nullptr))
                 .exec();
         });
