@@ -22,6 +22,7 @@ headers = [ config_pub_h ] + files(
   'base-n.hh',
   'base-nix-32.hh',
   'bump-memory-resource.hh',
+  'bytes.hh',
   'callback.hh',
   'canon-path.hh',
   'checked-arithmetic.hh',
