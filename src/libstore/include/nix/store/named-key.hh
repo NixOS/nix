@@ -76,8 +76,10 @@ std::string render(const KeyName & keyName, const crypto::Signature & sig);
  * a flat list of `<key-name>:<signature-in-Base64>` strings.
  *
  * @note Multiple different signatures under the same key name are
- * accepted, to preserve existing behavior, even though only one public
- * key per name is trusted, so at most one of them can ever be valid.
+ * still accepted, to preserve existing behavior, but inserting one
+ * emits a warning. Since only one public key per name is trusted, at
+ * most one of them can ever be valid. In the future this may become an
+ * error.
  */
 struct NamedSignatures
 {
@@ -166,6 +168,9 @@ using NamedPublicKeys = std::map<KeyName, ref<const crypto::PublicKey>, std::les
  *
  * This is backed by a `std::multimap` rather than `std::map` to
  * preserve existing behavior.
+ *
+ * @warning In the future, we may switch this to `std::map`. Multiple signers with
+ * the same name will be warned if they are encountered to prepare for this.
  */
 struct NamedSigners
 {
@@ -173,6 +178,11 @@ struct NamedSigners
 
     NamedSigners() = default;
 
+    /**
+     * A signer with the same public key as an earlier one under the same
+     * name is skipped. A signer with a different public key is kept, with
+     * a warning, since verifiers only trust one key per name.
+     */
     explicit NamedSigners(std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signers);
 
     const Map & get() const &

@@ -250,6 +250,48 @@ clearCacheCache
 nix-store -r "$outPath" --substituters "file://$cacheDir2 file://$cacheDir" --trusted-public-keys "$publicKey"
 
 
+# Duplicate signatures under one key name.
+sigCount() {
+    nix path-info --store "$1" --json --json-format 2 "$outPath" | jq ".info.[].signatures | length"
+}
+
+# The same `Sig:` line repeated is just one signature, and not worth
+# warning about.
+cacheDir3=$TEST_ROOT/binary-cache-3
+rm -rf "$cacheDir3"
+cp -r "$cacheDir" "$cacheDir3"
+for i in "$cacheDir3"/*.narinfo; do
+    sigs=$(grep "^Sig:" "$i")
+    echo "$sigs" >> "$i"
+done
+
+clearStore
+clearCacheCache
+
+expectStderr 0 nix-store -r "$outPath" --substituters "file://$cacheDir3" --trusted-public-keys "$publicKey" \
+    | grepQuietInverse "multiple different signatures"
+[[ $(sigCount "file://$cacheDir3") == 1 ]]
+
+# A different signature under the same key name is kept alongside the
+# first, with a warning. Either key, being the one trusted under that
+# name, then accepts the path.
+# (Signing writes to the cache, so it must not be forced to use HTTP.)
+cacheDir4=$TEST_ROOT/binary-cache-4
+rm -rf "$cacheDir4"
+cp -r "$cacheDir" "$cacheDir4"
+
+_NIX_FORCE_HTTP='' expectStderr 0 nix store sign -r --store "file://$cacheDir4" --key-file "$TEST_ROOT/sk2" "$outPath" \
+    | grepQuiet "multiple different signatures with key name 'test.nixos.org-1'"
+[[ $(sigCount "file://$cacheDir4") == 2 ]]
+
+for key in "$publicKey" "$badKey"; do
+    clearStore
+    clearCacheCache
+    expectStderr 0 nix-store -r "$outPath" --substituters "file://$cacheDir4" --trusted-public-keys "$key" \
+        | grepQuiet "multiple different signatures with key name 'test.nixos.org-1'"
+done
+
+
 unset _NIX_FORCE_HTTP
 
 

@@ -108,7 +108,14 @@ NamedSignatures::NamedSignatures(std::initializer_list<std::pair<KeyName, crypto
 
 bool NamedSignatures::insert(KeyName keyName, crypto::Signature sig)
 {
-    return map[keyName].insert(std::move(sig)).second;
+    auto & keySigs = map[keyName];
+    auto inserted = keySigs.insert(std::move(sig)).second;
+    if (inserted && keySigs.size() > 1)
+        warn(
+            "encountered multiple different signatures with key name '%s'; "
+            "at most one of them can be valid, since only one key per name is trusted",
+            keyName);
+    return inserted;
 }
 
 void NamedSignatures::insert(const NamedSignatures & sigs)
@@ -204,15 +211,35 @@ std::string named_public_key::render(const KeyName & name, const crypto::PublicK
 
 NamedSigners::NamedSigners(std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signers)
 {
-    for (auto & [keyName, signer] : signers)
+    for (auto & [keyName, signer] : signers) {
+        auto [begin, end] = map.equal_range(keyName);
+        if (std::ranges::any_of(std::ranges::subrange(begin, end), [&](const auto & other) {
+                /* The same key listed twice. */
+                return other.second->getPublicKey()->rawPublicKey() == signer->getPublicKey()->rawPublicKey();
+            }))
+            continue;
+        if (begin != end)
+            warn(
+                "multiple different signing keys are named '%s'; "
+                "paths will be signed with all of them, but verifiers only trust one key per name",
+                keyName);
         map.emplace(std::move(keyName), std::move(signer));
+    }
 }
 
 NamedPublicKeys getDefaultPublicKeys()
 {
     NamedPublicKeys publicKeys;
 
-    auto addKey = [&](KeyName name, ref<const crypto::PublicKey> key) { publicKeys.try_emplace(std::move(name), key); };
+    auto addKey = [&](KeyName name, ref<const crypto::PublicKey> key) {
+        auto [existing, inserted] = publicKeys.try_emplace(std::move(name), key);
+        /* The same key may be listed twice, e.g. in both
+           `trusted-public-keys` and `secret-key-files`. */
+        if (!inserted && existing->second->rawPublicKey() != key->rawPublicKey())
+            warn(
+                "ignoring public key named '%s', because a different key with that name was already given",
+                existing->first);
+    };
 
     for (const auto & s : settings.trustedPublicKeys.get()) {
         try {
