@@ -181,6 +181,8 @@ sources = [ config_priv_h ] + files(
   'config-global.cc',
   'configuration.cc',
   'crypto.cc',
+  'crypto/key-type.cc',
+  'crypto/oid.cc',
   'current-process.cc',
   'english.cc',
   'environment-variables.cc',

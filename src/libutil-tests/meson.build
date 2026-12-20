@@ -44,6 +44,7 @@ sources = files(
   'closure.cc',
   'compression.cc',
   'config.cc',
+  'crypto/oid.cc',
   'crypto/secret-key.cc',
   'current-process.cc',
   'environment-variables.cc',

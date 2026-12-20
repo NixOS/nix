@@ -8,7 +8,7 @@
 namespace rc {
 
 /**
- * Arbitrary non-empty signature bytes. Not necessarily a valid
+ * Arbitrary Ed25519 signature bytes. Not necessarily a valid
  * signature by any key.
  */
 template<>

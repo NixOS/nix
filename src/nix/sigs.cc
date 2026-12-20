@@ -173,7 +173,9 @@ struct CmdKeyGenerateSecret : Command
     {
         logger->stop();
         key_name::validate(keyName);
-        writeFull(getStandardOutput(), named_secret_key::render(keyName, *crypto::SecretKey::generate()));
+        writeFull(
+            getStandardOutput(),
+            named_secret_key::render(keyName, *crypto::SecretKey::generate(crypto::KeyType::Ed25519)));
     }
 };
 

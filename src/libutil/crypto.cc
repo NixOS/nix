@@ -15,11 +15,24 @@
 
 namespace nix::crypto {
 
+Signature Signature::fromEd25519(Bytes sig)
+{
+    return Signature{
+        .algorithm = key_type::oid(KeyType::Ed25519),
+        .sig = std::move(sig),
+    };
+}
+
 void Signer::anchor() {}
 
 void SecretKey::anchor() {}
 
 void PublicKey::anchor() {}
+
+bool PublicKey::operator==(const PublicKey & other) const
+{
+    return getKeyType() == other.getKeyType() && render() == other.render();
+}
 
 /* crypto_sign_SEEDBYTES, size of the private key. */
 static constexpr std::size_t ed25519SeedBytes = 32;
@@ -40,6 +53,7 @@ namespace nix::openssl {
 using crypto::ed25519PublicKeyBytes;
 using crypto::ed25519SeedBytes;
 using crypto::ed25519SignatureBytes;
+using crypto::KeyType;
 using crypto::Signature;
 
 /**
@@ -89,12 +103,12 @@ struct PublicKey : crypto::PublicKey
      */
     openssl::EVPPKey publicKey;
 
-    /**
-     * @param key the raw bytes of an Ed25519 public key.
-     */
-    static ref<const PublicKey> make(BytesView key);
+    KeyType getKeyType() const override
+    {
+        return KeyType::Ed25519;
+    }
 
-    Bytes rawPublicKey() const override
+    Bytes render() const override
     {
         return rawEd25519PublicKey(*publicKey);
     }
@@ -107,20 +121,10 @@ struct PublicKey : crypto::PublicKey
     }
 };
 
-ref<const PublicKey> PublicKey::make(BytesView key)
-{
-    if (key.size() != ed25519PublicKeyBytes)
-        throw Error("public key is not valid");
-    auto publicKey = openssl::EVPPKey(
-        ::EVP_PKEY_new_raw_public_key(
-            EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(key.data()), key.size()));
-    if (!publicKey)
-        throw OpenSSLError("public key is not valid: %s");
-    return make_ref<PublicKey>(std::move(publicKey));
-}
-
 bool PublicKey::verifyDetached(std::string_view data, const Signature & sig) const
 {
+    if (sig.algorithm != crypto::key_type::oid(getKeyType()))
+        return false;
     if (sig.sig.size() != ed25519SignatureBytes)
         throw Error("signature is not valid");
     auto mdctx = openssl::EVPMdCtx(::EVP_MD_CTX_new());
@@ -166,7 +170,12 @@ struct SecretKey : crypto::SecretKey
         return publicKey;
     }
 
-    Bytes rawSecretKey() const override;
+    Bytes render() const override;
+
+    KeyType getKeyType() const override
+    {
+        return KeyType::Ed25519;
+    }
 };
 
 Signature SecretKey::signDetached(std::string_view data) const
@@ -186,7 +195,7 @@ Signature SecretKey::signDetached(std::string_view data) const
     return Signature::fromEd25519(to_owned(std::as_bytes(std::span{sig}).first(sigLen)));
 }
 
-Bytes SecretKey::rawSecretKey() const
+Bytes SecretKey::render() const
 {
     std::array<unsigned char, ed25519SeedBytes> seed;
     std::size_t seedLen = seed.size();
@@ -207,41 +216,69 @@ Bytes SecretKey::rawSecretKey() const
 
 namespace nix::crypto {
 
-ref<const PublicKey> PublicKey::make(BytesView key)
+ref<const PublicKey> PublicKey::make(KeyType type, BytesView key)
 {
-    return openssl::PublicKey::make(key);
+    switch (type) {
+    case KeyType::Ed25519: {
+        if (key.size() != ed25519PublicKeyBytes)
+            throw Error("public key is not valid");
+        auto publicKey = openssl::EVPPKey(
+            ::EVP_PKEY_new_raw_public_key(
+                EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(key.data()), key.size()));
+        if (!publicKey)
+            throw OpenSSLError("public key is not valid: %s");
+        return make_ref<openssl::PublicKey>(std::move(publicKey));
+    }
+    default:
+        unreachable();
+    }
 }
 
-std::unique_ptr<SecretKey> SecretKey::make(BytesView secretKey)
+std::unique_ptr<SecretKey> SecretKey::make(KeyType type, BytesView secretKey)
 {
-    if (secretKey.size() != ed25519SecretKeyBytes)
-        throw Error("secret key is not valid");
-    auto keyPair = openssl::EVPPKey(
-        ::EVP_PKEY_new_raw_private_key(
-            EVP_PKEY_ED25519, nullptr, reinterpret_cast<const unsigned char *>(secretKey.data()), ed25519SeedBytes));
-    if (!keyPair)
-        throw OpenSSLError("secret key is not valid: %s");
-    /* libsodium stored the public key in the second 32 byte chunk of the
-       "secret" key. Check that it is the one belonging to the seed:
-       signing with a mismatched public key can leak the private key, see
-       https://arxiv.org/abs/2308.15009. */
-    if (!std::ranges::equal(openssl::rawEd25519PublicKey(*keyPair), secretKey.subspan(ed25519SeedBytes)))
-        throw Error("secret key is not valid: its public key part does not match its seed");
-    return std::make_unique<openssl::SecretKey>(std::move(keyPair));
+    switch (type) {
+    case KeyType::Ed25519: {
+        if (secretKey.size() != ed25519SecretKeyBytes)
+            throw Error("secret key is not valid");
+        auto keyPair = openssl::EVPPKey(
+            ::EVP_PKEY_new_raw_private_key(
+                EVP_PKEY_ED25519,
+                nullptr,
+                reinterpret_cast<const unsigned char *>(secretKey.data()),
+                ed25519SeedBytes));
+        if (!keyPair)
+            throw OpenSSLError("secret key is not valid: %s");
+        /* libsodium stored the public key in the second 32 byte chunk of the
+           "secret" key. Check that it is the one belonging to the seed:
+           signing with a mismatched public key can leak the private key, see
+           https://arxiv.org/abs/2308.15009. */
+        if (!std::ranges::equal(openssl::rawEd25519PublicKey(*keyPair), secretKey.subspan(ed25519SeedBytes)))
+            throw Error("secret key is not valid: its public key part does not match its seed");
+        return std::make_unique<openssl::SecretKey>(std::move(keyPair));
+    }
+    default:
+        unreachable();
+    }
 }
 
-std::unique_ptr<SecretKey> SecretKey::generate()
+std::unique_ptr<SecretKey> SecretKey::generate(KeyType type)
 {
-    auto pctx = openssl::EVPPKeyCtx(::EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr));
-    if (!pctx)
-        throw OpenSSLError("creating an EVP_PKEY_CTX: %s");
-    if (::EVP_PKEY_keygen_init(pctx.get()) != 1)
-        throw OpenSSLError("setting up EVP_PKEY_CTX for key generation: %s");
-    openssl::EVPPKey keyPair;
-    if (::EVP_PKEY_keygen(pctx.get(), Setter(keyPair)) != 1)
-        throw OpenSSLError("generating an ed25519 key pair: %s");
-    assert(keyPair); /* Sanity check. */
-    return std::make_unique<openssl::SecretKey>(std::move(keyPair));
+    switch (type) {
+    case KeyType::Ed25519: {
+        auto pctx = openssl::EVPPKeyCtx(::EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr));
+        if (!pctx)
+            throw OpenSSLError("creating an EVP_PKEY_CTX: %s");
+        if (::EVP_PKEY_keygen_init(pctx.get()) != 1)
+            throw OpenSSLError("setting up EVP_PKEY_CTX for key generation: %s");
+        openssl::EVPPKey keyPair;
+        if (::EVP_PKEY_keygen(pctx.get(), Setter(keyPair)) != 1)
+            throw OpenSSLError("generating an ed25519 key pair: %s");
+        assert(keyPair); /* Sanity check. */
+        return std::make_unique<openssl::SecretKey>(std::move(keyPair));
+    }
+    default:
+        unreachable();
+    }
 }
 
 } // namespace nix::crypto
@@ -250,6 +287,10 @@ namespace nlohmann {
 
 void adl_serializer<nix::crypto::Signature>::to_json(json & j, const nix::crypto::Signature & sig)
 {
+    /* This form does not say what the algorithm is, so it can only hold
+       the one there was before. */
+    if (sig.algorithm != nix::crypto::key_type::oid(nix::crypto::KeyType::Ed25519))
+        throw nix::Error("cannot write a signature for the algorithm with OID '%s' as JSON", sig.algorithm.to_string());
     j = nix::base64::encode(sig.sig);
 }
 

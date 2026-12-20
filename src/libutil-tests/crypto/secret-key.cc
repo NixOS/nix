@@ -1,13 +1,18 @@
 #include "nix/util/crypto/secret-key.hh"
 #include "nix/util/base-n.hh"
 
+#include <algorithm>
+
 #include <gtest/gtest.h>
 
 namespace nix {
 
-TEST(secret_key, signAndVerify)
+struct SecretKeyTest : ::testing::TestWithParam<crypto::KeyType>
+{};
+
+TEST_P(SecretKeyTest, signAndVerify)
 {
-    auto signer = crypto::SecretKey::generate();
+    auto signer = crypto::SecretKey::generate(GetParam());
     auto pk = signer->getPublicKey();
 
     auto sig = signer->signDetached("hello world");
@@ -17,6 +22,16 @@ TEST(secret_key, signAndVerify)
     ASSERT_TRUE(pk->verifyDetached("hello world", sig));
     ASSERT_FALSE(pk->verifyDetached("goodbye world", sig));
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    secret_key,
+    SecretKeyTest,
+    ::testing::Values(crypto::KeyType::Ed25519),
+    [](const ::testing::TestParamInfo<crypto::KeyType> & info) {
+        std::string name{crypto::key_type::print(info.param)};
+        std::ranges::replace(name, '-', '_');
+        return name;
+    });
 
 TEST(secret_key, rfc8032TestVector)
 {
@@ -39,13 +54,13 @@ TEST(secret_key, rfc8032TestVector)
         "3dca179c138ac17ad9bef1177331a704");
 
     // libsodium's 64-byte secret key format is: seed (32) || public key (32).
-    auto signer = crypto::SecretKey::make(as_bytes(seed + pubKeyBytes));
+    auto signer = crypto::SecretKey::make(crypto::KeyType::Ed25519, as_bytes(seed + pubKeyBytes));
     auto sig = signer->signDetached(message);
 
     ASSERT_EQ(sig.sig, to_owned(as_bytes(expectedSig)));
 
     auto pk = signer->getPublicKey();
-    ASSERT_EQ(pk->rawPublicKey(), to_owned(as_bytes(pubKeyBytes)));
+    ASSERT_EQ(pk->render(), to_owned(as_bytes(pubKeyBytes)));
     ASSERT_TRUE(pk->verifyDetached(message, sig));
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 ///@file
 
+#include "nix/util/crypto/key-type.hh"
 #include "nix/util/crypto/signature.hh"
 #include "nix/util/ref.hh"
 
@@ -23,9 +24,16 @@ public:
     virtual ~PublicKey() = default;
 
     /**
-     * The raw public key bytes.
+     * Only known @ref KeyType and not arbitrary @ref Oid because no need at
+     * this time to preserve arbitrary public keys we don't understand.
      */
-    virtual Bytes rawPublicKey() const = 0;
+    virtual KeyType getKeyType() const = 0;
+
+    /**
+     * The key in the form it is written in: for Ed25519, the raw key
+     * bytes.
+     */
+    virtual Bytes render() const = 0;
 
     /**
      * @return true iff `sig` is a correct signature over `data` using
@@ -34,9 +42,15 @@ public:
     virtual bool verifyDetached(std::string_view data, const Signature & sig) const = 0;
 
     /**
-     * @param key the raw bytes of an Ed25519 public key.
+     * Public keys are equal when they are for the same algorithm, and
+     * have the same key bits.
      */
-    static ref<const PublicKey> make(BytesView key);
+    bool operator==(const PublicKey & other) const;
+
+    /**
+     * @param key the raw bytes of a public key of the given type.
+     */
+    static ref<const PublicKey> make(KeyType type, BytesView key);
 };
 
 } // namespace nix::crypto

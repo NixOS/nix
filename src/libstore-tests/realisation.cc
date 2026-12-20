@@ -214,11 +214,11 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace("wrong-key", crypto::SecretKey::generate()->getPublicKey());
+    publicKeys.emplace("wrong-key", crypto::SecretKey::generate(crypto::KeyType::Ed25519)->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, crypto::SecretKey::make(testSecretKey->rawSecretKey()));
+    signerList.emplace_back(testKeyName, crypto::SecretKey::make(crypto::KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 
@@ -234,7 +234,7 @@ TEST_P(RealisationSigningTest, verify_rejects_tampered_outpath)
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
     std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, crypto::SecretKey::make(testSecretKey->rawSecretKey()));
+    signerList.emplace_back(testKeyName, crypto::SecretKey::make(crypto::KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 

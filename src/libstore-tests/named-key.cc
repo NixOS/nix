@@ -4,6 +4,8 @@
 #include "nix/util/strings.hh"
 #include "nix/util/util.hh"
 
+#include <nlohmann/json.hpp>
+
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
@@ -64,7 +66,7 @@ TEST(key_name, parsedKeysAndSignaturesAreChecked)
 
 TEST(named_keys, verify)
 {
-    auto signer = crypto::SecretKey::generate();
+    auto signer = crypto::SecretKey::generate(crypto::KeyType::Ed25519);
     NamedPublicKeys publicKeys;
     publicKeys.emplace("test-key-1", signer->getPublicKey());
 
@@ -75,16 +77,16 @@ TEST(named_keys, verify)
 
 TEST(named_keys, roundTrip)
 {
-    auto sk = crypto::SecretKey::generate();
+    auto sk = crypto::SecretKey::generate(crypto::KeyType::Ed25519);
     auto pk = sk->getPublicKey();
 
     auto [skName, sk2] = named_secret_key::parse(named_secret_key::render("test-key-1", *sk));
     ASSERT_EQ(skName, "test-key-1");
-    ASSERT_EQ(sk2->rawSecretKey(), sk->rawSecretKey());
+    ASSERT_EQ(sk2->render(), sk->render());
 
     auto [pkName, pk2] = named_public_key::parse(named_public_key::render("test-key-1", *pk));
     ASSERT_EQ(pkName, "test-key-1");
-    ASSERT_EQ(pk2->rawPublicKey(), pk->rawPublicKey());
+    ASSERT_TRUE(*pk2 == *pk);
 }
 
 TEST(signatures, insertDeduplicates)
@@ -121,6 +123,31 @@ TEST(signatures, stringRoundTrip)
     };
 
     ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
+}
+
+/* A signature for an algorithm other than Ed25519, ML-DSA-87. */
+static crypto::Signature otherSig(Bytes sig = Bytes(3, std::byte{'x'}))
+{
+    return crypto::Signature{
+        .algorithm = crypto::Oid{{2, 16, 840, 1, 101, 3, 4, 3, 19}},
+        .sig = std::move(sig),
+    };
+}
+
+TEST(signatures, otherAlgorithmCannotBeWritten)
+{
+    /* Neither form says what the algorithm is. */
+    ASSERT_THROW(named_signature::render("key", otherSig()), Error);
+    ASSERT_THROW(nlohmann::json(NamedSignatures{{"key", otherSig()}}), Error);
+}
+
+TEST(signatures, otherAlgorithmDoesNotVerify)
+{
+    auto signer = crypto::SecretKey::generate(crypto::KeyType::Ed25519);
+    auto sig = signer->signDetached("hello world");
+    ASSERT_TRUE(signer->getPublicKey()->verifyDetached("hello world", sig));
+    /* The very same bytes, but for another algorithm. */
+    ASSERT_FALSE(signer->getPublicKey()->verifyDetached("hello world", otherSig(sig.sig)));
 }
 
 } // namespace nix

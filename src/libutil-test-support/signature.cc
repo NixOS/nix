@@ -7,7 +7,9 @@ namespace rc {
 
 Gen<nix::crypto::Signature> Arbitrary<nix::crypto::Signature>::arbitrary()
 {
-    return gen::map(gen::nonEmpty(gen::arbitrary<std::string>()), [](std::string s) {
+    /* Ed25519 signatures are 64 bytes, and only signatures of that
+       length can be in the legacy form. */
+    return gen::map(gen::container<std::string>(64, gen::arbitrary<char>()), [](std::string s) {
         return nix::crypto::Signature::fromEd25519(nix::to_owned(nix::as_bytes(s)));
     });
 }
