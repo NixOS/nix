@@ -35,6 +35,13 @@ using SubmoduleHandle = Handle<git_submodule, git_submodule_free>;
 
 #define CHECK_LIBGIT(expr) ASSERT_TRUE((expr) >= 0) << git_error_last()
 
+static void initRepo(RepoHandle & repo, const std::filesystem::path & path)
+{
+    git_repository * raw = nullptr;
+    CHECK_LIBGIT(git_repository_init(&raw, path.string().c_str(), /*is_bare=*/0));
+    repo.reset(raw);
+}
+
 static void commitAll(git_repository * repo, const char * msg)
 {
     IndexHandle idx;
@@ -132,20 +139,15 @@ TEST_F(GitTest, submodulePeriodSupport)
 
     // 1) Create sub repo
     {
-        git_repository * raw = nullptr;
-        CHECK_LIBGIT(git_repository_init(&raw, submodulePath.string().c_str(), /*is_bare=*/0));
-        RepoHandle sub(raw);
+        RepoHandle sub;
+        ASSERT_NO_FATAL_FAILURE(initRepo(sub, submodulePath));
         writeFile(submodulePath / "lib.txt", "hello from submodule\n");
         commitAll(sub.get(), "init sub");
     }
 
     // 2) Create super repo
     RepoHandle super;
-    {
-        git_repository * raw = nullptr;
-        CHECK_LIBGIT(git_repository_init(&raw, repoPath.string().c_str(), /*is_bare=*/0));
-        super.reset(raw);
-    }
+    ASSERT_NO_FATAL_FAILURE(initRepo(super, repoPath));
 
     writeFile(repoPath / "README.md", "# super\n");
     commitAll(super.get(), "init super");
