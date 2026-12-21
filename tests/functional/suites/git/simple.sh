@@ -1,6 +1,8 @@
 # shellcheck disable=SC2164
 # shellcheck shell=bash
 
+: "${zeroRev:?}"
+
 # Intentionally not in a canonical form
 # See https://github.com/NixOS/nix/issues/6195
 repo=$TEST_ROOT/./git
@@ -115,7 +117,7 @@ path2=$(nix eval --impure --raw --expr "(builtins.fetchGit $repo).outPath")
 [ ! -e "$path2"/.git ]
 [[ $(cat "$path2"/dir1/foo) = foo ]]
 
-[[ $(nix eval --impure --raw --expr "(builtins.fetchGit $repo).rev") = 0000000000000000000000000000000000000000 ]]
+[[ $(nix eval --impure --raw --expr "(builtins.fetchGit $repo).rev") = "$zeroRev" ]]
 [[ $(nix eval --impure --raw --expr "(builtins.fetchGit $repo).dirtyRev") = "${rev2}-dirty" ]]
 [[ $(nix eval --impure --raw --expr "(builtins.fetchGit $repo).dirtyShortRev") = "${rev2:0:7}-dirty" ]]
 
@@ -168,7 +170,7 @@ path2=$(nix eval --impure --raw --expr "(builtins.fetchGit \"file://$repo\").out
 # Using local path with branch other than 'master' should work when clean or dirty
 path3=$(nix eval --impure --raw --expr "(builtins.fetchGit $repo).outPath")
 # (check dirty-tree handling was used)
-[[ $(nix eval --impure --raw --expr "(builtins.fetchGit $repo).rev") = 0000000000000000000000000000000000000000 ]]
+[[ $(nix eval --impure --raw --expr "(builtins.fetchGit $repo).rev") = "$zeroRev" ]]
 [[ $(nix eval --impure --raw --expr "(builtins.fetchGit $repo).shortRev") = 0000000 ]]
 # Making a dirty tree clean again and fetching it should
 # record correct revision information. See: #4140
@@ -282,10 +284,12 @@ path11=$(nix eval --impure --raw --expr "(builtins.fetchGit ./.).outPath")
 empty="$TEST_ROOT/empty"
 createGitRepo "$empty"
 
-# XXX: Why does this work for sha256 repositories????
-emptyAttrs="{ lastModified = 0; lastModifiedDate = \"19700101000000\"; narHash = \"sha256-pQpattmS9VmO3ZIQUFn66az8GSmB4IvYhTTCFn6SUmo=\"; rev = \"0000000000000000000000000000000000000000\"; revCount = 0; shortRev = \"0000000\"; submodules = false; }"
+emptyAttrs="{ lastModified = 0; lastModifiedDate = \"19700101000000\"; narHash = \"sha256-pQpattmS9VmO3ZIQUFn66az8GSmB4IvYhTTCFn6SUmo=\"; rev = \"$zeroRev\"; revCount = 0; shortRev = \"0000000\"; submodules = false; }"
 result=$(nix eval --impure --expr "builtins.removeAttrs (builtins.fetchGit $empty) [\"outPath\"]")
 [[ "$result" = "$emptyAttrs" ]]
+
+# An input with an all-zero `rev` is not locked.
+expectStderr 1 nix eval --expr "builtins.fetchGit { url = \"file://$empty\"; rev = \"$zeroRev\"; }" | grepQuiet "'fetchGit' doesn't fetch unlocked input '.*rev=$zeroRev'"
 
 echo foo > "$empty/x"
 
@@ -294,7 +298,9 @@ result=$(nix eval --impure --expr "builtins.removeAttrs (builtins.fetchGit $empt
 
 git -C "$empty" add x
 
-expected_attrs="{ lastModified = 0; lastModifiedDate = \"19700101000000\"; narHash = \"sha256-wzlAGjxKxpaWdqVhlq55q5Gxo4Bf860+kLeEa/v02As=\"; rev = \"0000000000000000000000000000000000000000\"; revCount = 0; shortRev = \"0000000\"; submodules = false; }"
+# The attrset that `builtins.fetchGit` returns for a dirty Git working directory
+# has the zero rev as its `rev`.
+expected_attrs="{ lastModified = 0; lastModifiedDate = \"19700101000000\"; narHash = \"sha256-wzlAGjxKxpaWdqVhlq55q5Gxo4Bf860+kLeEa/v02As=\"; rev = \"$zeroRev\"; revCount = 0; shortRev = \"0000000\"; submodules = false; }"
 result=$(nix eval --impure --expr "builtins.removeAttrs (builtins.fetchGit $empty) [\"outPath\"]")
 [[ "$result" = "$expected_attrs" ]]
 
@@ -305,4 +311,21 @@ git -C "$empty" config user.email "foobar@example.com"
 git -C "$empty" config user.name "Foobar"
 git -C "$empty" commit --allow-empty --allow-empty-message --message ""
 
-nix eval --impure --expr "let attrs = builtins.fetchGit $empty; in assert attrs.lastModified != 0; assert attrs.rev != \"0000000000000000000000000000000000000000\"; assert attrs.revCount == 1; true"
+nix eval --impure --expr "let attrs = builtins.fetchGit $empty; in assert attrs.lastModified != 0; assert attrs.rev == \"$(git -C "$empty" rev-parse HEAD)\"; assert attrs.revCount == 1; true"
+
+# The repository changes between two `builtins.fetchGit` calls in one
+# evaluation: its `.git` is removed. The second call gets its fetch result from
+# the input cache, and then cannot read the object format for the zero rev. Nix
+# must report that as an error, and must not crash.
+gone="$TEST_ROOT/gone"
+createGitRepo "$gone"
+echo foo > "$gone/x"
+git -C "$gone" add x
+expectStderr 1 nix eval --impure --allow-unsafe-native-code-during-evaluation --raw --expr "
+  let
+    first = (builtins.fetchGit $gone).rev;
+    removed = builtins.exec [ \"sh\" \"-c\" \"rm -rf $gone/.git; echo null\" ];
+  in
+  builtins.seq first (builtins.seq removed (builtins.fetchGit $gone).rev)
+" | grepQuiet "error: cannot read the Git object format of input 'git+file://$gone?exportIgnore=1', because its path is not a Git working directory; the repository may have changed during evaluation"
+[[ ! -e "$gone/.git" ]]

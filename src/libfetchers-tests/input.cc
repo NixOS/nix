@@ -214,6 +214,26 @@ TEST_F(GitHubInputTest, throwOnInvalidURLParam)
         ::testing::ThrowsMessage<BadURL>(testing::HasSubstrIgnoreANSIMatcher("tag")));
 }
 
+/* A git input whose `rev` is all zeros is not locked, whether the `rev` has
+   40 hex characters (SHA-1) or 64 (SHA-256). */
+TEST(GitInputTest, zeroRevIsNotLocked)
+{
+    Settings settings;
+    auto isLocked = [&](const std::string & rev) {
+        return Input::fromAttrs({
+                                    {"type", Attr("git")},
+                                    {"url", Attr("https://example.org/repo.git")},
+                                    {"rev", Attr(rev)},
+                                })
+            .isLocked(settings);
+    };
+
+    EXPECT_FALSE(isLocked(std::string(40, '0')));
+    EXPECT_FALSE(isLocked(std::string(64, '0')));
+    EXPECT_TRUE(isLocked(std::string(39, '0') + "1"));
+    EXPECT_TRUE(isLocked(std::string(63, '0') + "1"));
+}
+
 } // namespace fetchers
 
 } // namespace nix

@@ -96,6 +96,11 @@ struct GitRepo
 
     virtual GitObjectFormat getObjectFormat() const = 0;
 
+    /**
+     * The zero rev (see `gitZeroRev`) of this repo's object format.
+     */
+    Hash getZeroRev() const;
+
     /* Return the commit hash to which a ref points. */
     virtual Hash resolveRef(std::string ref) = 0;
 
@@ -113,7 +118,13 @@ struct GitRepo
 
     struct WorkdirInfo
     {
+        /* Whether any tracked file differs between HEAD and the index, or
+           between the index and the Git working directory.
+           getWorkdirInfo() does not look inside submodules. */
         bool isDirty = false;
+
+        /* The object format of the repo, which is configured independently of its commits, which may not exist yet. */
+        GitObjectFormat objectFormat;
 
         /* The checked out commit, or nullopt if there are no commits
            in the repo yet. */
@@ -131,6 +142,13 @@ struct GitRepo
 
         /* The submodules listed in .gitmodules of this workdir. */
         std::vector<Submodule> submodules;
+
+        /* No default constructor, so that every caller states the object
+           format. */
+        explicit WorkdirInfo(GitObjectFormat objectFormat)
+            : objectFormat(objectFormat)
+        {
+        }
     };
 
     virtual WorkdirInfo getWorkdirInfo() = 0;
@@ -190,7 +208,7 @@ struct GitRepo
 
 struct GitRepoPool : merkle::FileSinkBuilder
 {
-    virtual ~GitRepoPool() = default;
+    ~GitRepoPool() override;
 
     static ref<GitRepoPool> create(const std::filesystem::path & path, GitRepo::Options options);
 
@@ -213,5 +231,26 @@ bool isLegalRefName(const std::string & refName);
  * Both lowercase and uppercase encoding are accepted.
  */
 Hash parseGitOid(std::string_view hashStr);
+
+/**
+ * The all-zero object id of an object format, which is what Git itself
+ * writes for "no object".
+ *
+ * It is arguably not a pretty solution, and on the C++ side, we prefer
+ * to use proper types instead of a sentinel object.
+ *
+ * That said, we cannot get rid of the all-zero object id, because we
+ * don't actually want to burden expressions with the possibility of
+ * a Nix `null` value, which would cause type errors only in corner
+ * cases, therefore leading to unreliable expressions.
+ *
+ * Notably, a Git working directory without commits gets it as its `rev`,
+ * so that an expression can read `rev` before the first commit.
+ *
+ * To illustrate, users should be able to write simple expressions for
+ * the common case of *having* an actual `rev`, and then use those in a
+ * `nix flake init` template before committing, for instance.
+ */
+Hash gitZeroRev(GitObjectFormat format);
 
 } // namespace nix

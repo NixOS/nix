@@ -7,6 +7,7 @@
 #include "nix/store/store-api.hh"
 #include "nix/store/build.hh"
 #include "nix/fetchers/fetchers.hh"
+#include "nix/fetchers/git-utils.hh"
 #include "nix/store/filetransfer.hh"
 #include "nix/fetchers/registry.hh"
 #include "nix/fetchers/tarball.hh"
@@ -145,10 +146,18 @@ void emitTreeAttrs(
             attrs.alloc("rev", callPos).mkString(rev->gitRev(), state.mem);
             attrs.alloc("shortRev", callPos).mkString(rev->gitShortRev(), state.mem);
         } else if (emptyRevFallback) {
-            // Backwards compat for `builtins.fetchGit`: dirty repos return an empty sha1 as rev
-            auto emptyHash = Hash(HashAlgorithm::SHA1);
-            attrs.alloc("rev", callPos).mkString(emptyHash.gitRev(), state.mem);
-            attrs.alloc("shortRev", callPos).mkString(emptyHash.gitShortRev(), state.mem);
+            /* Backwards compat: the attrset that `builtins.fetchGit` returns
+               for a dirty Git working directory has the zero rev as its `rev`. */
+            /* `input` can come from the input cache, and the repository can
+               have changed since it was fetched. */
+            auto repoPath = input.getSourcePath();
+            if (!repoPath)
+                throw Error(
+                    "cannot read the Git object format of input '%s', because its path is not a Git working directory; the repository may have changed during evaluation",
+                    input.to_string());
+            auto zeroRev = GitRepo::openRepo(*repoPath, {})->getZeroRev();
+            attrs.alloc("rev", callPos).mkString(zeroRev.gitRev(), state.mem);
+            attrs.alloc("shortRev", callPos).mkString(zeroRev.gitShortRev(), state.mem);
         }
 
         if (auto revCount = maybeGetLazyAttr(input.attrs, "revCount"))

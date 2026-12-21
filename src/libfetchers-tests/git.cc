@@ -1,5 +1,6 @@
 #include "nix/store/globals.hh"
 #include "nix/store/dummy-store.hh"
+#include "nix/store/store-open.hh"
 #include "nix/fetchers/fetch-settings.hh"
 #include "nix/fetchers/fetchers.hh"
 #include "nix/fetchers/git-utils.hh"
@@ -34,6 +35,13 @@ using CommitHandle = Handle<git_commit, git_commit_free>;
 using SubmoduleHandle = Handle<git_submodule, git_submodule_free>;
 
 #define CHECK_LIBGIT(expr) ASSERT_TRUE((expr) >= 0) << git_error_last()
+
+static void initRepo(RepoHandle & repo, const std::filesystem::path & path)
+{
+    git_repository * raw = nullptr;
+    CHECK_LIBGIT(git_repository_init(&raw, path.string().c_str(), /*is_bare=*/0));
+    repo.reset(raw);
+}
 
 static void commitAll(git_repository * repo, const char * msg)
 {
@@ -132,20 +140,15 @@ TEST_F(GitTest, submodulePeriodSupport)
 
     // 1) Create sub repo
     {
-        git_repository * raw = nullptr;
-        CHECK_LIBGIT(git_repository_init(&raw, submodulePath.string().c_str(), /*is_bare=*/0));
-        RepoHandle sub(raw);
+        RepoHandle sub;
+        ASSERT_NO_FATAL_FAILURE(initRepo(sub, submodulePath));
         writeFile(submodulePath / "lib.txt", "hello from submodule\n");
         commitAll(sub.get(), "init sub");
     }
 
     // 2) Create super repo
     RepoHandle super;
-    {
-        git_repository * raw = nullptr;
-        CHECK_LIBGIT(git_repository_init(&raw, repoPath.string().c_str(), /*is_bare=*/0));
-        super.reset(raw);
-    }
+    ASSERT_NO_FATAL_FAILURE(initRepo(super, repoPath));
 
     writeFile(repoPath / "README.md", "# super\n");
     commitAll(super.get(), "init super");
@@ -197,6 +200,27 @@ TEST_F(GitTest, submodulePeriodSupport)
     auto [accessor, i] = input.getAccessor(settings, *store);
 
     ASSERT_EQ(accessor->readFile(CanonPath("deps/sub/lib.txt")), "hello from submodule\n");
+}
+
+/* An input with a ref and no rev is not locked, and currently gets no
+   fingerprint. */
+TEST_F(GitTest, noFingerprintForLocalRefWithoutRev)
+{
+    auto repoPath = tmpDir / "repo";
+    RepoHandle repo;
+    ASSERT_NO_FATAL_FAILURE(initRepo(repo, repoPath));
+    writeFile(repoPath / "README.md", "# repo\n");
+    commitAll(repo.get(), "init");
+
+    auto store = openStore("dummy://");
+
+    auto input = fetchers::Input::fromAttrs({
+        {"url", "file://" + encodeUrlPath(pathToUrlPath(repoPath))},
+        {"type", "git"},
+        {"ref", "main"},
+    });
+
+    ASSERT_EQ(input.getFingerprint(*store), std::nullopt);
 }
 
 } // namespace nix::fetchers
