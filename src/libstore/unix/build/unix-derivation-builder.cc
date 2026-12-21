@@ -107,8 +107,9 @@ void UnixDerivationBuilderImpl::killSandbox(bool getStats)
 {
     if (buildUser) {
         auto uid = buildUser->getUID();
-        assert(uid != 0);
-        killUser(uid);
+        auto gid = buildUser->getGID();
+        assert(uid != 0 && gid != 0);
+        killUser(uid, gid);
     }
 }
 

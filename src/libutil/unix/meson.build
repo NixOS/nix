@@ -69,6 +69,8 @@ configdata_unix.set(
   description : 'Optionally used for optimised file copying',
 )
 
+subdir('libexec')
+
 config_unix_priv_h = configure_file(
   configuration : configdata_unix,
   output : 'util-unix-config-private.hh',
