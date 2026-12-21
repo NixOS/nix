@@ -193,7 +193,7 @@ struct GitRepo
 
 struct GitRepoPool : merkle::FileSinkBuilder
 {
-    virtual ~GitRepoPool() = default;
+    ~GitRepoPool() override;
 
     static ref<GitRepoPool> create(const std::filesystem::path & path, GitRepo::Options options);
 

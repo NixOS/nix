@@ -338,6 +338,8 @@ struct TarAdapterImpl : merkle::TarAdapter
 
 namespace nix::merkle {
 
+FileSinkBuilder::~FileSinkBuilder() = default;
+
 ref<TarAdapter> makeTarSink(FileSinkBuilder & store)
 {
     return make_ref<tar::TarAdapterImpl>(store);

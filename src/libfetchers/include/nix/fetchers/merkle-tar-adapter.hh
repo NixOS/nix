@@ -46,7 +46,7 @@ struct DirectorySinkWithFinalize : merkle::DirectorySink
  */
 struct FileSinkBuilder
 {
-    virtual ~FileSinkBuilder() = default;
+    virtual ~FileSinkBuilder();
 
     /**
      * Create a sink for one directory.

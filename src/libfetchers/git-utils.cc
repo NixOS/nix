@@ -1960,6 +1960,8 @@ struct GitRepoPoolImpl : GitRepoPool
     }
 };
 
+GitRepoPool::~GitRepoPool() = default;
+
 ref<GitRepoPool> GitRepoPool::create(const std::filesystem::path & path, GitRepo::Options options)
 {
     return make_ref<GitRepoPoolImpl>(path, options);
