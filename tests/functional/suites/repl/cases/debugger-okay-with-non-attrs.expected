@@ -1,0 +1,27 @@
+info: breakpoint reached
+
+Nix <nix version> debugger
+Type :? for help.
+
+nix-repl> :env
+Env level 0
+static: 
+with: y 
+
+Env level 1
+static: 
+
+Env level 2
+static: x 
+
+Env level 3
+abort baseNameOf break builtins derivation derivationStrict dirOf false fetchGit fetchMercurial fetchTarball fetchTree fromTOML import isNull map null placeholder removeAttrs scopedImport throw toString true 
+
+nix-repl> :p x
+42
+
+nix-repl> :p y
+1
+
+nix-repl> :c
+42
