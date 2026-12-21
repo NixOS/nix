@@ -1,16 +1,91 @@
-#include <algorithm>
-
+#include "nix/store/build/goals.hh"
 #include "nix/store/build/worker.hh"
-#include "nix/store/build/store-object-substitution-goal.hh"
-#include "substituters.hh"
 #include "nix/store/nar-info.hh"
 #include "nix/store/worker-settings.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/callback.hh"
-
-#include <array>
+#include <algorithm>
+#include <concepts>
+#include <exception>
+#include <list>
+#include <optional>
+#include <type_traits>
+#include <utility>
 
 namespace nix {
+
+using Substituters = std::list<ref<Store>>;
+
+/**
+ * The outcome of @ref findFromSubstituters.
+ */
+template<typename T>
+struct SubstituterSearch
+{
+    /**
+     * What the query returned for the substituter that had it, or a
+     * falsy value if none did.
+     */
+    T found{};
+
+    /**
+     * Whether some substituter failed to answer (as opposed to not
+     * having it). Such an error is thrown instead if nothing was found
+     * and `fallback` is not set.
+     */
+    bool someFailed = false;
+};
+
+/**
+ * Try the substituters in order until `query` finds what is wanted,
+ * which it signals by returning something truthy.
+ *
+ * An error from a substituter is deferred: it is logged when the next
+ * one is tried, and the last one is thrown if nothing was found and the
+ * `fallback` setting is off; with it on, it is logged.
+ */
+template<typename T>
+asio::awaitable<SubstituterSearch<T>> findFromSubstituters(Worker & worker, const Substituters & subs, auto && query)
+    requires std::same_as<std::invoke_result_t<decltype(query), ref<Store>>, asio::awaitable<T>>
+             && std::constructible_from<bool, const T &> && std::default_initializable<T>
+{
+    SubstituterSearch<T> res;
+    /* Kept as an `std::exception_ptr`, not an `Error`, so that it is
+       rethrown with its own type. */
+    std::exception_ptr lastStoresException;
+
+    auto logLastStoresException = [&] {
+        try {
+            std::rethrow_exception(std::exchange(lastStoresException, nullptr));
+        } catch (Error & e) {
+            logError(e.info());
+        }
+    };
+
+    for (auto & sub : subs) {
+        if (lastStoresException)
+            logLastStoresException();
+
+        try {
+            res.found = co_await query(sub);
+        } catch (Error &) {
+            res.someFailed = true;
+            lastStoresException = std::current_exception();
+            continue;
+        }
+
+        if (res.found)
+            co_return res;
+    }
+
+    if (lastStoresException) {
+        if (!worker.settings.tryFallback)
+            std::rethrow_exception(lastStoresException);
+        logLastStoresException();
+    }
+
+    co_return res;
+}
 
 namespace {
 
@@ -282,5 +357,66 @@ asio::awaitable<SubstitutionResult> tryToRun(
 }
 
 } // namespace
+
+asio::awaitable<std::optional<build_trace::Value>> substituteBuildTraceEntry(GoalContext & goal, build_trace::Key id)
+{
+    auto & worker = goal.worker;
+
+    goal.trace("init");
+
+    /* If we have the entry already, we’re done */
+    for (auto * store : {&worker.store, &worker.evalStore})
+        if (auto value = store->queryRealisation(id))
+            co_return *value;
+
+    auto search = co_await findFromSubstituters<std::shared_ptr<const build_trace::Value>>(
+        worker,
+        worker.getSubstituters(),
+        [&](ref<Store> sub) -> asio::awaitable<std::shared_ptr<const build_trace::Value>> {
+            goal.trace("trying next substituter");
+
+            auto value = co_await callbackToAwaitable<std::shared_ptr<const build_trace::Value>>(
+                [sub, id](auto cb) { sub->queryRealisation(id, std::move(cb)); });
+
+            if (!value)
+                co_return nullptr;
+
+            if (!sub->config.isTrusted && worker.store.realisationIsUntrusted({.id = id, .value = *value})) {
+                warn(
+                    "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
+                    id.render(worker.store),
+                    worker.store.printStorePath(value->outPath),
+                    sub->config.getHumanReadableURI());
+                co_return nullptr;
+            }
+
+            co_return value;
+        });
+
+    if (search.found) {
+        worker.store.registerDrvOutput({.id = id, .value = *search.found}, CheckSigs);
+        goal.trace("finished");
+        co_return *search.found;
+    }
+
+    /* None left. */
+    debug(
+        "derivation output '%s' is required, but there is no substituter that can provide it", id.render(worker.store));
+
+    if (search.someFailed) {
+        worker.failedSubstitutions++;
+        worker.updateProgress();
+
+        /* Unless we may fall back on building, a substituter failing is
+           not the same as none having the entry. */
+        if (!worker.settings.tryFallback)
+            throw BuildError(
+                BuildResult::Failure::TransientFailure,
+                "some substituters failed to provide derivation output '%s' (usually happens due to networking issues); try '--fallback' to build derivation from source ",
+                id.render(worker.store));
+    }
+
+    co_return std::nullopt;
+}
 
 } // namespace nix

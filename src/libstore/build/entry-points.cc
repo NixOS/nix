@@ -1,8 +1,7 @@
 #include "nix/store/derivations.hh"
 #include "nix/store/derivation/resolution.hh"
 #include "nix/store/build/worker.hh"
-#include "nix/store/build/store-object-substitution-goal.hh"
-#include "nix/store/build/derivation-trampoline-goal.hh"
+#include "nix/store/build/goals.hh"
 #include "nix/util/strings.hh"
 #include <memory>
 
@@ -146,7 +145,10 @@ std::vector<KeyedBuildResult> Worker::buildPathsWithResults(const std::vector<De
 
 BuildResult Worker::buildDerivation(const StorePath & drvPath, const BasicDerivation & drv, BuildMode buildMode)
 {
-    auto goal = makeDerivationTrampolineGoal(drvPath, OutputsSpec::All{}, unresolve(drv), buildMode);
+    /* The derivation is only in memory, not in a store, so seed it for
+       obtaining it to find. */
+    knownDerivations.insert_or_assign(drvPath, make_ref<const Derivation>(unresolve(drv)));
+    auto goal = makeDerivationTrampolineGoal(makeConstantStorePathRef(drvPath), OutputsSpec::All{}, buildMode);
 
     try {
         run(Goals{goal});

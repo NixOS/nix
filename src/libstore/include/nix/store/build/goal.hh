@@ -34,6 +34,16 @@ inline const BuildResult::Failure * goalFailure(const BuildResult & result)
     return result.tryGetFailure();
 }
 
+/**
+ * A goal producing anything else only fails by throwing: its result,
+ * once it has one, is a success.
+ */
+template<typename T>
+const BuildResult::Failure * goalFailure(const T &)
+{
+    return nullptr;
+}
+
 class GoalScheduling;
 
 /**
