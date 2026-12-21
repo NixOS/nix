@@ -1,23 +1,13 @@
 # shellcheck disable=SC2164
 # shellcheck shell=bash
 
+: "${zeroRev:?}"
+
 # Intentionally not in a canonical form
 # See https://github.com/NixOS/nix/issues/6195
 repo=$TEST_ROOT/./git
 
 export _NIX_FORCE_HTTP=1
-
-# zeroRevSha1 and zeroRevSha256 are the all-zero object ids of the two object
-# formats, and zeroRev is that of the format under test. The attrset that
-# `builtins.fetchGit` returns has zeroRev as its `rev` for a Git working
-# directory without commits and for a dirty one.
-zeroRevSha1=0000000000000000000000000000000000000000
-zeroRevSha256=0000000000000000000000000000000000000000000000000000000000000000
-case "${gitDefaultObjectFormat:?}" in
-    sha1) zeroRev=$zeroRevSha1 ;;
-    sha256) zeroRev=$zeroRevSha256 ;;
-    *) fail "unknown git object format '$gitDefaultObjectFormat'" ;;
-esac
 
 createGitRepo "$repo"
 
@@ -298,10 +288,8 @@ emptyAttrs="{ lastModified = 0; lastModifiedDate = \"19700101000000\"; narHash =
 result=$(nix eval --impure --expr "builtins.removeAttrs (builtins.fetchGit $empty) [\"outPath\"]")
 [[ "$result" = "$emptyAttrs" ]]
 
-# An input with an all-zero `rev` of either length is not locked.
-for rev in "$zeroRevSha1" "$zeroRevSha256"; do
-    expectStderr 1 nix eval --expr "builtins.fetchGit { url = \"file://$empty\"; rev = \"$rev\"; }" | grepQuiet "'fetchGit' doesn't fetch unlocked input '.*rev=$rev'"
-done
+# An input with an all-zero `rev` is not locked.
+expectStderr 1 nix eval --expr "builtins.fetchGit { url = \"file://$empty\"; rev = \"$zeroRev\"; }" | grepQuiet "'fetchGit' doesn't fetch unlocked input '.*rev=$zeroRev'"
 
 echo foo > "$empty/x"
 

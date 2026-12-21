@@ -14,4 +14,12 @@ if (( libgit2_major < 2 )) && [ "$gitDefaultObjectFormat" = "sha256" ]; then
   skipTest "nix isn't linked against libgit2 >= 2.0 for sha256 oid support"
 fi
 
+# Quirky: `builtins.fetchGit` returns has zeroRev as its `rev` attribute for a Git working
+# directory without commits and for a dirty one.
+case "${gitDefaultObjectFormat:?}" in
+  sha1) zeroRev="0000000000000000000000000000000000000000" ;;
+  sha256) zeroRev="0000000000000000000000000000000000000000000000000000000000000000" ;;
+  *) fail "unknown git object format '$gitDefaultObjectFormat'" ;;
+esac
+
 set -x
