@@ -284,9 +284,10 @@ struct CmdFlakeMetadata : FlakeCommand, MixJSON
                         if (auto lastModified = (*lockedNode)->lockedRef.input.getLastModified())
                             lastModifiedStr = fmt(" (%s)", std::put_time(std::gmtime(&*lastModified), "%F %T"));
                         logger->coutStyled(
-                            "%s" ANSI_BOLD "%s" ANSI_NORMAL ": %s%s",
+                            "%s" ANSI_BOLD "%s" ANSI_NORMAL ": %s%s%s",
                             prefix + (last ? treeLast : treeConn),
                             input.first,
+                            (*lockedNode)->isFlake ? "(flake) " : "",
                             (*lockedNode)->lockedRef,
                             lastModifiedStr);
 

@@ -84,6 +84,13 @@ nix registry add --registry "$registry" flake3 "git+file://$flake3Dir"
 _NIX_TEST_BARF_ON_UNCACHEABLE='' nix build -o "$TEST_ROOT/result" flake3#fnord
 [[ $(cat "$TEST_ROOT/result") = FNORD ]]
 
+# Check that `nix flake metadata` marks only the inputs that are flakes.
+metadata=$(nix flake metadata flake3)
+grepQuiet 'flake1: (flake) ' <<< "$metadata"
+grepQuiet 'flake2: (flake) ' <<< "$metadata"
+grepQuiet 'nonFlake: ' <<< "$metadata"
+(! grepQuiet 'onFlake[^:]*: (flake)' <<< "$metadata")
+
 # Check whether flake input fetching is lazy: flake3#sth does not
 # depend on flake2, so this shouldn't fail.
 rm -rf "$TEST_HOME/.cache"
