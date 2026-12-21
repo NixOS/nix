@@ -207,77 +207,102 @@ inline CallDepth EvalState::addCallDepth(const PosIdx pos)
     return CallDepth(callDepth);
 };
 
+namespace detail {
+
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold, noreturn]]
+void throwToStringReturnError(EvalState & state, FormatString<2> fs, Value & v, const PosIdx pos);
+
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
+void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, std::string_view s);
+
+// This function does not make the recursive call.
+// It is not inlined, so that its locals take no space in the stack frames of the recursion.
+// See "Stack frames of recursive functions" at `EvalState::addCallDepth`.
+[[gnu::noinline, gnu::cold]]
+void addPeelTrace(EvalState & state, Error & e, const PosIdx pos, FormatString<1> fs, Value & v);
+
+/**
+ * The slow path of `EvalState::peelToStringOutPath`: follow the `__toString`
+ * and `outPath` attributes of `v`. `v` must be forced.
+ */
+template<typename Cb>
+/* Not inlined, so that `EvalState::peelToStringOutPath` can be inlined into
+   recursive functions like `printValueAsJSON` without wasting stack space in
+   that recursive function when the value has nothing to peel.
+   See "Stack frames of recursive functions" at `EvalState::addCallDepth`. */
+[[gnu::noinline]]
+std::invoke_result_t<Cb, Value *, bool> peelSlowPath(
+    EvalState & state, const PosIdx pos, Value & v, bool checkToStringReturn, bool cameThroughToString, Cb && cb)
+{
+    auto vType = v.type();
+    if (vType != nAttrs) {
+        /* Trivially string-coercible types (i.e. coerceMore = false compatible)
+           get to return happily.
+           String and path terminate happily. External needs to be handled
+           by caller. E.g. `printValueAsJSON` routes to `ExternalValueBase::printValueAsJSON`,
+           `coerceToString` to `ExternalValueBase::coerceToString`).
+           Everything else violates the "`__toString` returns a
+           string" contract.
+           */
+        if (checkToStringReturn && cameThroughToString && vType != nString && vType != nPath && vType != nExternal)
+            throwToStringReturnError(state, "`__toString` should return a string, but got %1%: %2%", v, pos);
+        return std::forward<Cb>(cb)(&v, cameThroughToString);
+    }
+    if (auto i = v.attrs()->get(state.s.toString)) {
+        Value & v1 = *state.allocValue();
+        try {
+            state.callFunction(*i->value, v, v1, i->pos);
+        } catch (Error & e) {
+            addPeelTrace(state, e, i->pos, "while calling the `__toString` attribute");
+            throw;
+        }
+        try {
+            auto _level = state.addCallDepth(pos);
+            state.forceValue(v1, i->pos);
+            return peelSlowPath(
+                state, i->pos, v1, checkToStringReturn, /*cameThroughToString=*/true, std::forward<Cb>(cb));
+        } catch (Error & e) {
+            addPeelTrace(state, e, i->pos, "while %s the result of the `__toString` attribute", v1);
+            throw;
+        }
+    }
+    if (auto i = v.attrs()->get(state.s.outPath)) {
+        try {
+            state.forceValue(*i->value, i->pos);
+            auto _level = state.addCallDepth(pos);
+            return peelSlowPath(
+                state, i->pos, *i->value, checkToStringReturn, cameThroughToString, std::forward<Cb>(cb));
+        } catch (Error & e) {
+            addPeelTrace(state, e, i->pos, "while %s the `outPath` attribute", *i->value);
+            throw;
+        }
+    }
+    /* Can't peel more. (no `__toString`, no `outPath`).
+       If we came through a `__toString` call at any depth, this violates
+       the string-return contract. (usually not enforced) */
+    if (checkToStringReturn && cameThroughToString)
+        throwToStringReturnError(state, "`__toString` must return a string, but got %1%: %2%", v, pos);
+    return std::forward<Cb>(cb)(&v, cameThroughToString);
+}
+
+} // namespace detail
+
 template<typename Cb>
 std::invoke_result_t<Cb, Value *, bool>
 EvalState::peelToStringOutPath(const PosIdx pos, Value & v, bool checkToStringReturn, Cb && cb)
 {
-    using R = std::invoke_result_t<Cb, Value *, bool>;
-    bool cameThroughToString = false;
-
-    auto peel = [&, &state = *this](this const auto & peel, const PosIdx pos, Value & v) -> R {
-        state.forceValue(v, pos);
-        auto vType = v.type();
-        if (vType != nAttrs) {
-            /* Trivially string-coercible types (i.e. coerceMore = false compatible)
-               get to return happily.
-               String and path terminate happily. External needs to be handled
-               by caller. E.g. `printValueAsJSON` routes to `ExternalValueBase::printValueAsJSON`,
-               `coerceToString` to `ExternalValueBase::coerceToString`).
-               Everything else violates the "`__toString` returns a
-               string" contract.
-               */
-            if (checkToStringReturn && cameThroughToString && vType != nString && vType != nPath && vType != nExternal)
-                state
-                    .error<TypeError>(
-                        "`__toString` should return a string, but got %1%: %2%",
-                        showType(v),
-                        ValuePrinter(state, v, errorPrintOptions))
-                    .atPos(pos)
-                    .debugThrow();
-            return std::forward<Cb>(cb)(&v, cameThroughToString);
-        }
-        if (auto i = v.attrs()->get(state.s.toString)) {
-            Value & v1 = *state.allocValue();
-            try {
-                state.callFunction(*i->value, v, v1, i->pos);
-            } catch (Error & e) {
-                e.addTrace(state.positions[i->pos], "while calling the `__toString` attribute");
-                throw;
-            }
-            cameThroughToString = true;
-            try {
-                auto _level = state.addCallDepth(pos);
-                return peel(i->pos, v1);
-            } catch (Error & e) {
-                e.addTrace(
-                    state.positions[i->pos], "while %s the result of the `__toString` attribute", WhileTryingToUse{v1});
-                throw;
-            }
-        }
-        if (auto i = v.attrs()->get(state.s.outPath)) {
-            try {
-                state.forceValue(*i->value, i->pos);
-                auto _level = state.addCallDepth(pos);
-                return peel(i->pos, *i->value);
-            } catch (Error & e) {
-                e.addTrace(state.positions[i->pos], "while %s the `outPath` attribute", WhileTryingToUse{*i->value});
-                throw;
-            }
-        }
-        /* Can't peel more. (no `__toString`, no `outPath`).
-           If we came through a `__toString` call at any depth, this violates
-           the string-return contract. (usually not enforced) */
-        if (checkToStringReturn && cameThroughToString)
-            state
-                .error<TypeError>(
-                    "`__toString` must return a string, but got %1%: %2%",
-                    showType(v),
-                    ValuePrinter(state, v, errorPrintOptions))
-                .atPos(pos)
-                .debugThrow();
-        return std::forward<Cb>(cb)(&v, cameThroughToString);
-    };
-    return peel(pos, v);
+    forceValue(v, pos);
+    if (v.type() != nAttrs || !(v.attrs()->get(s.toString) || v.attrs()->get(s.outPath)))
+        /* Nothing to peel. */
+        return std::forward<Cb>(cb)(&v, /*cameThroughToString=*/false);
+    return detail::peelSlowPath(
+        *this, pos, v, checkToStringReturn, /*cameThroughToString=*/false, std::forward<Cb>(cb));
 }
 
 } // namespace nix

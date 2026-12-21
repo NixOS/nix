@@ -1055,6 +1055,32 @@ public:
 
     /**
      * Check that the call depth is within limits, and increment it, until the returned object is destroyed.
+     *
+     * # Stack frames of recursive functions
+     *
+     * `addCallDepth` counts the levels of a recursion; it does not measure the stack.
+     * A deep recursion ends in the `max-call-depth` error only if the stack lasts for that many levels.
+     * Otherwise it ends in a stack overflow.
+     *
+     * Doing everything in one function is elegant, but leads the compiler to produce a large stack frame.
+     * The frame has space for the locals and temporaries of the function's code, including the functions that were
+     * inlined into it.
+     * That space remains part of the frame while the function is in a recursive call, even for code that is done or
+     * that did not run.
+     * A compiler can let locals whose scopes do not overlap share space; in an ASan build, GCC gives each local whose
+     * address is taken its own.
+     *
+     * So when using recursion on the C++ stack, presumably bounded by `addCallDepth` try to:
+     *
+     * - Put code that does not make the recursive call in a separate function marked `[[gnu::noinline]]`.
+     *   That function does not run while a recursive call is in progress, so its locals do not take space away from
+     *   the recursion.
+     *
+     * - Mark the functions that are part of the recursion `[[gnu::noinline]]` as well.
+     *   Otherwise the compiler may choose to inline a mutual recursion, even if the inner call is not always part
+     *   of the recursion. This is the case when, for instance, recursing through `Value`, which has distinct mutually
+     *   recursive calls for list and for attrset, but naturally only one of these calls is made in any recursive
+     *   step, leading the locals of the other to waste stack space.
      */
     inline CallDepth addCallDepth(const PosIdx pos);
 

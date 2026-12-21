@@ -39,6 +39,18 @@ void Bindings::sort()
     std::sort(attrs, attrs + numAttrs);
 }
 
+std::vector<const Attr *> Bindings::lexicographicOrder(const SymbolTable & symbols) const
+{
+    std::vector<const Attr *> res;
+    res.reserve(size());
+    std::ranges::transform(*this, std::back_inserter(res), [](const Attr & a) { return &a; });
+    std::ranges::sort(res, [&](const Attr * a, const Attr * b) {
+        std::string_view sa = symbols[a->name], sb = symbols[b->name];
+        return sa < sb;
+    });
+    return res;
+}
+
 Value & Value::mkAttrs(BindingsBuilder & bindings)
 {
     mkAttrs(bindings.finish());
