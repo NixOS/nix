@@ -9,6 +9,7 @@
 #include "nix/store/store-api.hh"
 #include "nix/store/pathlocks.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/store/build/build-log.hh"
 
@@ -29,35 +30,13 @@ typedef enum { rpAccept, rpDecline, rpPostpone } HookReply;
  * A goal for building a derivation. Substitution, (or any other method of
  * obtaining the outputs) will not be attempted, so it is the calling goal's
  * responsibility to try to substitute first.
+ *
+ * @param drvPath The path of the derivation.
+ *
+ * @param drv The derivation to build, with the outputs of its input
+ * derivations already added to its input sources.
  */
-struct DerivationBuildingGoal : public Goal
-{
-    friend class Worker;
-
-    /**
-     * @param drv The derivation to build, with the outputs of its input
-     * derivations already added to its input sources.
-     */
-    DerivationBuildingGoal(
-        const StorePath & drvPath, ref<const BasicDerivation> drv, Worker & worker, BuildMode buildMode);
-    ~DerivationBuildingGoal();
-
-private:
-
-    /**
-     * The path of the derivation.
-     *
-     * Also the key by which the `Worker` finds this goal in its goal
-     * maps (see `Worker::removeGoal`).
-     */
-    const StorePath drvPath;
-
-    /**
-     * The states.
-     *
-     * @param drv The derivation to build.
-     */
-    Co<BuildResult> init(ref<const BasicDerivation> drv, BuildMode buildMode);
-};
+asio::awaitable<BuildResult>
+buildBasicDerivation(GoalContext & goal, StorePath drvPath, ref<const BasicDerivation> drv, BuildMode buildMode);
 
 } // namespace nix

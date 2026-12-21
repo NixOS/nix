@@ -10,22 +10,13 @@
 
 namespace nix {
 
-void DerivationResolutionGoal::anchor() {}
-
-DerivationResolutionGoal::DerivationResolutionGoal(
-    const StorePath & drvPath, ref<const Derivation> drv, Worker & worker, BuildMode buildMode)
-    : Goal(worker, init(std::move(drv), buildMode))
-    , drvPath(drvPath)
-{
-    name = fmt("resolving derivation '%s'", worker.store.printStorePath(drvPath));
-    trace("created");
-}
+namespace derivation_resolution_goal {
 
 /**
  * Map from output deriving path to the `DerivedBuildTraceEntryGoal` that gets
  * its output path (from the build trace, or by building).
  */
-using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<DerivedBuildTraceEntryGoal>>;
+using ResolutionInputGoals = std::map<SingleDerivedPath::Built, std::shared_ptr<Goal<DerivedBuildTraceEntryResult>>>;
 
 /**
  * Resolve `drv` with the output paths of its inputs, as found by
@@ -47,9 +38,9 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
             auto mGoal = get(inputGoals, SingleDerivedPath::Built{inputDrv, outputName});
             if (!mGoal)
                 return std::nullopt;
-            if (!(*mGoal)->outputInfo)
+            if (!(*mGoal)->result->outputInfo)
                 return std::nullopt;
-            return (*mGoal)->outputInfo->outPath;
+            return (*mGoal)->result->outputInfo->outPath;
         });
 
     /* Every input goal succeeded (see `init`), and a `DerivedBuildTraceEntryGoal`
@@ -73,8 +64,15 @@ static std::unique_ptr<std::pair<StorePath, BasicDerivation>> resolveWithInputGo
     return std::make_unique<std::pair<StorePath, BasicDerivation>>(std::move(pathResolved), std::move(*attempt));
 }
 
-Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRef, BuildMode buildMode)
+} // namespace derivation_resolution_goal
+
+asio::awaitable<DerivationResolutionResult>
+resolveDerivation(GoalContext & goal, StorePath drvPath, ref<const Derivation> drvRef, BuildMode buildMode)
 {
+    using namespace derivation_resolution_goal;
+
+    auto & worker = goal.worker;
+
     const Derivation & drv = *drvRef;
 
     ResolutionInputGoals inputGoals;
@@ -92,26 +90,30 @@ Goal::Co<BuildResult> DerivationResolutionGoal::init(ref<const Derivation> drvRe
                         auto g =
                             worker.makeDerivedBuildTraceEntryGoal(built, buildMode == bmRepair ? bmRepair : bmNormal);
                         inputGoals.insert_or_assign(built, g);
-                        waitees.push_back(upcast_goal(g));
+                        waitees.push_back(g);
                     }},
                 input.raw());
         }
 
-        nrFailed = co_await await(std::move(waitees));
+        nrFailed = co_await goal.await(std::move(waitees));
 
-        trace("all inputs realised");
+        goal.trace("all inputs realised");
     }
 
     if (nrFailed != 0) {
         throw dependenciesFailed(worker.store, drvPath, drv, nrFailed);
     }
 
-    for (auto & [input, goal] : inputGoals)
-        if (goal->outputInfo)
-            inputOrigins.insert_or_assign(goal->outputInfo->outPath, input);
+    DerivationResolutionResult result{
+        .buildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}},
+    };
 
-    resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
-    co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::AlreadyValid}};
+    for (auto & [input, inputGoal] : inputGoals)
+        if (inputGoal->result->outputInfo)
+            result.inputOrigins.insert_or_assign(inputGoal->result->outputInfo->outPath, input);
+
+    result.resolvedDrv = resolveWithInputGoals(worker, drvPath, drv, inputGoals);
+    co_return std::move(result);
 }
 
 } // namespace nix

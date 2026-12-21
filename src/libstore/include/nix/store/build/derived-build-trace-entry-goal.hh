@@ -3,11 +3,31 @@
 
 #include "nix/store/store-api.hh"
 #include "nix/store/build/goal.hh"
+#include "nix/store/build/goal-context.hh"
 #include "nix/store/realisation.hh"
 
 namespace nix {
 
 class Worker;
+
+/**
+ * What a goal obtaining a derived build trace entry produces.
+ */
+struct DerivedBuildTraceEntryResult
+{
+    BuildResult buildResult;
+
+    /**
+     * The value of the derived build trace entry for the goal's output
+     * deriving path. Set if the goal succeeds.
+     */
+    std::shared_ptr<const build_trace::Value> outputInfo;
+};
+
+inline const BuildResult::Failure * goalFailure(const DerivedBuildTraceEntryResult & result)
+{
+    return result.buildResult.tryGetFailure();
+}
 
 /**
  * A goal for obtaining the
@@ -31,31 +51,11 @@ class Worker;
  * that output itself, which would be a cycle: `DerivationGoal` looks up
  * its own output with @ref BuildTraceEntrySubstitutionGoal directly
  * instead.
+ *
+ * @param id The output deriving path we're trying to realise.
+ * This can be nested (dynamic derivations).
  */
-class DerivedBuildTraceEntryGoal : public Goal
-{
-    void anchor() override;
-
-public:
-    /**
-     * The output deriving path we're trying to realise.
-     * This can be nested (dynamic derivations).
-     *
-     * Also the key by which the `Worker` finds this goal in its goal
-     * maps (see `Worker::removeGoal`).
-     */
-    const SingleDerivedPath::Built id;
-
-    DerivedBuildTraceEntryGoal(const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode);
-
-    /**
-     * The value of the derived build trace entry for `id`. Will be set once
-     * the goal succeeds.
-     */
-    std::shared_ptr<const build_trace::Value> outputInfo;
-
-private:
-    Co<BuildResult> init(BuildMode buildMode);
-};
+asio::awaitable<DerivedBuildTraceEntryResult>
+deriveBuildTraceEntry(GoalContext & goal, SingleDerivedPath::Built id, BuildMode buildMode);
 
 } // namespace nix

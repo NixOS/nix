@@ -1,4 +1,4 @@
-#include "nix/store/build/goal.hh"
+#include "goal-scheduling.hh"
 #include "nix/store/build/worker.hh"
 #include "nix/store/worker-settings.hh"
 
@@ -17,7 +17,19 @@ TimedOut::TimedOut(time_t maxDuration)
 
 void TimedOut::anchor() {}
 
-void Goal::anchor() {}
+GoalBase::~GoalBase() = default;
+
+GoalContext::~GoalContext() = default;
+
+GoalScheduling::~GoalScheduling()
+{
+    trace("goal destroyed");
+}
+
+asio::any_io_executor GoalScheduling::executor() const
+{
+    return worker.ex;
+}
 
 void addToWeakGoals(WeakGoals & goals, GoalPtr p)
 {
@@ -26,54 +38,33 @@ void addToWeakGoals(WeakGoals & goals, GoalPtr p)
     goals.insert(p);
 }
 
-void Goal::maybeSpawnLazily()
+void GoalScheduling::maybeSpawnLazily()
 {
     /* Launch work only once, and only when actually requested. */
     if (std::exchange(spawned, true))
         return;
 
-    asio::co_spawn(
-        worker.ex,
-        /* Taking the top-level coroutine as an argument, so that it lives
-           in this coroutine's frame. */
-        [](Co<BuildResult> top) -> Co<BuildResult> {
-            /* A goal may fail by throwing a `BuildError` rather than
-               returning it: that is a failure of the goal, like any
-               other, not an error for its waiters to propagate. */
-            try {
-                co_return co_await std::move(top);
-            } catch (BuildError & e) {
-                co_return BuildResult{.inner = std::move(e)};
-            }
-        }(std::move(topCoroutine)),
-        asio::bind_cancellation_slot(
-            cancelSignal.slot(), [self = shared_from_this()](std::exception_ptr ex, BuildResult result) {
-                self->finish(ex, std::move(result));
-            }));
+    spawn();
 }
 
-void Goal::finish(std::exception_ptr ex, BuildResult result)
+void GoalScheduling::finish(std::exception_ptr ex)
 {
     /* Should be finished only once. */
     assert(!error);
-    assert(!buildResult);
 
     /* Stash the exception internally so that waiters are aware of it. */
     error = ex;
 
-    if (!ex) {
-        buildResult = std::move(result);
+    if (!ex)
         trace("done");
-    }
 
     /* Log the failure if we have one and shouldn't preserve it.
        Not for a mere lack of substituters, which indicates "couldn't
        substitute, will try building" - that's expected behavior, not an
        error. Top-level goals are not logged either: their failure is
        reported by whoever ran the worker. */
-    if (const auto * failure = buildResult ? buildResult->tryGetFailure() : nullptr;
-        failure && failure->status != BuildResult::Failure::NoSubstituters) {
-        if (!preserveFailure && !worker.topGoals.count(shared_from_this()))
+    if (const auto * failure = this->failure(); failure && failure->status != BuildResult::Failure::NoSubstituters) {
+        if (!handle().preserveFailure && !worker.topGoals.count(handle().shared_from_this()))
             logError(failure->info());
         else
             logErrorInfo(lvlDebug, failure->info());
@@ -96,20 +87,22 @@ void Goal::finish(std::exception_ptr ex, BuildResult result)
     });
 
     /* Clean up the weak pointer. */
-    worker.removeGoal(shared_from_this());
+    worker.removeGoal(handle().shared_from_this());
 }
 
-Goal::Co<void> Goal::join(GoalPtr goal)
+asio::awaitable<void> GoalScheduling::join(GoalPtr goalPtr)
 {
-    goal->maybeSpawnLazily();
+    auto & goal = goalPtr->scheduling();
 
-    if (goal->buildResult)
+    goal.maybeSpawnLazily();
+
+    if (goal.hasFinished())
         co_return;
 
-    if (goal->error)
-        rethrowExceptionCopy(goal->error);
+    if (goal.error)
+        rethrowExceptionCopy(goal.error);
 
-    ++goal->numWaiters;
+    ++goal.numWaiters;
 
     /* Stop waiting for the goal. The last waiter to leave while the goal is
        still running cancels it, as nothing needs it any more. Done from
@@ -120,14 +113,15 @@ Goal::Co<void> Goal::join(GoalPtr goal)
        released. Emitting here is safe, since cancelling an operation
        only schedules its completion; nothing resumes inline. */
     auto left = std::make_shared<bool>(false);
-    auto leave = [goal, left]() {
+    auto leave = [goalPtr, left]() {
+        auto & goal = goalPtr->scheduling();
         if (std::exchange(*left, true))
             return;
-        if (--goal->numWaiters == 0 && !goal->buildResult && !goal->error) {
+        if (--goal.numWaiters == 0 && !goal.hasFinished() && !goal.error) {
             /* Erase if from the scheduler entirely now, since it's no longer needed
                by anything. */
-            goal->worker.removeGoal(goal);
-            goal->cancelSignal.emit(asio::cancellation_type::terminal);
+            goal.worker.removeGoal(goalPtr);
+            goal.cancelSignal.emit(asio::cancellation_type::terminal);
         }
     };
 
@@ -147,13 +141,13 @@ Goal::Co<void> Goal::join(GoalPtr goal)
 
             /* This is the completion handler that will be posted by the waitee upon
                completion. */
-            goal->waiters.push_back([state](boost::system::error_code ec) {
+            goal.waiters.push_back([state](boost::system::error_code ec) {
                 if (auto h = std::exchange(*state, std::nullopt))
                     (*std::move(h))(ec);
             });
 
             if (slot.is_connected())
-                slot.assign([state, leave, ex = goal->worker.ex](asio::cancellation_type) {
+                slot.assign([state, leave, ex = goal.worker.ex](asio::cancellation_type) {
                     leave();
                     if (auto h = std::exchange(*state, std::nullopt))
                         asio::post(ex, [h = std::move(*h)]() mutable {
@@ -163,13 +157,13 @@ Goal::Co<void> Goal::join(GoalPtr goal)
         },
         asio::use_awaitable);
 
-    if (goal->error)
-        rethrowExceptionCopy(goal->error);
+    if (goal.error)
+        rethrowExceptionCopy(goal.error);
 
-    assert(goal->buildResult);
+    assert(goal.hasFinished());
 }
 
-Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
+asio::awaitable<void> GoalScheduling::join(Goals goals, bool keepGoing)
 {
     if (goals.empty())
         co_return;
@@ -184,9 +178,9 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
                    [&ex](const GoalPtr & goal) {
                        return asio::co_spawn(
                            ex,
-                           [](GoalPtr goal) -> Co<bool> {
+                           [](GoalPtr goal) -> asio::awaitable<bool> {
                                co_await join(goal);
-                               auto * failure = goal->buildResult ? goal->buildResult->tryGetFailure() : nullptr;
+                               auto * failure = goal->getFailure();
                                co_return failure && failure->status != BuildResult::Failure::NoSubstituters;
                            }(goal),
                            asio::deferred);
@@ -217,20 +211,20 @@ Goal::Co<void> Goal::join(Goals goals, bool keepGoing)
         throw boost::system::system_error(asio::error::operation_aborted);
 }
 
-Goal::Co<size_t> Goal::await(Goals waitees)
+asio::awaitable<size_t> GoalScheduling::await(Goals waitees)
 {
     co_await join(waitees, worker.settings.keepGoing);
 
     size_t nrFailed = 0;
     for (auto & w : waitees) {
         /* A waitee that was cancelled never finished. */
-        if (w->buildResult && w->buildResult->tryGetFailure())
+        if (w->getFailure())
             ++nrFailed;
     }
     co_return nrFailed;
 }
 
-Goal::Co<void> Goal::waitForAWhile()
+asio::awaitable<void> GoalScheduling::waitForAWhile()
 {
     trace("wait for a while");
     asio::steady_timer timer(co_await asio::this_coro::executor);
@@ -238,7 +232,7 @@ Goal::Co<void> Goal::waitForAWhile()
     co_await timer.async_wait(asio::use_awaitable);
 }
 
-void Goal::trace(std::string_view s)
+void GoalScheduling::trace(std::string_view s)
 {
     debug("%1%: %2%", name, s);
 }

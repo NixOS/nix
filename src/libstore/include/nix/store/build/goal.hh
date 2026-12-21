@@ -1,16 +1,15 @@
 #pragma once
 ///@file
 
+#include "nix/store/build/goal-context.hh"
 #include "nix/store/store-api.hh"
 #include "nix/store/build-result.hh"
 #include "nix/util/async.hh"
 
-#include <boost/compat/move_only_function.hpp>
-
-#include <list>
-#include <vector>
-
 namespace nix {
+
+typedef std::weak_ptr<GoalBase> WeakGoalPtr;
+typedef std::set<WeakGoalPtr, std::owner_less<WeakGoalPtr>> WeakGoals;
 
 class TimedOut final : public CloneableError<TimedOut, BuildError>
 {
@@ -23,155 +22,53 @@ public:
 };
 
 /**
- * Forward definition.
- */
-struct Goal;
-class Worker;
-
-/**
- * A pointer to a goal.
- */
-typedef std::shared_ptr<Goal> GoalPtr;
-typedef std::weak_ptr<Goal> WeakGoalPtr;
-
-/**
- * Goals, in the order they were asked for, each at most once. That is
- * the order in which awaiting them spawns them, and so in which they
- * ask for build and substitution slots.
- */
-typedef std::list<GoalPtr> Goals;
-typedef std::set<WeakGoalPtr, std::owner_less<WeakGoalPtr>> WeakGoals;
-
-/**
  * A map of paths to goals (and the other way around).
  */
 typedef std::map<StorePath, WeakGoalPtr> WeakGoalMap;
 
-struct Goal : public std::enable_shared_from_this<Goal>
+/**
+ * What a goal producing a `BuildResult` failed with, if it did.
+ */
+inline const BuildResult::Failure * goalFailure(const BuildResult & result)
 {
-public:
-    template<typename T>
-    using Co = asio::awaitable<T>;
+    return result.tryGetFailure();
+}
 
-private:
-    friend class Worker;
+class GoalScheduling;
 
-    /* VTable anchor to avoid weak linkage of the vtable - it breaks
-       dynamic_cast across shared libraries on Darwin. */
-    virtual void anchor();
+/**
+ * A goal, as handed out by the @ref Worker: how it turned out, if it
+ * has. The worker makes goals for its callers and for other goals (which
+ * await them through their @ref GoalContext), and this is all either
+ * gets to see of them. The part that does not depend on what the goal
+ * produces: see @ref Goal for the rest.
+ *
+ * What the goal's own top-level coroutine may do as that goal is a
+ * @ref GoalContext, and the rest is the scheduler's.
+ */
+struct GoalBase : public std::enable_shared_from_this<GoalBase>
+{
+    GoalBase(GoalBase &&) = delete;
+    GoalBase(const GoalBase &) = delete;
+    GoalBase & operator=(GoalBase &&) = delete;
+    GoalBase & operator=(const GoalBase &) = delete;
 
-    /**
-     * Top-level coroutine of this goal. Saved in a constructor and moved-from in
-     * maybeSpawnLazily(). Produces the goal's result, which @ref finish
-     * stores as @ref buildResult.
-     */
-    asio::awaitable<BuildResult> topCoroutine;
-
-    /**
-     * Cancellation signal connected to the cancellation slot of the top-level
-     * coroutine of this goal.
-     */
-    asio::cancellation_signal cancelSignal;
-
-    /**
-     * Stores the exception that the completion handler has received.
-     */
-    std::exception_ptr error;
+    virtual ~GoalBase();
 
     /**
-     * A list of completion handlers (or rather functions invoking those
-     * completions handlers) awaiting for this goal to complete.
+     * Whether the goal has finished, successfully or not. Not while the
+     * goal is still running, or if it never ran, was cancelled, or ended
+     * with an error other than a `BuildError`.
      */
-    std::list<boost::compat::move_only_function<void(boost::system::error_code)>> waiters;
-
-    std::size_t numWaiters = 0;
+    virtual bool finished() const = 0;
 
     /**
-     * Run once the goal has finished and its waiters have been notified;
-     * see @ref addFinalizer.
+     * What the goal failed with, if it has finished and failed: the
+     * `BuildError` its top-level coroutine threw, or else what its result
+     * failed with.
      */
-    std::vector<boost::compat::move_only_function<void()>> finalizers;
+    virtual const BuildResult::Failure * getFailure() const = 0;
 
-    /**
-     * Whether the top-level coroutine has been "co_spawned".
-     */
-    bool spawned = false;
-
-    /**
-     * Await for the goal to complete.
-     */
-    static Co<void> join(GoalPtr goal);
-
-    /**
-     * Await for a set of goals to complete.
-     */
-    static Co<void> join(Goals goals, bool keepGoing);
-
-    /**
-     * Lazily spawn the top-level coroutine.
-     */
-    void maybeSpawnLazily();
-
-    /**
-     * "Finish" the goal by invoking the completion handler that also notifies
-     * all the waiters.
-     *
-     * @param ex Exception thrown by the top-level coroutine, if any,
-     * other than a `BuildError`: that is taken as @p result instead (see
-     * @ref maybeSpawnLazily), since the goal just failed.
-     * @param result Result returned by the top-level coroutine (ignored
-     * when `ex` is set).
-     */
-    void finish(std::exception_ptr ex, BuildResult result);
-
-
-public:
-    /**
-     * Backlink to the worker.
-     */
-    Worker & worker;
-
-    /**
-     * Name of this goal for debugging purposes.
-     */
-    std::string name;
-
-    /**
-     * How the goal finished, once it has: what its top-level coroutine
-     * returned, or the `BuildError` it threw. Set exactly once, by
-     * @ref finish. Not set while the goal is still running, or if it
-     * never ran, was cancelled, or ended with an error other than a
-     * `BuildError`.
-     *
-     * The goal failed exactly when this is a failure.
-     */
-    std::optional<BuildResult> buildResult;
-
-    /**
-     * Register something to run only after this goal has finished and
-     * the completions notifying its waiters have run. Typically, the
-     * release of a resource that other goals may be waiting for, such as
-     * a build slot: a coroutine frame is destroyed before @ref finish
-     * gets to run, so a resource dying with the frame would be granted
-     * to the next goal in line before that goal has learnt of our
-     * outcome, and in particular before it has been cancelled if our
-     * outcome was a failure without `--keep-going`.
-     */
-    void addFinalizer(boost::compat::move_only_function<void()> f)
-    {
-        finalizers.push_back(std::move(f));
-    }
-
-protected:
-    /**
-     * Whether the goal has run to completion.
-     */
-    bool isDone() const noexcept
-    {
-        return buildResult || error;
-    }
-
-public:
     /**
      * Hack to say that this goal should not log the failure, but instead keep
      * it around. Set by a waitee which sees itself as the designated
@@ -183,54 +80,32 @@ public:
      */
     bool preserveFailure = false;
 
-    Goal(Worker & worker, Co<BuildResult> topCoroutine)
-        : topCoroutine(std::move(topCoroutine))
-        , worker(worker)
-    {
-    }
+protected:
+    GoalBase() = default;
 
-    Goal(Goal &&) = delete;
-    Goal(const Goal &) = delete;
-    Goal & operator=(Goal &&) = delete;
-    Goal & operator=(const Goal &) = delete;
-
-    virtual ~Goal()
-    {
-        trace("goal destroyed");
-    }
-
-    void trace(std::string_view s);
-
-    std::string getName() const
-    {
-        return name;
-    }
-
-    /* Public, for the free functions making up the goals to call on
-       their goal. */
+private:
+    friend class GoalScheduling;
+    friend class Worker;
 
     /**
-     * @brief Wait for a set of Goals.
-     *
-     * Awaiting on the resulting coroutine will suspend the caller until:
-     *
-     * - Without --keep-going, until all waitees complete successfully, or any one of them fails.
-     *   In the latter case, other waitees will be cancelled.
-     * - Otherwise until goals complete (successfully or with failures).
-     *
-     * Returns how many of the waitees failed. (Waitees that were
-     * cancelled, not having finished, do not count.)
-     *
-     * If any goal throws an exception, we'll receive it and are expected to propagate it up
-     * the awaitable chain to the top level.
+     * The scheduler's side of this goal.
      */
-    Co<size_t> await(Goals waitees);
+    virtual GoalScheduling & scheduling() = 0;
+};
 
+/**
+ * A goal producing a @p T, as handed out by the @ref Worker.
+ */
+template<typename T>
+struct Goal : GoalBase
+{
     /**
-     * Awaiting on the resulting coroutine yields the goal for several seconds.
-     * Used for retrying goals blocked on acquiring lockfiles.
+     * What the top-level coroutine returned, once it has.
      */
-    Co<void> waitForAWhile();
+    std::optional<T> result;
+
+protected:
+    Goal() = default;
 };
 
 void addToWeakGoals(WeakGoals & goals, GoalPtr p);

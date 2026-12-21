@@ -24,6 +24,7 @@ headers = [ config_pub_h ] + files(
   'build/derivation-trampoline-goal.hh',
   'build/derived-build-trace-entry-goal.hh',
   'build/build-trace-entry-substitution-goal.hh',
+  'build/goal-context.hh',
   'build/goal.hh',
   'build/store-object-substitution-goal.hh',
   'build/worker.hh',
