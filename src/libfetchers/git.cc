@@ -165,7 +165,13 @@ std::vector<PublicKey> getPublicKeys(const Attrs & attrs)
 
 } // end namespace
 
-static const Hash nullRev{HashAlgorithm::SHA1};
+/**
+ * Whether `rev` is the zero rev of the object format corresponding to `rev.algo`.
+ */
+static bool isZeroRev(const Hash & rev)
+{
+    return rev == Hash{rev.algo};
+}
 
 static LazyAttr makeLazyAttr(fun<ResolvedAttr()> compute)
 {
@@ -1143,11 +1149,11 @@ struct GitInputScheme : InputScheme
                 input.attrs.insert_or_assign("ref", *ref);
 
             /* Return a rev of 000... if there are no commits yet. */
-            auto rev = workdirInfo.headRev.value_or(nullRev);
+            auto rev = workdirInfo.headRev.value_or(gitZeroRev(workdirInfo.objectFormat));
 
             input.attrs.insert_or_assign("rev", rev.gitRev());
             if (!getShallowAttr(input)) {
-                if (rev == nullRev) {
+                if (!workdirInfo.headRev) {
                     input.attrs.insert_or_assign("revCount", uint64_t(0));
                 } else {
                     input.attrs.insert_or_assign("revCount", lazyRevCount(settings, repoInfo, repoPath, rev));
@@ -1221,7 +1227,7 @@ struct GitInputScheme : InputScheme
                     writeString("deleted:", hashSink);
                     writeString(file.abs(), hashSink);
                 }
-                return makeFingerprint(workdirInfo->headRev.value_or(nullRev))
+                return makeFingerprint(workdirInfo->headRev.value_or(gitZeroRev(workdirInfo->objectFormat)))
                        + ";d=" + hashSink.finish().hash.to_string(HashFormat::Base16, false);
             }
             return std::nullopt;
@@ -1231,7 +1237,7 @@ struct GitInputScheme : InputScheme
     bool isLocked(const Settings & settings, const Input & input) const override
     {
         auto rev = input.getRev();
-        return rev && rev != nullRev;
+        return rev && !isZeroRev(*rev);
     }
 };
 

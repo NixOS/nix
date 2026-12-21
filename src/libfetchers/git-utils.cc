@@ -764,7 +764,7 @@ struct GitRepoImpl : GitRepo, std::enable_shared_from_this<GitRepoImpl>
 
     WorkdirInfo getWorkdirInfo() override
     {
-        WorkdirInfo info;
+        WorkdirInfo info{getObjectFormat()};
 
         /* Get the head revision, if any. */
         git_oid headRev;
@@ -2084,6 +2084,16 @@ bool isLegalRefName(const std::string & refName)
     }
 
     return false;
+}
+
+Hash GitRepo::getZeroRev() const
+{
+    return gitZeroRev(getObjectFormat());
+}
+
+Hash gitZeroRev(GitObjectFormat format)
+{
+    return Hash{static_cast<HashAlgorithm>(format)};
 }
 
 Hash parseGitOid(std::string_view hashStr)
