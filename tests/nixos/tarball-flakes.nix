@@ -9,7 +9,7 @@ let
   pkgs = config.nodes.machine.nixpkgs.pkgs;
 
   root = pkgs.runCommand "nixpkgs-flake" { } ''
-    mkdir -p $out/{stable,tags,plus}
+    mkdir -p $out/{stable,tags,plus,dated}
 
     set -x
     dir=nixpkgs-${nixpkgs.shortRev}
@@ -34,6 +34,14 @@ let
     cat >$out/plus/.htaccess <<EOF
     Redirect "/plus/latest.tar.gz" "/stable/1.0+rev-${nixpkgs.rev}.tar.gz"
     Header always set Link "<http://localhost/stable/1.0+rev-${nixpkgs.rev}.tar.gz?rev=${nixpkgs.rev}&revCount=1234>; rel=\"immutable\""
+    EOF
+
+    # Like above, but with a `lastModified` in the `Link` header that
+    # differs from the timestamps in the tarball.
+    ln $out/stable/${nixpkgs.rev}.tar.gz $out/stable/dated-${nixpkgs.rev}.tar.gz
+    cat >$out/dated/.htaccess <<EOF
+    Redirect "/dated/latest.tar.gz" "/stable/dated-${nixpkgs.rev}.tar.gz"
+    Header always set Link "<http://localhost/stable/dated-${nixpkgs.rev}.tar.gz?rev=${nixpkgs.rev}&lastModified=1>; rel=\"immutable\""
     EOF
   '';
 in
@@ -111,6 +119,29 @@ in
       # Check that fetching fails if we provide incorrect attributes.
       machine.fail("nix flake metadata --json http://localhost/tags/latest.tar.gz?rev=493300eb13ae6fb387fbd47bf54a85915acc31c0")
       machine.fail("nix flake metadata --json http://localhost/tags/latest.tar.gz?narHash=sha256-tbudgBSg+bHWHiHnlteNzN8TUvI80ygS9IULh4rklEw=")
+
+      # Check that a locked input remains usable after a redirect to its
+      # URL has added a `Link` header to the tarball cache.
+      machine.succeed("mkdir /root/flake")
+      machine.succeed("""cat >/root/flake/flake.nix <<EOF
+      {
+        inputs.dep = {
+          url = "http://localhost/stable/dated-${nixpkgs.rev}.tar.gz";
+          flake = false;
+        };
+        outputs = { self, dep }: { inherit (dep) lastModified; };
+      }
+      EOF""")
+      machine.succeed("nix flake lock /root/flake")
+      locked = json.loads(machine.succeed("cat /root/flake/flake.lock"))["nodes"]["dep"]["locked"]
+      assert locked["lastModified"] != 1
+
+      out = machine.succeed("nix flake prefetch --json http://localhost/dated/latest.tar.gz")
+      assert json.loads(out)["locked"]["lastModified"] == 1
+
+      # Use an empty store so that the input has to be fetched again.
+      out = machine.succeed("nix eval --store /root/other-store --json /root/flake#lastModified")
+      assert json.loads(out) == locked["lastModified"]
 
       # Check that the locked URL of a redirect to a URL containing a
       # `+` hits the tarball cache.

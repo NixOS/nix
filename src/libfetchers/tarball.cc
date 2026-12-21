@@ -506,7 +506,9 @@ struct TarballInputScheme : CurlInputScheme
 
         auto result = downloadTarball_(settings, getStrAttr(input.attrs, "url"), {}, "«" + input.to_string() + "»");
 
-        if (result.immutableUrl) {
+        /* Don't apply an immutable URL to a final (i.e. locked)
+           input, since its attributes are already fixed. */
+        if (result.immutableUrl && !input.isFinal()) {
             auto immutableInput = Input::fromURL(*result.immutableUrl);
             // FIXME: would be nice to support arbitrary flakerefs
             // here, e.g. git flakes.
