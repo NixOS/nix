@@ -85,7 +85,7 @@ void LocalOverlayStore::registerDrvOutputUnchecked(const Realisation & info)
     // First do queryRealisation on lower layer to populate DB
     auto res = lowerStore->queryRealisation(info.id);
     if (res)
-        LocalStore::registerDrvOutputUnchecked({*res, info.id});
+        LocalStore::registerDrvOutputUnchecked({.id = info.id, .value = *res});
 
     LocalStore::registerDrvOutputUnchecked(info);
 }

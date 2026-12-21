@@ -327,12 +327,14 @@ public:
                 try {
                     return {
                         oValid,
-                        std::make_shared<Realisation>(
-                            UnkeyedRealisation{
-                                .outPath = StorePath{queryRealisation.getStr(0)},
-                                .signatures = nlohmann::json::parse(queryRealisation.getStr(1)),
-                            },
-                            id),
+                        std::make_shared<Realisation>(Realisation{
+                            .id = id,
+                            .value =
+                                {
+                                    .outPath = StorePath{queryRealisation.getStr(0)},
+                                    .signatures = nlohmann::json::parse(queryRealisation.getStr(1)),
+                                },
+                        }),
                     };
                 } catch (Error & e) {
                     e.addTrace({}, "reading build trace key-value from the local disk cache");
@@ -395,8 +397,8 @@ public:
                 .apply(cache.info.id)
                 .apply(realisation.id.drvPath.to_string())
                 .apply(realisation.id.outputName)
-                .apply(realisation.outPath.to_string())
-                .apply(static_cast<nlohmann::json>(realisation.signatures).dump())
+                .apply(realisation.value.outPath.to_string())
+                .apply(static_cast<nlohmann::json>(realisation.value.signatures).dump())
                 .apply(time(nullptr))
                 .exec();
         });

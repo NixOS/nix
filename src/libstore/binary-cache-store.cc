@@ -685,10 +685,7 @@ void BinaryCacheStore::registerDrvOutputUnchecked(const Realisation & info)
 {
     if (diskCache)
         diskCache->upsertRealisation(config.getReference().render(/*FIXME withParams=*/false), info);
-    upsertFile(
-        makeRealisationPath(info.id),
-        static_cast<nlohmann::json>(static_cast<const UnkeyedRealisation &>(info)).dump(),
-        "application/json");
+    upsertFile(makeRealisationPath(info.id), static_cast<nlohmann::json>(info.value).dump(), "application/json");
 }
 
 ref<RemoteFSAccessor> BinaryCacheStore::getRemoteFSAccessor(bool requireValidPath)

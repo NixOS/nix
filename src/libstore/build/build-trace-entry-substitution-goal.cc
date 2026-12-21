@@ -35,7 +35,8 @@ Goal::Co<BuildResult> BuildTraceEntrySubstitutionGoal::init()
             if (!info)
                 co_return nullptr;
 
-            if (!sub->config.isTrusted && worker.store.realisationIsUntrusted(Realisation{*info, this->id})) {
+            if (!sub->config.isTrusted
+                && worker.store.realisationIsUntrusted(Realisation{.id = this->id, .value = *info})) {
                 warn(
                     "ignoring substitute for build trace '%s' -> '%s' from '%s', as it's not signed by any of the keys in 'trusted-public-keys'",
                     this->id.render(worker.store),
@@ -49,7 +50,7 @@ Goal::Co<BuildResult> BuildTraceEntrySubstitutionGoal::init()
 
     if (search.found) {
         outputInfo = std::move(search.found);
-        worker.store.registerDrvOutput({*outputInfo, id}, CheckSigs);
+        worker.store.registerDrvOutput({.id = id, .value = *outputInfo}, CheckSigs);
         trace("finished");
         co_return BuildResult{.inner = BuildResult::Success{.status = BuildResult::Success::Substituted}};
     }

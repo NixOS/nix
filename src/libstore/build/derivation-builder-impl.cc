@@ -696,19 +696,21 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
         auto oldinfo = get(initialOutputs, outputName);
         assert(oldinfo);
         auto thisRealisation = Realisation{
-            {
-                .outPath = newInfo.path,
-            },
-            DrvOutput{
-                .drvPath = drvPath,
-                .outputName = outputName,
-            },
+            .id =
+                {
+                    .drvPath = drvPath,
+                    .outputName = outputName,
+                },
+            .value =
+                {
+                    .outPath = newInfo.path,
+                },
         };
         if (experimentalFeatureSettings.isEnabled(Xp::CaDerivations) && !type(drv).isImpure()) {
             localStore.signRealisation(thisRealisation);
             localStore.registerDrvOutput(thisRealisation, NoCheckSigs);
         }
-        builtOutputs.emplace(outputName, thisRealisation);
+        builtOutputs.emplace(outputName, thisRealisation.value);
     }
 
     return builtOutputs;
@@ -751,18 +753,20 @@ SingleDrvOutputs DerivationBuilderImpl::checkSubmittedOutputs(LocalStore & local
 
         // No need to sign CA outputs, only the realisation matters
         auto realisation = Realisation{
-            {
-                .outPath = *get(*submittedOutputs, outputName),
-            },
-            DrvOutput{
-                .drvPath = drvPath,
-                .outputName = outputName,
-            },
+            .id =
+                {
+                    .drvPath = drvPath,
+                    .outputName = outputName,
+                },
+            .value =
+                {
+                    .outPath = *get(*submittedOutputs, outputName),
+                },
         };
 
         localStore.signRealisation(realisation);
         localStore.registerDrvOutput(realisation, NoCheckSigs);
-        builtOutputs.emplace(outputName, realisation);
+        builtOutputs.emplace(outputName, realisation.value);
 
         // TODO: handle --check
     }
