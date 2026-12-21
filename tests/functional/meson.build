@@ -104,6 +104,7 @@ suites = [
       'fetchGitSubmodules.sh',
       'fetchGitVerification.sh',
       'fetchMercurial.sh',
+      'fetchLore.sh',
       'fetchPath.sh',
       'fetchTree-file.sh',
       'fetchurl.sh',

@@ -54,6 +54,7 @@ sources = [ config_priv_h ] + files(
   'github.cc',
   'indirect.cc',
   'input-cache.cc',
+  'lore.cc',
   'mercurial.cc',
   'merkle-tar-adapter.cc',
   'path.cc',

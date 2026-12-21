@@ -247,6 +247,14 @@ struct InputScheme
      */
     virtual std::optional<ExperimentalFeature> experimentalFeature() const;
 
+    /**
+     * The algorithm of a `rev` attribute that has no algorithm prefix.
+     */
+    virtual HashAlgorithm revAlgorithm() const
+    {
+        return HashAlgorithm::SHA1;
+    }
+
     virtual bool isDirect(const Input & input) const
     {
         return true;
