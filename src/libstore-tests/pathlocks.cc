@@ -4,6 +4,11 @@
 #include "nix/util/file-system.hh"
 #include "nix/util/tests/result.hh"
 
+#ifndef _WIN32
+#  include "nix/util/processes.hh"
+#  include <unistd.h>
+#endif
+
 namespace nix {
 
 namespace {
@@ -121,5 +126,29 @@ TEST_F(LockFileTest, directory)
     ASSERT_TRUE(lockFile(a.get(), ltWrite, false));
     ASSERT_FALSE(lockFile(b.get(), ltWrite, false));
 }
+
+#ifndef _WIN32
+TEST_F(LockFileTest, unlockWhileChildHoldsDescriptor)
+{
+    const std::set<std::filesystem::path> paths{lockPath};
+    PathLocks owner(paths);
+
+    Pipe done;
+    done.create();
+    Pid child = startProcess([&]() {
+        done.writeSide.close();
+        drainFD(done.readSide.get());
+        _exit(0);
+    });
+
+    PathLocks contender;
+    EXPECT_FALSE(contender.lockPaths(paths, "", false));
+    owner.unlock();
+    EXPECT_TRUE(contender.lockPaths(paths, "", false));
+
+    done.writeSide.close();
+    EXPECT_TRUE(statusOk(child.wait()));
+}
+#endif
 
 } // namespace nix
