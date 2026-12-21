@@ -113,6 +113,9 @@ struct GitRepo
 
     struct WorkdirInfo
     {
+        /* Whether any tracked file differs between HEAD and the index, or
+           between the index and the Git working directory.
+           getWorkdirInfo() does not look inside submodules. */
         bool isDirty = false;
 
         /* The checked out commit, or nullopt if there are no commits

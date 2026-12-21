@@ -569,9 +569,12 @@ struct GitInputScheme : InputScheme
            the URL (which is never a `file` URL). */
         std::variant<std::filesystem::path, ParsedURL> location;
 
-        /* Working directory info: the complete list of files, and
-           whether the working directory is dirty compared to HEAD. */
-        GitRepo::WorkdirInfo workdirInfo;
+        /* Info about the Git working directory: the tracked files, and
+           whether it is dirty (see `GitRepo::WorkdirInfo::isDirty`).
+           Has a value if and only if the fetch reads the files of the
+           Git working directory, and not a commit. getRepoInfo() decides
+           that. */
+        std::optional<GitRepo::WorkdirInfo> workdirInfo;
 
         std::string locationToArg() const
         {
@@ -592,7 +595,7 @@ struct GitInputScheme : InputScheme
 
         void warnDirty(const Settings & settings) const
         {
-            if (workdirInfo.isDirty) {
+            if (workdirInfo && workdirInfo->isDirty) {
                 if (!settings.allowDirty)
                     throw Error("Git tree '%s' is dirty", locationToArg());
 
@@ -718,7 +721,8 @@ struct GitInputScheme : InputScheme
         }
 
         // If this is a local directory and no ref or revision is
-        // given, then allow the use of an unclean working tree.
+        // given, then fetch the files of the Git working directory,
+        // which may have uncommitted changes.
         if (auto repoPath = repoInfo.getPath(); !input.getRef() && !input.getRev() && repoPath)
             repoInfo.workdirInfo = GitRepo::getCachedWorkdirInfo(*repoPath);
 
@@ -838,7 +842,7 @@ struct GitInputScheme : InputScheme
     std::pair<ref<SourceAccessor>, Input>
     getAccessorFromCommit(const Settings & settings, Store & store, RepoInfo & repoInfo, Input && input) const
     {
-        assert(!repoInfo.workdirInfo.isDirty);
+        assert(!repoInfo.workdirInfo);
 
         const auto origRev = input.getRev();
         const auto allRefs = getAllRefsAttr(input);
@@ -1079,26 +1083,29 @@ struct GitInputScheme : InputScheme
     {
         auto repoPath = repoInfo.getPath().value();
 
+        assert(repoInfo.workdirInfo);
+        auto & workdirInfo = *repoInfo.workdirInfo;
+
         /* Create mountpoints for the submodules. */
-        for (auto & submodule : repoInfo.workdirInfo.submodules)
-            repoInfo.workdirInfo.files.insert(submodule.path);
+        for (auto & submodule : workdirInfo.submodules)
+            workdirInfo.files.insert(submodule.path);
 
         auto repo = GitRepo::openRepo(repoPath, {});
 
         auto exportIgnore = getExportIgnoreAttr(input);
 
-        ref<SourceAccessor> accessor = repo->getAccessor(
-            repoInfo.workdirInfo, {.exportIgnore = exportIgnore}, makeNotAllowedError(repo, repoPath));
+        ref<SourceAccessor> accessor =
+            repo->getAccessor(workdirInfo, {.exportIgnore = exportIgnore}, makeNotAllowedError(repo, repoPath));
 
         /* If the repo has submodules, return a mounted input accessor
            consisting of the accessor for the top-level repo and, per
            submodule, either its workdir accessor or an empty directory
            where getAccessorFromCommit() would produce one (submodules
            disabled, or a gitlink without a .gitmodules entry). */
-        if (!repoInfo.workdirInfo.submodules.empty()) {
+        if (!workdirInfo.submodules.empty()) {
             std::map<CanonPath, nix::ref<SourceAccessor>> mounts;
 
-            for (auto & submodule : repoInfo.workdirInfo.submodules) {
+            for (auto & submodule : workdirInfo.submodules) {
                 if (!getSubmodulesAttr(input) || submodule.url.empty()) {
                     mounts.insert_or_assign(submodule.path, makeEmptyDirectorySourceAccessor());
                     continue;
@@ -1120,7 +1127,7 @@ struct GitInputScheme : InputScheme
                 /* If the submodule is dirty, mark this repo dirty as
                    well. */
                 if (!submoduleInput2.getRev())
-                    repoInfo.workdirInfo.isDirty = true;
+                    workdirInfo.isDirty = true;
 
                 mounts.insert_or_assign(submodule.path, submoduleAccessor);
             }
@@ -1129,14 +1136,14 @@ struct GitInputScheme : InputScheme
             accessor = makeMountedSourceAccessor(std::move(mounts));
         }
 
-        if (!repoInfo.workdirInfo.isDirty) {
+        if (!workdirInfo.isDirty) {
             auto repo = GitRepo::openRepo(repoPath, {});
 
             if (auto ref = repo->getWorkdirRef())
                 input.attrs.insert_or_assign("ref", *ref);
 
             /* Return a rev of 000... if there are no commits yet. */
-            auto rev = repoInfo.workdirInfo.headRev.value_or(nullRev);
+            auto rev = workdirInfo.headRev.value_or(nullRev);
 
             input.attrs.insert_or_assign("rev", rev.gitRev());
             if (!getShallowAttr(input)) {
@@ -1151,9 +1158,9 @@ struct GitInputScheme : InputScheme
         } else {
             repoInfo.warnDirty(settings);
 
-            if (repoInfo.workdirInfo.headRev) {
-                input.attrs.insert_or_assign("dirtyRev", repoInfo.workdirInfo.headRev->gitRev() + "-dirty");
-                input.attrs.insert_or_assign("dirtyShortRev", repoInfo.workdirInfo.headRev->gitShortRev() + "-dirty");
+            if (workdirInfo.headRev) {
+                input.attrs.insert_or_assign("dirtyRev", workdirInfo.headRev->gitRev() + "-dirty");
+                input.attrs.insert_or_assign("dirtyShortRev", workdirInfo.headRev->gitShortRev() + "-dirty");
             }
 
             verifyCommit(input, nullptr);
@@ -1161,8 +1168,7 @@ struct GitInputScheme : InputScheme
 
         input.attrs.insert_or_assign(
             "lastModified",
-            repoInfo.workdirInfo.headRev ? getLastModified(settings, repoInfo, repoPath, *repoInfo.workdirInfo.headRev)
-                                         : 0);
+            workdirInfo.headRev ? getLastModified(settings, repoInfo, repoPath, *workdirInfo.headRev) : 0);
 
         return {accessor, std::move(input)};
     }
@@ -1183,9 +1189,9 @@ struct GitInputScheme : InputScheme
             throw UnimplementedError("exportIgnore and submodules are not supported together yet");
         }
 
-        auto [accessor, final] = input.getRef() || input.getRev() || !repoInfo.getPath()
-                                     ? getAccessorFromCommit(settings, store, repoInfo, std::move(input))
-                                     : getAccessorFromWorkdir(settings, store, repoInfo, std::move(input));
+        auto [accessor, final] = repoInfo.workdirInfo
+                                     ? getAccessorFromWorkdir(settings, store, repoInfo, std::move(input))
+                                     : getAccessorFromCommit(settings, store, repoInfo, std::move(input));
 
         return {accessor, std::move(final)};
     }
@@ -1201,20 +1207,21 @@ struct GitInputScheme : InputScheme
             return makeFingerprint(*rev);
         else {
             auto repoInfo = getRepoInfo(input);
-            if (auto repoPath = repoInfo.getPath(); repoPath && repoInfo.workdirInfo.submodules.empty()) {
+            auto & workdirInfo = repoInfo.workdirInfo;
+            if (auto repoPath = repoInfo.getPath(); repoPath && workdirInfo && workdirInfo->submodules.empty()) {
                 /* Calculate a fingerprint that takes into account the
                    deleted and modified/added files. */
                 HashSink hashSink{HashAlgorithm::SHA512};
-                for (auto & file : repoInfo.workdirInfo.dirtyFiles) {
+                for (auto & file : workdirInfo->dirtyFiles) {
                     writeString("modified:", hashSink);
                     writeString(file.abs(), hashSink);
                     dumpPath(*repoPath / file.rel(), hashSink);
                 }
-                for (auto & file : repoInfo.workdirInfo.deletedFiles) {
+                for (auto & file : workdirInfo->deletedFiles) {
                     writeString("deleted:", hashSink);
                     writeString(file.abs(), hashSink);
                 }
-                return makeFingerprint(repoInfo.workdirInfo.headRev.value_or(nullRev))
+                return makeFingerprint(workdirInfo->headRev.value_or(nullRev))
                        + ";d=" + hashSink.finish().hash.to_string(HashFormat::Base16, false);
             }
             return std::nullopt;

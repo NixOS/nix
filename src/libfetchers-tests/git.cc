@@ -1,5 +1,6 @@
 #include "nix/store/globals.hh"
 #include "nix/store/dummy-store.hh"
+#include "nix/store/store-open.hh"
 #include "nix/fetchers/fetch-settings.hh"
 #include "nix/fetchers/fetchers.hh"
 #include "nix/fetchers/git-utils.hh"
@@ -199,6 +200,27 @@ TEST_F(GitTest, submodulePeriodSupport)
     auto [accessor, i] = input.getAccessor(settings, *store);
 
     ASSERT_EQ(accessor->readFile(CanonPath("deps/sub/lib.txt")), "hello from submodule\n");
+}
+
+/* An input with a ref and no rev is not locked, and currently gets no
+   fingerprint. */
+TEST_F(GitTest, noFingerprintForLocalRefWithoutRev)
+{
+    auto repoPath = tmpDir / "repo";
+    RepoHandle repo;
+    ASSERT_NO_FATAL_FAILURE(initRepo(repo, repoPath));
+    writeFile(repoPath / "README.md", "# repo\n");
+    commitAll(repo.get(), "init");
+
+    auto store = openStore("dummy://");
+
+    auto input = fetchers::Input::fromAttrs({
+        {"url", "file://" + encodeUrlPath(pathToUrlPath(repoPath))},
+        {"type", "git"},
+        {"ref", "main"},
+    });
+
+    ASSERT_EQ(input.getFingerprint(*store), std::nullopt);
 }
 
 } // namespace nix::fetchers
