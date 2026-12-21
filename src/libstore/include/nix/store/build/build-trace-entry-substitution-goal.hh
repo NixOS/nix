@@ -10,18 +10,30 @@ namespace nix {
 class Worker;
 
 /**
- * Try to obtain build trace key-value pairs for a concrete derivation output.
+ * Try to obtain a base (not derived)
+ * @ref build_trace::Entry "build trace entry" for the given key.
  *
- * This goal takes a concrete `DrvOutput` (StorePath + output name) and queries
- * substituters for the realisation. For nested/dynamic derivations, use
- * `BuildTraceTrampolineGoal` which resolves the path first.
+ * This goal takes a concrete `build_trace::Key` (a derivation's store path
+ * and output name), and looks up its `build_trace::Value`, locally and
+ * then from substituters. For nested/dynamic derivations, see
+ * `DerivedBuildTraceEntryGoal`, which gets the derivation first.
  *
- * If the output store object itself should also be substituted, that is
- * the responsibility of the caller to do so.
+ * `id.drvPath` should refer to a resolved derivation, since a base build trace
+ * only has entries for those. For any other key, a well-behaved store has no
+ * entry, and this goal will find nothing. (A derived entry should instead be
+ * derived from base entries; see @ref DerivedBuildTraceEntryGoal.)
  *
- * It never falls back on building the output: `DerivationGoal` looks
- * up its own outputs with this goal before building them, so building
- * here would cause a cycle.
+ * @todo A misbehaving store could still answer an unresolved key with a
+ * derived entry, which this goal would trust as is. Such keys should be
+ * rejected, or their entries checked against base entries.
+ *
+ * This goal only obtains the build trace entry. If the output store object
+ * itself should also be substituted, that is the responsibility of the
+ * caller.
+ *
+ * It also never falls back on building the output. If it did, that would cause
+ * a cycle in certain cases, such as when @ref DerivationGoal looks up its own
+ * outputs with this goal before building them.
  */
 class BuildTraceEntrySubstitutionGoal : public Goal
 {
@@ -30,7 +42,7 @@ class BuildTraceEntrySubstitutionGoal : public Goal
     friend class Worker;
 
     /**
-     * The concrete derivation output we're trying to find.
+     * The key of the build trace entry we're trying to find.
      */
     DrvOutput id;
 
@@ -38,7 +50,7 @@ public:
     BuildTraceEntrySubstitutionGoal(const DrvOutput & id, Worker & worker);
 
     /**
-     * The realisation corresponding to the given output id.
+     * The value of the build trace entry for `id`.
      * Will be filled once we can get it.
      */
     std::shared_ptr<const UnkeyedRealisation> outputInfo;
