@@ -7,12 +7,35 @@
 
 namespace nix {
 
+namespace derivation_trampoline_goal {
+
+/**
+ * Obtain the derivation @p drvReq refers to, and read it.
+ */
+static Goal::Co<std::pair<StorePath, Derivation>>
+loadDerivation(Goal & goal, ref<const SingleDerivedPath> drvReq, BuildMode buildMode);
+
+/**
+ * Realise @p wantedOutputs of the derivation @p drv, with a
+ * `DerivationGoal` per output.
+ */
+static Goal::Co<BuildResult>
+haveDerivation(Goal & goal, StorePath drvPath, Derivation drv, OutputsSpec wantedOutputs, BuildMode buildMode);
+
+static Goal::Co<BuildResult>
+haveToLoadFromStore(Goal & goal, ref<const SingleDerivedPath> drvReq, OutputsSpec wantedOutputs, BuildMode buildMode)
+{
+    auto [drvPath, drv] = co_await loadDerivation(goal, drvReq, buildMode);
+    co_return co_await haveDerivation(goal, std::move(drvPath), std::move(drv), std::move(wantedOutputs), buildMode);
+}
+
+} // namespace derivation_trampoline_goal
+
 DerivationTrampolineGoal::DerivationTrampolineGoal(
     ref<const SingleDerivedPath> drvReq, const OutputsSpec & wantedOutputs, Worker & worker, BuildMode buildMode)
-    : Goal(worker, haveToLoadFromStore())
+    : Goal(worker, derivation_trampoline_goal::haveToLoadFromStore(*this, drvReq, wantedOutputs, buildMode))
     , drvReq(drvReq)
     , wantedOutputs(wantedOutputs)
-    , buildMode(buildMode)
 {
     commonInit();
 }
@@ -23,10 +46,9 @@ DerivationTrampolineGoal::DerivationTrampolineGoal(
     const Derivation & drv,
     Worker & worker,
     BuildMode buildMode)
-    : Goal(worker, haveDerivation(drvPath, drv))
+    : Goal(worker, derivation_trampoline_goal::haveDerivation(*this, drvPath, drv, wantedOutputs, buildMode))
     , drvReq(makeConstantStorePathRef(drvPath))
     , wantedOutputs(wantedOutputs)
-    , buildMode(buildMode)
 {
     commonInit();
 }
@@ -49,15 +71,14 @@ void DerivationTrampolineGoal::commonInit()
 
 DerivationTrampolineGoal::~DerivationTrampolineGoal() {}
 
-Goal::Co<BuildResult> DerivationTrampolineGoal::haveToLoadFromStore()
-{
-    auto [drvPath, drv] = co_await loadDerivation();
-    co_return co_await haveDerivation(std::move(drvPath), std::move(drv));
-}
+namespace derivation_trampoline_goal {
 
-Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::loadDerivation()
+static Goal::Co<std::pair<StorePath, Derivation>>
+loadDerivation(Goal & goal, ref<const SingleDerivedPath> drvReq, BuildMode buildMode)
 {
-    trace("need to load derivation from file");
+    auto & worker = goal.worker;
+
+    goal.trace("need to load derivation from file");
 
     size_t nrFailed = 0;
 
@@ -65,7 +86,7 @@ Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::l
        exists.  If it doesn't, it may be built from another derivation,
        or merely substituted. We can make goal to get it and not worry
        about which method it takes to get the derivation. */
-    if (auto optDrvPath = [this]() -> std::optional<StorePath> {
+    if (auto optDrvPath = [&]() -> std::optional<StorePath> {
             if (buildMode != bmNormal)
                 return std::nullopt;
 
@@ -86,17 +107,17 @@ Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::l
             auto cond = worker.evalStore.isValidPath(drvPath) || worker.store.isValidPath(drvPath);
             return cond ? std::optional{drvPath} : std::nullopt;
         }()) {
-        trace(
+        goal.trace(
             fmt("already have drv '%s' for '%s', can go straight to building",
                 worker.store.printStorePath(*optDrvPath),
                 drvReq->to_string(worker.store)));
     } else {
-        trace("need to obtain drv we want to build");
+        goal.trace("need to obtain drv we want to build");
         Goals waitees{worker.makeGoal(DerivedPath::fromSingle(*drvReq))};
-        nrFailed = co_await await(std::move(waitees));
+        nrFailed = co_await goal.await(std::move(waitees));
     }
 
-    trace("outer load and build derivation");
+    goal.trace("outer load and build derivation");
 
     if (nrFailed != 0) {
         throw BuildResult::Failure{{
@@ -130,9 +151,12 @@ Goal::Co<DerivationTrampolineGoal::LoadedDerivation> DerivationTrampolineGoal::l
     co_return std::pair{std::move(drvPath), std::move(drv)};
 }
 
-Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath, Derivation drv)
+static Goal::Co<BuildResult>
+haveDerivation(Goal & goal, StorePath drvPath, Derivation drv, OutputsSpec wantedOutputs, BuildMode buildMode)
 {
-    trace("have derivation, will kick off derivations goals per wanted output");
+    auto & worker = goal.worker;
+
+    goal.trace("have derivation, will kick off derivations goals per wanted output");
 
     auto resolvedWantedOutputs = std::visit(
         overloaded{
@@ -162,9 +186,9 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
         concreteDrvGoals.push_back(std::move(g));
     }
 
-    auto nrFailed = co_await await(concreteDrvGoals);
+    auto nrFailed = co_await goal.await(concreteDrvGoals);
 
-    trace("outer build done");
+    goal.trace("outer build done");
 
     if (nrFailed != 0) {
         auto gi = std::ranges::find_if(concreteDrvGoals, [](const GoalPtr & goal) -> bool {
@@ -236,5 +260,7 @@ Goal::Co<BuildResult> DerivationTrampolineGoal::haveDerivation(StorePath drvPath
 
     co_return result;
 }
+
+} // namespace derivation_trampoline_goal
 
 } // namespace nix

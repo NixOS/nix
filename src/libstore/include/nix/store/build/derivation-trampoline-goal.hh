@@ -86,11 +86,17 @@ struct DerivationTrampolineGoal : public Goal
 {
     /**
      * How to obtain a store path of the derivation to build.
+     *
+     * Together with `wantedOutputs`, also the key by which the `Worker`
+     * finds this goal in its goal maps (see `Worker::removeGoal`).
      */
     ref<const SingleDerivedPath> drvReq;
 
     /**
      * The specific outputs that we need to build.
+     *
+     * Together with `drvReq`, also the key by which the `Worker` finds
+     * this goal in its goal maps (see `Worker::removeGoal`).
      */
     OutputsSpec wantedOutputs;
 
@@ -110,13 +116,6 @@ struct DerivationTrampolineGoal : public Goal
     virtual ~DerivationTrampolineGoal();
 
 private:
-
-    using LoadedDerivation = std::pair<StorePath, Derivation>;
-    Co<LoadedDerivation> loadDerivation();
-    Co<BuildResult> haveToLoadFromStore();
-    Co<BuildResult> haveDerivation(StorePath drvPath, Derivation drv);
-
-    BuildMode buildMode;
 
     /**
      * Shared between both constructors

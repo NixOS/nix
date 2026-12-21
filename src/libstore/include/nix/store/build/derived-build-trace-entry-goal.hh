@@ -40,13 +40,12 @@ public:
     /**
      * The output deriving path we're trying to realise.
      * This can be nested (dynamic derivations).
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
      */
     const SingleDerivedPath::Built id;
 
-private:
-    BuildMode buildMode;
-
-public:
     DerivedBuildTraceEntryGoal(const SingleDerivedPath::Built & id, Worker & worker, BuildMode buildMode);
 
     /**
@@ -56,7 +55,7 @@ public:
     std::shared_ptr<const build_trace::Value> outputInfo;
 
 private:
-    Co<BuildResult> init();
+    Co<BuildResult> init(BuildMode buildMode);
 };
 
 } // namespace nix

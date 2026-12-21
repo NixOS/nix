@@ -43,6 +43,9 @@ class BuildTraceEntrySubstitutionGoal : public Goal
 
     /**
      * The key of the build trace entry we're trying to find.
+     *
+     * Also the key by which the `Worker` finds this goal in its goal
+     * maps (see `Worker::removeGoal`).
      */
     DrvOutput id;
 
