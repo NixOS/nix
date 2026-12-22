@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 
-source common.sh
+: "${cacheDir:?}"
 
 nix-store --generate-binary-cache-key cache1.example.org "$TEST_ROOT"/sk1 "$TEST_ROOT"/pk1
 pk1=$(cat "$TEST_ROOT"/pk1)
@@ -8,7 +8,7 @@ nix-store --generate-binary-cache-key cache2.example.org "$TEST_ROOT"/sk2 "$TEST
 pk2=$(cat "$TEST_ROOT"/pk2)
 
 # Build a path.
-outPath=$(nix-build dependencies.nix --no-out-link --secret-key-files "$TEST_ROOT/sk1 $TEST_ROOT/sk2")
+outPath=$(nix-build "$_NIX_TEST_SOURCE_DIR"/dependencies.nix --no-out-link --secret-key-files "$TEST_ROOT/sk1 $TEST_ROOT/sk2")
 
 # Verify that the path got signed.
 info=$(nix path-info --json --json-format 2 "$outPath")
@@ -43,7 +43,7 @@ nix store verify -r "$outPath" --no-trust --secret-key-files "$TEST_ROOT/sk-unkn
 nix store verify -r "$outPath" --sigs-needed 1 --trusted-public-keys "$pk1" --secret-key-files "$TEST_ROOT/sk-unknown"
 
 # Build something unsigned.
-outPath2=$(nix-build simple.nix --no-out-link)
+outPath2=$(nix-build "$_NIX_TEST_SOURCE_DIR"/simple.nix --no-out-link)
 
 nix store verify -r "$outPath"
 
@@ -65,7 +65,7 @@ nix store sign --key-file "$TEST_ROOT"/sk1 "$outPath2"
 nix store verify -r "$outPath2" --sigs-needed 1 --trusted-public-keys "$pk1"
 
 # Build something content-addressed.
-outPathCA=$(IMPURE_VAR1=foo IMPURE_VAR2=bar nix-build ./fixed.nix -A good.0 --no-out-link)
+outPathCA=$(IMPURE_VAR1=foo IMPURE_VAR2=bar nix-build "$_NIX_TEST_SOURCE_DIR"/fixed.nix -A good.0 --no-out-link)
 
 nix path-info --json --json-format 2 "$outPathCA" | jq -e '.info.[].ca | .method == "flat" and (.hash | startswith("md5-"))'
 
