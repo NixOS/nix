@@ -64,11 +64,10 @@ public:
     }
 
     static std::optional<StorePath> maybeGetStoreObjectPath(const CanonPath & path)
-    try {
-        return getStoreObjectPath(path);
-    } catch (BadStorePath &) {
-        /* FIXME: Stop using exceptions for control flow. */
-        return std::nullopt;
+    {
+        if (path.isRoot())
+            return std::nullopt;
+        return StorePath::maybeParse(*path.begin());
     }
 
     void requireStoreObject(const CanonPath & path)
