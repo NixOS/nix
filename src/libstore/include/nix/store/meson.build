@@ -110,3 +110,7 @@ headers = [ config_pub_h ] + files(
   'worker-protocol.hh',
   'worker-settings.hh',
 )
+
+if host_machine.system() == 'darwin'
+  headers += files('darwin-ipc-impl.hh')
+endif
