@@ -1,7 +1,9 @@
 #pragma once
 ///@file
 
+#include <optional>
 #include <string_view>
+#include <utility>
 
 #include "nix/util/types.hh"
 #include "nix/util/filename.hh"
@@ -37,6 +39,14 @@ class StorePath
 {
     Filename baseName;
 
+    struct Unchecked
+    {};
+
+    StorePath(Filename baseName, Unchecked) noexcept
+        : baseName(std::move(baseName))
+    {
+    }
+
 public:
 
     /**
@@ -60,6 +70,9 @@ public:
 
     /** @throws BadStorePath */
     StorePath(std::string_view baseName);
+
+    /** Non-throwing variant of `StorePath(std::string_view)`. */
+    static std::optional<StorePath> maybeParse(std::string_view baseName);
 
     /** @throws BadStorePath */
     StorePath(const Hash & hash, std::string_view name);

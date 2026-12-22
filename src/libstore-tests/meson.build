@@ -146,6 +146,7 @@ if build_unit_tests
     benchmark_sources = files(
       'bench-main.cc',
       'derivation/parser-bench.cc',
+      'path-bench.cc',
       'ref-scan-bench.cc',
       'register-valid-paths-bench.cc',
     )
