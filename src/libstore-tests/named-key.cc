@@ -90,8 +90,10 @@ TEST(named_keys, roundTrip)
 
 TEST(signatures, insertDeduplicates)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    using namespace nix::crypto;
+
+    auto a = Signature::fromEd25519(std::string(64, 'a'));
+    auto b = Signature::fromEd25519(std::string(64, 'b'));
 
     NamedSignatures sigs;
     ASSERT_TRUE(sigs.insert("key", a));
@@ -107,18 +109,22 @@ TEST(signatures, insertDeduplicates)
 
 TEST(signatures, equalityIgnoresInsertionOrder)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    using namespace nix::crypto;
+
+    auto a = Signature::fromEd25519(std::string(64, 'a'));
+    auto b = Signature::fromEd25519(std::string(64, 'b'));
 
     ASSERT_EQ((NamedSignatures{{"key", a}, {"key", b}}), (NamedSignatures{{"key", b}, {"key", a}}));
 }
 
 TEST(signatures, stringRoundTrip)
 {
+    using namespace nix::crypto;
+
     NamedSignatures sigs{
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'b'))},
-        {"other-key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
+        {"key", Signature::fromEd25519(std::string(64, 'a'))},
+        {"key", Signature::fromEd25519(std::string(64, 'b'))},
+        {"other-key", Signature::fromEd25519(std::string(64, 'a'))},
     };
 
     ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);

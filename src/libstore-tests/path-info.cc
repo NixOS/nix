@@ -50,6 +50,8 @@ static UnkeyedValidPathInfo makeEmpty()
 
 static ValidPathInfo makeFullKeyed(const Store & store, bool includeImpureInfo)
 {
+    using namespace nix::crypto;
+
     auto info = ValidPathInfo::makeFromCA(
         store,
         "foo",
@@ -77,8 +79,8 @@ static ValidPathInfo makeFullKeyed(const Store & store, bool includeImpureInfo)
         info.registrationTime = 23423;
         info.ultimate = true;
         info.sigs = {
-            {"asdf", crypto::Signature::fromEd25519(std::string(64, '\0'))},
-            {"qwer", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+            {"asdf", Signature::fromEd25519(std::string(64, '\0'))},
+            {"qwer", Signature::fromEd25519(std::string(64, '\0'))},
         };
     }
     return info;

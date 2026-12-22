@@ -251,7 +251,10 @@ void adl_serializer<nix::crypto::Signature>::to_json(json & j, const nix::crypto
 
 nix::crypto::Signature adl_serializer<nix::crypto::Signature>::from_json(const json & j)
 {
-    return nix::crypto::Signature::fromEd25519(nix::base64::decode(nix::getString(j)));
+    using namespace nix;
+    using namespace nix::crypto;
+
+    return Signature::fromEd25519(base64::decode(getString(j)));
 }
 
 } // namespace nlohmann
