@@ -5,6 +5,7 @@
 
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#include <openssl/params.h>
 
 #include <memory>
 
@@ -48,6 +49,7 @@ namespace openssl {
 using EVPMdCtx = std::unique_ptr<::EVP_MD_CTX, Deleter<::EVP_MD_CTX_free>>;
 using EVPPKeyCtx = std::unique_ptr<::EVP_PKEY_CTX, Deleter<::EVP_PKEY_CTX_free>>;
 using EVPPKey = std::unique_ptr<::EVP_PKEY, Deleter<::EVP_PKEY_free>>;
+using OSSLParams = std::unique_ptr<::OSSL_PARAM, Deleter<::OSSL_PARAM_free>>;
 
 } // namespace openssl
 

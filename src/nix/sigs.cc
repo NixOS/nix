@@ -59,7 +59,7 @@ struct CmdCopySigs : StorePathsCommand
 
             auto info = store->queryPathInfo(storePath);
 
-            std::set<Signature> newSigs;
+            NamedSignatures newSigs;
 
             for (auto & store2 : substituters) {
                 try {
@@ -71,16 +71,16 @@ struct CmdCopySigs : StorePathsCommand
                         || info->references != info2->references)
                         continue;
 
-                    for (auto & sig : info2->sigs)
-                        if (!info->sigs.count(sig))
-                            newSigs.insert(sig);
+                    for (const auto & [keyName, sig] : info2->sigs.entries())
+                        if (!info->sigs.contains(keyName, sig))
+                            newSigs.insert(keyName, sig);
                 } catch (InvalidPath &) {
                 }
             }
 
-            if (!newSigs.empty()) {
+            if (!newSigs.get().empty()) {
                 store->addSignatures(storePath, newSigs);
-                added += newSigs.size();
+                added += newSigs.total_size();
             }
 
             // logger->incProgress(doneLabel);
@@ -121,21 +121,17 @@ struct CmdSign : StorePathsCommand
 
     void run(ref<Store> store, StorePaths && storePaths) override
     {
-        SecretKey secretKey(readFile(secretKeyFile));
-        LocalSigner signer(std::move(secretKey));
+        auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
 
         size_t added{0};
 
         for (auto & storePath : storePaths) {
             auto info = store->queryPathInfo(storePath);
 
-            auto info2(*info);
-            info2.sigs.clear();
-            info2.sign(*store, signer);
-            assert(!info2.sigs.empty());
+            auto sig = signer->signDetached(info->fingerprint(*store));
 
-            if (!info->sigs.count(*info2.sigs.begin())) {
-                store->addSignatures(storePath, info2.sigs);
+            if (!info->sigs.contains(keyName, sig)) {
+                store->addSignatures(storePath, {{keyName, sig}});
                 added++;
             }
         }
@@ -176,7 +172,8 @@ struct CmdKeyGenerateSecret : Command
     void run() override
     {
         logger->stop();
-        writeFull(getStandardOutput(), SecretKey::generate(keyName).to_string());
+        key_name::validate(keyName);
+        writeFull(getStandardOutput(), named_secret_key::render(keyName, *crypto::SecretKey::generate()));
     }
 };
 
@@ -196,9 +193,9 @@ struct CmdKeyConvertSecretToPublic : Command
 
     void run() override
     {
-        SecretKey secretKey(drainFD(STDIN_FILENO));
+        auto [keyName, signer] = named_secret_key::parse(drainFD(STDIN_FILENO));
         logger->stop();
-        writeFull(getStandardOutput(), secretKey.toPublicKey().to_string());
+        writeFull(getStandardOutput(), named_public_key::render(keyName, *signer->getPublicKey()));
     }
 };
 

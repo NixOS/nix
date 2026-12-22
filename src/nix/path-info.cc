@@ -231,8 +231,8 @@ struct CmdPathInfo : StorePathsCommand, MixJSON
                         ss.push_back("ultimate");
                     if (info->ca)
                         ss.push_back("ca:" + renderContentAddress(*info->ca));
-                    for (auto & sig : info->sigs)
-                        ss.push_back(sig.to_string());
+                    for (auto & sig : info->sigs.toStrings())
+                        ss.push_back(std::move(sig));
                     str << concatStringsSep(" ", ss);
                 }
 
