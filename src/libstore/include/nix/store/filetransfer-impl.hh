@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <string_view>
 
 namespace nix {
 
@@ -69,5 +70,10 @@ struct RetryDelayParams
  * @param rng  random number generator (unused if p.jitter is false)
  */
 std::chrono::milliseconds computeRetryDelayMs(const RetryDelayParams & p, std::mt19937 & rng);
+
+// Parse an RFC 9110 §14.4 unsatisfied byte Content-Range header value
+// of the form `bytes */<complete-length>` (case-insensitive unit).
+// Returns the complete length in bytes, or std::nullopt if invalid.
+std::optional<uint64_t> parseUnsatisfiedContentRange(std::string_view value);
 
 } // namespace nix

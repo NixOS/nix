@@ -152,4 +152,45 @@ TEST(computeRetryDelayMs, jitter_ceiled_one)
     EXPECT_TRUE(sawOne);
 }
 
+// ---------------------------------------------------------------------------
+// parseUnsatisfiedContentRange (RFC 9110 §14.4)
+// ---------------------------------------------------------------------------
+
+struct ContentRangeCase
+{
+    std::string description;
+    std::string input;
+    std::optional<uint64_t> expected;
+};
+
+class ParseUnsatisfiedContentRangeTest : public ::testing::TestWithParam<ContentRangeCase>
+{};
+
+TEST_P(ParseUnsatisfiedContentRangeTest, parsesAsExpected)
+{
+    auto & p = GetParam();
+    EXPECT_EQ(parseUnsatisfiedContentRange(p.input), p.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    parseUnsatisfiedContentRange,
+    ParseUnsatisfiedContentRangeTest,
+    ::testing::Values(
+        ContentRangeCase{"basic", "bytes */1000", 1000},
+        ContentRangeCase{"zero", "bytes */0", 0},
+        ContentRangeCase{"uppercase_unit", "BYTES */47022", 47022},
+        ContentRangeCase{"mixed_case_and_whitespace", "  Bytes */12345  ", 12345},
+        ContentRangeCase{"uint64_max", "bytes */18446744073709551615", UINT64_MAX},
+        ContentRangeCase{"overflow", "bytes */18446744073709551616", std::nullopt},
+        ContentRangeCase{"satisfied_range_rejected", "bytes 0-99/100", std::nullopt},
+        ContentRangeCase{"unknown_length_rejected", "bytes */*", std::nullopt},
+        ContentRangeCase{"empty_length_rejected", "bytes */", std::nullopt},
+        ContentRangeCase{"negative_rejected", "bytes */-1", std::nullopt},
+        ContentRangeCase{"plus_sign_rejected", "bytes */+10", std::nullopt},
+        ContentRangeCase{"trailing_junk_rejected", "bytes */100abc", std::nullopt},
+        ContentRangeCase{"wrong_unit_rejected", "items */100", std::nullopt},
+        ContentRangeCase{"missing_space_rejected", "bytes*/100", std::nullopt},
+        ContentRangeCase{"empty_string_rejected", "", std::nullopt}),
+    [](const auto & info) { return info.param.description; });
+
 } // namespace nix
