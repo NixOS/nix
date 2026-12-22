@@ -1748,6 +1748,12 @@ void EvalState::callFunction(Value & fun, std::span<Value * const> args, Value &
                 incrFunctionCall(&lambda);
 
             /* Evaluate the body. */
+            // Avoid a catch/rethrow landing pad on every frame when traces are disabled.
+            if (!loggerSettings.showTrace.get() && !debugRepl) {
+                lambda.body->eval(*this, env2, vCur);
+                args = args.subspan(1);
+                continue;
+            }
             try {
                 auto dts = debugRepl
                                ? makeDebugTraceStacker(
