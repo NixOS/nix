@@ -25,14 +25,16 @@ TEST_P(SecretKeyTest, signAndVerify)
 
 TEST_P(SecretKeyTest, parseBothForms)
 {
-    auto sk = crypto::SecretKey::generate(GetParam());
+    using namespace nix::crypto;
+
+    auto sk = SecretKey::generate(GetParam());
     auto der = sk->toDER();
-    EXPECT_EQ(crypto::SecretKey::parse(der)->toDER(), der);
-    EXPECT_EQ(crypto::SecretKey::parse(sk->render())->toDER(), der);
+    EXPECT_EQ(SecretKey::parse(der)->toDER(), der);
+    EXPECT_EQ(SecretKey::parse(sk->render())->toDER(), der);
 
     auto pk = sk->getPublicKey();
-    EXPECT_TRUE(*crypto::PublicKey::parse(pk->toDER()) == *pk);
-    EXPECT_TRUE(*crypto::PublicKey::parse(pk->render()) == *pk);
+    EXPECT_TRUE(*PublicKey::parse(pk->toDER()) == *pk);
+    EXPECT_TRUE(*PublicKey::parse(pk->render()) == *pk);
 }
 
 INSTANTIATE_TEST_SUITE_P(

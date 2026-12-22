@@ -30,14 +30,16 @@ TEST(signature, ed25519Der)
 
 TEST(signature, otherAlgorithmDER)
 {
+    using namespace nix::crypto;
+
     /* ML-DSA-87, whose OID has arcs that take several bytes. */
-    crypto::Signature sig{
-        .algorithm = crypto::Oid{{2, 16, 840, 1, 101, 3, 4, 3, 19}},
+    Signature sig{
+        .algorithm = Oid{{2, 16, 840, 1, 101, 3, 4, 3, 19}},
         .sig = Bytes(200, std::byte{0x2a}),
     };
     auto der = sig.toDER();
     EXPECT_EQ(Bytes(der.begin(), der.begin() + 16), hex("3081d9300b0609608648016503040313"));
-    EXPECT_EQ(crypto::Signature::parseDER(der), sig);
+    EXPECT_EQ(Signature::parseDER(der), sig);
 }
 
 TEST(signature, invalidDER)
@@ -65,9 +67,11 @@ namespace nix {
 
 TEST(signature, parseBothForms)
 {
-    auto sig = crypto::Signature::fromEd25519(Bytes(64, std::byte{0x2a}));
-    EXPECT_EQ(crypto::Signature::parse(sig.sig), sig);
-    EXPECT_EQ(crypto::Signature::parse(sig.toDER()), sig);
+    using namespace nix::crypto;
+
+    auto sig = Signature::fromEd25519(Bytes(64, std::byte{0x2a}));
+    EXPECT_EQ(Signature::parse(sig.sig), sig);
+    EXPECT_EQ(Signature::parse(sig.toDER()), sig);
     /* Ed25519 signatures are written in the legacy form. */
     EXPECT_EQ(sig.render(), sig.sig);
 }

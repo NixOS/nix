@@ -116,10 +116,12 @@ TEST(signatures, equalityIgnoresInsertionOrder)
 
 TEST(signatures, stringRoundTrip)
 {
+    using namespace nix::crypto;
+
     NamedSignatures sigs{
-        {"key", crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
-        {"key", crypto::Signature::fromEd25519(Bytes(64, std::byte{'b'}))},
-        {"other-key", crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
+        {"key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
+        {"key", Signature::fromEd25519(Bytes(64, std::byte{'b'}))},
+        {"other-key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
     };
 
     ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);

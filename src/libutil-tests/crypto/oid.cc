@@ -8,10 +8,12 @@ namespace nix {
 
 TEST(oid, roundTrip)
 {
-    auto oid = crypto::Oid::parse("1.3.101.112");
-    ASSERT_EQ(oid, (crypto::Oid{{1, 3, 101, 112}}));
+    using namespace nix::crypto;
+
+    auto oid = Oid::parse("1.3.101.112");
+    ASSERT_EQ(oid, (Oid{{1, 3, 101, 112}}));
     ASSERT_EQ(oid.to_string(), "1.3.101.112");
-    ASSERT_EQ(crypto::key_type::oid(crypto::KeyType::Ed25519), oid);
+    ASSERT_EQ(key_type::oid(KeyType::Ed25519), oid);
 }
 
 TEST(oid, invalid)

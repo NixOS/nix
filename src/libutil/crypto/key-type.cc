@@ -67,10 +67,13 @@ void adl_serializer<nix::crypto::KeyType>::to_json(json & j, const nix::crypto::
 
 nix::crypto::KeyType adl_serializer<nix::crypto::KeyType>::from_json(const json & j)
 {
-    auto oid = j.get<nix::crypto::Oid>();
-    if (auto type = nix::crypto::key_type::fromOid(oid))
+    using namespace nix;
+    using namespace nix::crypto;
+
+    auto oid = j.get<Oid>();
+    if (auto type = key_type::fromOid(oid))
         return *type;
-    throw nix::Error("unknown key type with OID '%s'", oid.to_string());
+    throw Error("unknown key type with OID '%s'", oid.to_string());
 }
 
 } // namespace nlohmann
