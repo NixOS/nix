@@ -26,14 +26,14 @@ TEST(DarwinSysVIPC, findsPrivateObjectsById)
     Finally removeSem([&] { semctl(sem, 0, IPC_RMID); });
 
     const auto ids = getDarwinSysVIPCIds(geteuid());
-    EXPECT_THAT(ids.sharedMemory, testing::Contains(shm));
-    EXPECT_THAT(ids.messageQueues, testing::Contains(msg));
-    EXPECT_THAT(ids.semaphores, testing::Contains(sem));
+    EXPECT_THAT(ids.sharedMemory, ::testing::Contains(shm));
+    EXPECT_THAT(ids.messageQueues, ::testing::Contains(msg));
+    EXPECT_THAT(ids.semaphores, ::testing::Contains(sem));
 
     const auto other = getDarwinSysVIPCIds(geteuid() == 0 ? 1 : 0);
-    EXPECT_THAT(other.sharedMemory, testing::Not(testing::Contains(shm)));
-    EXPECT_THAT(other.messageQueues, testing::Not(testing::Contains(msg)));
-    EXPECT_THAT(other.semaphores, testing::Not(testing::Contains(sem)));
+    EXPECT_THAT(other.sharedMemory, ::testing::Not(::testing::Contains(shm)));
+    EXPECT_THAT(other.messageQueues, ::testing::Not(::testing::Contains(msg)));
+    EXPECT_THAT(other.semaphores, ::testing::Not(::testing::Contains(sem)));
 }
 
 } // namespace nix
