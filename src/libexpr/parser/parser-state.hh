@@ -2,12 +2,61 @@
 ///@file
 
 #include <limits>
+#include <vector>
 
 #include "nix/expr/eval.hh"
 #include "nix/expr/value.hh"
 #include "nix/expr/static-string-data.hh"
 
 namespace nix {
+
+/**
+ * Direct-mapped cache of the parser's symbol lookups. Each thread keeps one across all the files that it parses, so
+ * that names occurring in many files are found without the locking of the shared symbol table. An entry holds an
+ * interned string, its symbol and up to 32 bits of the string's hash, which reject most entries of other strings
+ * without reading the string. On a miss, the string is interned and replaces the entry.
+ */
+class ParserSymbolCache
+{
+    static constexpr std::size_t size = 4096;
+
+    struct Entry
+    {
+        const StringData * str = nullptr;
+        Symbol symbol;
+        std::uint32_t tag = 0;
+    };
+
+    /* Allocated by the first parse, so that threads that never parse don't pay for it. */
+    std::vector<Entry> entries;
+    std::uint64_t generation = 0;
+
+public:
+    /**
+     * Returns this thread's cache, emptied if it belongs to another symbol table.
+     */
+    static ParserSymbolCache & get(const SymbolTable & symbols)
+    {
+        thread_local ParserSymbolCache cache;
+        if (cache.generation != symbols.generation) [[unlikely]] {
+            cache.entries.assign(size, Entry{});
+            cache.generation = symbols.generation;
+        }
+        return cache;
+    }
+
+    Symbol lookup(SymbolTable & symbols, std::string_view s)
+    {
+        auto hash = SymbolTable::hashString(s);
+        auto tag = static_cast<std::uint32_t>(hash / size);
+        auto & entry = entries[hash % size];
+        if (entry.tag == tag && entry.str && entry.str->view() == s) [[likely]]
+            return entry.symbol;
+        auto [str, symbol] = symbols.intern(s, hash);
+        entry = {str, symbol, tag};
+        return symbol;
+    }
+};
 
 /**
  * @note Storing a C-style `char *` and `size_t` allows us to avoid
@@ -163,6 +212,10 @@ struct ParserState
     static constexpr Expr::AstSymbols s = StaticEvalSymbols::create().exprSymbols;
     const EvalSettings & settings;
 
+    ParserSymbolCache & symbolCache = ParserSymbolCache::get(symbols);
+
+    Symbol symbol(std::string_view s);
+
     void dupAttr(const AttrSelectionPath & attrPath, const PosIdx pos, const PosIdx prevPos);
     void dupAttr(Symbol attr, const PosIdx pos, const PosIdx prevPos);
     void addAttr(
@@ -176,6 +229,11 @@ struct ParserState
     Expr * stripIndentation(const PosIdx pos, std::span<std::pair<PosIdx, std::variant<Expr *, StringToken>>> es);
     PosIdx at(const ParserLocation & loc);
 };
+
+inline Symbol ParserState::symbol(std::string_view s)
+{
+    return symbolCache.lookup(symbols, s);
+}
 
 inline void ParserState::dupAttr(const AttrSelectionPath & attrPath, const PosIdx pos, const PosIdx prevPos)
 {
