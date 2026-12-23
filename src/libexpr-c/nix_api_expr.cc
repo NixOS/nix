@@ -149,7 +149,8 @@ nix_err nix_eval_state_builder_set_lookup_path(
         if (lookupPath_c != nullptr)
             for (size_t i = 0; lookupPath_c[i] != nullptr; i++)
                 lookupPath.push_back(lookupPath_c[i]);
-        builder->lookupPath = nix::LookupPath::parse(lookupPath);
+        builder->lookupPath = nix::LookupPath::parse(
+            lookupPath, [&](std::string_view scheme) { return builder->settings.isLookupPathHookScheme(scheme); });
     }
     NIXC_CATCH_ERRS
 }

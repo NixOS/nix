@@ -24,6 +24,14 @@ for arg in \
     expectStderr 1 nix eval --expr "builtins.pathExists $arg" | grepQuiet "is forbidden in pure evaluation mode"
 done
 
+# Likewise, looking something up in a lookup path entry that isn't
+# allowed is an error, rather than the entry not existing.
+mkdir -p "$TEST_ROOT/find-file-dir"
+touch "$TEST_ROOT/find-file-dir/file"
+output="$(nix eval --expr "builtins.findFile [{ prefix = \"foo\"; path = \"$TEST_ROOT/find-file-dir\"; }] \"foo/file\"" 2>&1 || :)"
+echo "$output" | grepQuiet "is forbidden in pure evaluation mode"
+echo "$output" | grepQuietInverse "does not exist"
+
 expect 1 nix eval --expr builtins.currentTime
 expect 1 nix eval --expr builtins.currentSystem
 
