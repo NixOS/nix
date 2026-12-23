@@ -114,6 +114,12 @@ jobs:
         # Sanitizers + coverage
         INSTRUMENTED: ${{ matrix.instrumented }}
         STDENV: ${{ matrix.stdenv }}
+    - name: Run Darwin IPC tests outside the build sandbox
+      if: matrix.os == 'darwin'
+      run: |
+        read -ra flags <<< "$NIX_BUILD_FLAGS"
+        nix build --file ci/gha/tests/wrapper.nix nixComponentsInstrumented.nix-store-tests -L "${flags[@]}" --out-link result-ipc-tests
+        ./result-ipc-tests/bin/nix-store-tests --gtest_filter='DarwinSysVIPC.*' --gtest_fail_if_no_test_selected
     - name: Run root unit tests
       run: |
         nix build --file ci/gha/tests/wrapper.nix nixComponentsInstrumented.nix-util-tests -L $NIX_BUILD_FLAGS --out-link result-root-tests
