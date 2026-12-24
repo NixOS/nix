@@ -222,7 +222,7 @@ public:
         }
     }
 
-    bool isVerbose() override
+    bool printsBuildLogs() override
     {
         return printBuildLogs;
     }
