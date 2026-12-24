@@ -208,14 +208,14 @@ protected:
      *
      * @param builderOut The master side of the pseudoterminal.
      */
-    void openSlave(Descriptor builderOut);
+    void openSlaveAsStderr(Descriptor builderOut);
 
     /**
      * Called by prepareBuild() to start the child process for the
      * build. Must set `pid`. The child must call runChild().
      *
      * @param builderOut The master side of the pseudoterminal that the
-     * child is to write its output to; see `openSlave`.
+     * child is to write its output to; see `openSlaveAsStderr`.
      */
     virtual void startChild(Descriptor builderOut);
 

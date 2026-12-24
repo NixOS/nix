@@ -477,7 +477,7 @@ void UnixDerivationBuilderImpl::prepareSandbox()
         throw Error("feature 'uid-range' is not supported on this platform");
 }
 
-void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
+void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
 {
     std::string slaveName = getPtsName(builderOut);
 
@@ -534,7 +534,7 @@ void UnixDerivationBuilderImpl::startChild(Descriptor builderOut)
     };
 
     pid = startProcess([this, builderOut, args = std::move(args)]() {
-        openSlave(builderOut);
+        openSlaveAsStderr(builderOut);
         runChild(std::move(args));
     });
 }

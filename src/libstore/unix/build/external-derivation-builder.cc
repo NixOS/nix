@@ -83,7 +83,7 @@ struct ExternalDerivationBuilder : UnixDerivationBuilderImpl
         writeFile(jsonFile, json.dump());
 
         pid = startProcess([&]() {
-            openSlave(builderOut);
+            openSlaveAsStderr(builderOut);
             try {
                 commonChildInit();
 
