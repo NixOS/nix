@@ -81,37 +81,57 @@ static std::filesystem::path renderXAttrsFuncArgumentPath(std::filesystem::path 
     return path;
 }
 
+/**
+ * Get the names of the extended attributes of a file, or none if the
+ * file system doesn't support them.
+ */
+template<typename T>
+static Strings listXAttrNames(const T & pathOrFd, FinalSymlink finalSymlink)
+{
+    std::string names;
+    while (true) {
+        ssize_t size = listXAttr(pathOrFd, nullptr, 0, finalSymlink);
+        if (size > 0) {
+            /* The list can grow between querying its size and reading
+               it, e.g. when another process tags new files, in which
+               case reading it fails with ERANGE and has to be retried,
+               see listxattr(2). The buffer at least doubles every time,
+               so that a list that keeps changing can only cause a few
+               retries before the buffer is big enough for any list. On
+               Linux, reading never fails with ERANGE once the buffer can
+               hold XATTR_LIST_MAX bytes (see listxattr() in
+               fs/xattr.c). */
+            names.resize(std::max<std::size_t>(size, 2 * names.size()));
+            size = listXAttr(pathOrFd, names.data(), names.size(), finalSymlink);
+            if (size < 0 && errno == ERANGE)
+                continue;
+        }
+        if (size >= 0) {
+            using namespace std::string_view_literals;
+            return tokenizeString<Strings>(std::string_view(names.data(), size), "\0"sv);
+        }
+        if (errno == ENOTSUP || errno == ENODATA)
+            return {};
+        throw SysError([&]() {
+            return HintFmt("querying extended attributes of %s", PathFmt(renderXAttrsFuncArgumentPath(pathOrFd)));
+        });
+    }
+}
+
 template<typename T>
 static void
 stripXAttrs(const T & pathOrFd, const StringSet & ignoredAcls, FinalSymlink finalSymlink = FinalSymlink::DontFollow)
 {
-    ssize_t eaSize = listXAttr(pathOrFd, nullptr, 0, finalSymlink);
-
-    if (eaSize < 0) {
-        if (errno != ENOTSUP && errno != ENODATA)
+    for (auto & eaName : listXAttrNames(pathOrFd, finalSymlink)) {
+        if (ignoredAcls.count(eaName))
+            continue;
+        if (removeXAttr(pathOrFd, eaName.c_str(), finalSymlink) == -1)
             throw SysError([&]() {
-                return HintFmt("querying extended attributes of %s", PathFmt(renderXAttrsFuncArgumentPath(pathOrFd)));
+                return HintFmt(
+                    "removing extended attribute '%s' from %s",
+                    eaName,
+                    PathFmt(renderXAttrsFuncArgumentPath(pathOrFd)));
             });
-    } else if (eaSize > 0) {
-        std::vector<char> eaBuf(eaSize);
-
-        if ((eaSize = listXAttr(pathOrFd, eaBuf.data(), eaBuf.size(), finalSymlink)) < 0)
-            throw SysError([&]() {
-                return HintFmt("querying extended attributes of %s", PathFmt(renderXAttrsFuncArgumentPath(pathOrFd)));
-            });
-
-        using namespace std::string_view_literals;
-        for (auto & eaName : tokenizeString<Strings>(std::string_view(eaBuf.data(), eaSize), "\0"sv)) {
-            if (ignoredAcls.count(eaName))
-                continue;
-            if (removeXAttr(pathOrFd, eaName.c_str(), finalSymlink) == -1)
-                throw SysError([&]() {
-                    return HintFmt(
-                        "removing extended attribute '%s' from %s",
-                        eaName,
-                        PathFmt(renderXAttrsFuncArgumentPath(pathOrFd)));
-                });
-        }
     }
 }
 

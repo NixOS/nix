@@ -4,10 +4,15 @@
 #include "nix/store/local-settings.hh"
 #include "nix/store/posix-fs-canonicalise.hh"
 #include "nix/util/file-system.hh"
+#include "nix/util/fs-sink.hh"
+#include "nix/util/result.hh"
 #include "nix/util/system-error.hh"
 
 #if NIX_SUPPORT_ACL
 #  include <sys/xattr.h>
+
+#  include <atomic>
+#  include <thread>
 #endif
 
 namespace nix {
@@ -54,6 +59,52 @@ protected:
     {
         return ::getxattr(file.c_str(), name, nullptr, 0) != -1;
     }
+
+    /**
+     * Canonicalise `file` many times, both by path and through a file
+     * descriptor like when restoring a store object, while another thread
+     * keeps adding and removing the attribute `name`, like a process that
+     * tags files behind our back. The races this is after are only
+     * likely with at least two CPUs.
+     */
+    void canonicaliseWhileToggling(const char * name)
+    {
+        /* Ignored, so it must survive every canonicalisation. */
+        ignoredAcls.insert("user.test");
+
+        std::atomic<unsigned int> added = 0;
+        std::jthread toggler([&](std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                if (setXAttr(name) == 0)
+                    ++added;
+                ::removexattr(file.c_str(), name);
+            }
+        });
+
+        auto hooks = makeCanonicalisingRestoreHooks(ignoredAcls);
+        auto fd = valueOr(openFileReadonly(file), NIX_THROW_NATIVE_SYS_ERROR_HANDLER("opening %s", PathFmt(file)));
+        /* Canonicalisation makes the file read-only, which keeps the other
+           thread from changing attributes without CAP_DAC_OVERRIDE, so
+           make it writable again every time. Only this thread touches
+           `user.stripped`, so it must be gone however the race went. It
+           also keeps the list from being empty, so that it is always
+           read. */
+        for (int i = 0; i < 10000; ++i) {
+            chmod(file, 0644);
+            ASSERT_EQ(setXAttr("user.stripped"), 0);
+            ASSERT_NO_THROW(canonicalisePathMetaData(file, {.ignoredAcls = ignoredAcls}));
+            ASSERT_FALSE(hasXAttr("user.stripped"));
+            ASSERT_TRUE(hasXAttr("user.test"));
+
+            chmod(file, 0644);
+            ASSERT_EQ(setXAttr("user.stripped"), 0);
+            ASSERT_NO_THROW(hooks->regularFileCreated(fd.get(), false));
+            ASSERT_FALSE(hasXAttr("user.stripped"));
+            ASSERT_TRUE(hasXAttr("user.test"));
+        }
+
+        EXPECT_GT(added, 0u) << "the attributes never changed, so this tested nothing";
+    }
 };
 
 TEST_F(CanonicaliseXAttrsTest, removesAttributesThatAreNotIgnored)
@@ -66,6 +117,15 @@ TEST_F(CanonicaliseXAttrsTest, removesAttributesThatAreNotIgnored)
 
     EXPECT_FALSE(hasXAttr("user.test"));
     EXPECT_TRUE(hasXAttr("user.ignored"));
+}
+
+/* If the attribute list grows between querying its size and reading it,
+   reading it fails with ERANGE. Since `user.tagged` is ignored, it is
+   never removed, so this doesn't race on removing attributes. */
+TEST_F(CanonicaliseXAttrsTest, attributesAddedConcurrently)
+{
+    ignoredAcls.insert("user.tagged");
+    canonicaliseWhileToggling("user.tagged");
 }
 
 #endif
