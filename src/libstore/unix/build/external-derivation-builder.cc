@@ -79,38 +79,38 @@ struct ExternalDerivationBuilder : UnixDerivationBuilderImpl
         // TODO(cole-h): writing this to stdin is too much effort right now, if we want to revisit
         // that, see this comment by Eelco about how to make it not suck:
         // https://github.com/DeterminateSystems/nix-src/pull/141#discussion_r2205493257
-        auto jsonFile = std::filesystem::path{topTmpDir} / "build.json";
+        auto jsonFile = topTmpDir / "build.json";
         writeFile(jsonFile, json.dump());
+        chownToBuilder(topTmpDir);
 
-        pid = startProcess([&]() {
-            openSlaveAsStderr(builderOut);
-            try {
-                commonChildInit();
+        auto slaveFd = openSlave(builderOut);
+        auto nullFd = openNullFD();
 
-                Strings args = {externalBuilder.program};
+        OsStrings args = OsStrings(externalBuilder.args.begin(), externalBuilder.args.end());
+        args.push_back(jsonFile.native());
 
-                if (!externalBuilder.args.empty()) {
-                    args.insert(args.end(), externalBuilder.args.begin(), externalBuilder.args.end());
-                }
+        debug("executing external builder: %s %s", externalBuilder.program.native(), concatStringsSep(" ", args));
 
-                args.insert(args.end(), jsonFile);
+        pid = spawnProgram(
+            {
+                .program = externalBuilder.program,
+                .lookupPath = false,
+                .args = std::move(args),
+                .uid = buildUser ? std::optional(buildUser->getUID()) : std::nullopt,
+                .gid = buildUser ? std::optional(buildUser->getGID()) : std::nullopt,
+                /* TODO: Supplementary groups. */
+                .chdir = tmpDir,
+                .setSid = true,
+                .restoreMounts = false,
+            },
+            std::to_array<FdRedirection>({
+                {.from = nullFd.get(), .to = FdRedirection::stdInput},
+                {.from = slaveFd.get(), .to = FdRedirection::stdOut},
+                {.from = FdRedirection::stdOut, .to = FdRedirection::stdError},
+            }));
 
-                if (chdir(tmpDir.c_str()) == -1)
-                    throw SysError("changing into %1%", PathFmt(tmpDir));
-
-                chownToBuilder(topTmpDir);
-
-                setUser();
-
-                debug("executing external builder: %s", concatStringsSep(" ", args));
-                execv(externalBuilder.program.c_str(), stringsToCharPtrs(args).data());
-
-                throw SysError("executing %s", PathFmt(externalBuilder.program));
-            } catch (...) {
-                handleChildException(true);
-                _exit(1);
-            }
-        });
+        nullFd.close();
+        slaveFd.close();
     }
 };
 
