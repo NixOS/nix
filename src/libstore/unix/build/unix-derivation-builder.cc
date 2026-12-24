@@ -477,11 +477,9 @@ void UnixDerivationBuilderImpl::prepareSandbox()
         throw Error("feature 'uid-range' is not supported on this platform");
 }
 
-void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
+AutoCloseFD UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
 {
-    std::string slaveName = getPtsName(builderOut);
-
-    AutoCloseFD slave = open(slaveName.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    AutoCloseFD slave = open(getPtsName(builderOut).c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (!slave)
         throw SysError("opening pseudoterminal slave");
 
@@ -495,6 +493,12 @@ void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
     if (tcsetattr(slave.get(), TCSANOW, &term))
         throw SysError("putting pseudoterminal into raw mode");
 
+    return slave;
+}
+
+void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
+{
+    AutoCloseFD slave = openSlave(builderOut);
     if (dup2(slave.get(), STDERR_FILENO) == -1)
         throw SysError("cannot pipe standard error into log file");
 }

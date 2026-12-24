@@ -211,6 +211,14 @@ protected:
     void openSlaveAsStderr(Descriptor builderOut);
 
     /**
+     * Open the slave side of the pseudoterminal.
+     *
+     * @param builderOut The master side of the pseudoterminal.
+     * @return The slave fd.
+     */
+    AutoCloseFD openSlave(Descriptor builderOut);
+
+    /**
      * Called by prepareBuild() to start the child process for the
      * build. Must set `pid`. The child must call runChild().
      *
