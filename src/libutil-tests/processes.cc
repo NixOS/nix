@@ -258,6 +258,26 @@ TEST(RootSpawnProgram, setuidAndSetgid)
     ASSERT_TRUE(statusOk(spawned.wait()));
 }
 
+TEST(spawnProgram, setSid)
+{
+    auto self = getSelfExe();
+    ASSERT_TRUE(self);
+
+    Pid spawned = spawnProgram(
+        {
+            .program = *self,
+            .args = {"__util_test_spawn_hang"},
+            .setSid = true,
+        },
+        {});
+
+    ASSERT_TRUE(spawned);
+    ASSERT_TRUE(spawned.isSeparatePG());
+    int status = spawned.kill();
+    ASSERT_TRUE(WIFSIGNALED(status));
+    ASSERT_EQ(WTERMSIG(status), SIGKILL);
+}
+
 #endif
 
 /* TODO: Test a bunch more things. */

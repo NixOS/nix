@@ -76,6 +76,12 @@ public:
     // TODO: Implement for Windows
 #ifndef _WIN32
     void setSeparatePG(bool separatePG);
+
+    bool isSeparatePG() const noexcept
+    {
+        return separatePG;
+    }
+
     void setKillSignal(int signal);
     void setKillTimeout(std::chrono::milliseconds duration);
     pid_t release();
