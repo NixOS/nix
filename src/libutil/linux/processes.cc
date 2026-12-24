@@ -402,6 +402,9 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
         throw std::move(execErr);
     }
 
+    /* Now we are sure that setsid succeeded if it ran at all. */
+    pid.setSeparatePG(options.setSid);
+
     return pid;
 }
 

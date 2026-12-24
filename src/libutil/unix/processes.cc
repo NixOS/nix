@@ -340,6 +340,9 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 
 Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fdr)
 {
+    /* TODO: Communicate the failure reason for house-keeping from the child via a
+       pipe like in linux spawnProgram, also call setSeparatePG if options.setSid is true
+       and the setsid call succeeded. */
     return startProcess(
         [&] {
             try {
