@@ -128,6 +128,14 @@ TEST_F(CanonicaliseXAttrsTest, attributesAddedConcurrently)
     canonicaliseWhileToggling("user.tagged");
 }
 
+/* An attribute can disappear between listing and removing it, in which
+   case removing it fails with ENODATA. This races on reading the list as
+   well. */
+TEST_F(CanonicaliseXAttrsTest, attributesRemovedConcurrently)
+{
+    canonicaliseWhileToggling("user.tagged");
+}
+
 #endif
 
 } // namespace nix

@@ -125,7 +125,9 @@ stripXAttrs(const T & pathOrFd, const StringSet & ignoredAcls, FinalSymlink fina
     for (auto & eaName : listXAttrNames(pathOrFd, finalSymlink)) {
         if (ignoredAcls.count(eaName))
             continue;
-        if (removeXAttr(pathOrFd, eaName.c_str(), finalSymlink) == -1)
+        /* The attribute may have been removed since it was listed, which
+           is just as good. */
+        if (removeXAttr(pathOrFd, eaName.c_str(), finalSymlink) == -1 && errno != ENODATA)
             throw SysError([&]() {
                 return HintFmt(
                     "removing extended attribute '%s' from %s",
