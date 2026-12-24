@@ -1237,6 +1237,10 @@ public:
 
 private:
 
+    struct EqualityContext;
+    bool eqValuesImpl(Value & v1, Value & v2, PosIdx pos, std::string_view errorCtx, EqualityContext & ctx);
+    void assertEqValuesImpl(Value & v1, Value & v2, PosIdx pos, std::string_view errorCtx, EqualityContext & ctx);
+
     /**
      * Like `mkOutputString` but just creates a raw string, not an
      * string Value, which would also have a string context.

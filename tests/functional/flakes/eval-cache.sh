@@ -18,7 +18,7 @@ cat >"$basicCacheDir/flake.nix" <<EOF
     # Assert pure-eval is enabled (builtins.currentSystem is unavailable in pure mode)
     packages.$system.default = assert builtins ? currentSystem -> throw "pure-eval not enabled";
       builtins.trace "basic-test-evaluating" (mkDerivation {
-        name = "cached-build";
+        name = let f = x: x; in if f == f then "structural-build" else "cached-build";
         buildCommand = "echo hello > \\\$out";
       });
   };
@@ -38,6 +38,10 @@ nix build --no-link "$basicCacheDir" 2>&1 | grepQuietInverse 'trace: basic-test-
 
 # Third build should also use cache, no trace output
 nix build --no-link "$basicCacheDir" 2>&1 | grepQuietInverse 'trace: basic-test-evaluating'
+
+nix path-info --derivation --extra-experimental-features structural-equality "$basicCacheDir" \
+  | grepQuiet 'structural-build\.drv$'
+NIX_ALLOW_EVAL=0 nix path-info --derivation "$basicCacheDir" | grepQuiet 'cached-build\.drv$'
 
 # Test edge cases with separate flake
 flake1Dir="$TEST_ROOT/eval-cache-flake"
