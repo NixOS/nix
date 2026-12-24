@@ -892,6 +892,12 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
         /* Indicate that we managed to set up the build environment. */
         writeFull(STDERR_FILENO, std::string("\2\n"));
 
+        /* Wait until the ack is transmitted. On macOS this is pretty crucial,
+           since a quick child exit might drop buffered data and the parent never
+           sees the ack. See c536e00c9deeac58bc4b3299dbc702604c32adbe, which was
+           an incomplete solution at the time. */
+        tcdrain(STDERR_FILENO);
+
         sendException = false;
 
         /* If this is a builtin builder, call it now. This should not return. */
