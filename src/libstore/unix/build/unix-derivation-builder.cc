@@ -477,11 +477,9 @@ void UnixDerivationBuilderImpl::prepareSandbox()
         throw Error("feature 'uid-range' is not supported on this platform");
 }
 
-void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
+AutoCloseFD UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
 {
-    std::string slaveName = getPtsName(builderOut);
-
-    AutoCloseFD slave = open(slaveName.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    AutoCloseFD slave = open(getPtsName(builderOut).c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (!slave)
         throw SysError("opening pseudoterminal slave");
 
@@ -495,6 +493,12 @@ void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
     if (tcsetattr(slave.get(), TCSANOW, &term))
         throw SysError("putting pseudoterminal into raw mode");
 
+    return slave;
+}
+
+void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
+{
+    AutoCloseFD slave = openSlave(builderOut);
     if (dup2(slave.get(), STDERR_FILENO) == -1)
         throw SysError("cannot pipe standard error into log file");
 }
@@ -534,7 +538,7 @@ void UnixDerivationBuilderImpl::startChild(Descriptor builderOut)
     };
 
     pid = startProcess([this, builderOut, args = std::move(args)]() {
-        openSlave(builderOut);
+        openSlaveAsStderr(builderOut);
         runChild(std::move(args));
     });
 }
@@ -891,6 +895,12 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
 
         /* Indicate that we managed to set up the build environment. */
         writeFull(STDERR_FILENO, std::string("\2\n"));
+
+        /* Wait until the ack is transmitted. On macOS this is pretty crucial,
+           since a quick child exit might drop buffered data and the parent never
+           sees the ack. See c536e00c9deeac58bc4b3299dbc702604c32adbe, which was
+           an incomplete solution at the time. */
+        tcdrain(STDERR_FILENO);
 
         sendException = false;
 
