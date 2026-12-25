@@ -245,7 +245,7 @@ TEST(decompress, decompressNoneCompressed)
 TEST(decompress, decompressZstdCompressedParallel)
 {
     auto str = "slfja;sljfklsa;jfklsjfkl;sdjfkl;sadjfkl;sdjf;lsdfjsadlf";
-    auto o = decompress(CompressionAlgo::zstd, compress(CompressionAlgo::zstd, str, true));
+    auto o = decompress(CompressionAlgo::zstd, compress(CompressionAlgo::zstd, str, {.parallel = true}));
 
     ASSERT_EQ(o, str);
 }
@@ -277,6 +277,162 @@ TEST(compress, zstdExactFrameBoundary)
     size_t frameSize = ZSTD_findFrameCompressedSize(compressed.data(), compressed.size());
     ASSERT_FALSE(ZSTD_isError(frameSize));
     ASSERT_EQ(frameSize, compressed.size());
+}
+
+static size_t countZstdFrames(std::string_view compressed)
+{
+    size_t frames = 0;
+    const char * data = compressed.data();
+    size_t remaining = compressed.size();
+    while (remaining > 0) {
+        size_t frameSize = ZSTD_findFrameCompressedSize(data, remaining);
+        EXPECT_FALSE(ZSTD_isError(frameSize));
+        if (ZSTD_isError(frameSize) || frameSize == 0)
+            break;
+        data += frameSize;
+        remaining -= frameSize;
+        ++frames;
+    }
+    return frames;
+}
+
+TEST(compress, zstdCustomFrameSize)
+{
+    std::string str(2500, 'x');
+    for (size_t i = 0; i < str.size(); i += 37)
+        str[i] = 'y';
+
+    auto compressed = compress(CompressionAlgo::zstd, str, {.parallel = true, .zstdFrameSize = 1000});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), str);
+    ASSERT_EQ(countZstdFrames(compressed), 3u);
+}
+
+TEST(compress, zstdCustomFrameSizeExactBoundary)
+{
+    std::string twoFrames(2000, 'x');
+    auto compressed = compress(CompressionAlgo::zstd, twoFrames, {.zstdFrameSize = 1000});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), twoFrames);
+    ASSERT_EQ(countZstdFrames(compressed), 2u);
+
+    std::string oneFrame(1000, 'x');
+    compressed = compress(CompressionAlgo::zstd, oneFrame, {.zstdFrameSize = 1000});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), oneFrame);
+    ASSERT_EQ(countZstdFrames(compressed), 1u);
+}
+
+TEST(compress, zstdZeroFrameSizeWritesSingleFrame)
+{
+    std::string str(20 * 1024 * 1024, 'x');
+    for (size_t i = 0; i < str.size(); i += 997)
+        str[i] = 'y';
+
+    auto compressed = compress(CompressionAlgo::zstd, str, {.zstdFrameSize = 0});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), str);
+    ASSERT_EQ(countZstdFrames(compressed), 1u);
+}
+
+TEST(compress, zstdZeroFrameSizeEmptyInput)
+{
+    auto compressed = compress(CompressionAlgo::zstd, "", {.zstdFrameSize = 0});
+    ASSERT_FALSE(compressed.empty());
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), "");
+    ASSERT_EQ(countZstdFrames(compressed), 1u);
+}
+
+TEST(compress, zstdLongDistanceMatching)
+{
+    std::mt19937 engine{123};
+    std::string block(1024 * 1024, '\0');
+    for (auto & c : block)
+        c = static_cast<char>(engine());
+    std::string gap(4 * 1024 * 1024, '\0');
+    for (auto & c : gap)
+        c = static_cast<char>(engine());
+    std::string str = block + gap + block;
+
+    auto compressed = compress(CompressionAlgo::zstd, str, {.zstdFrameSize = 0, .zstdLong = 25});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), str);
+
+    // Long-distance matching should find the repeated block across the
+    // gap that is larger than zstd's default window.
+    auto withoutLong = compress(CompressionAlgo::zstd, str, {.zstdFrameSize = 0});
+    ASSERT_LT(compressed.size(), withoutLong.size());
+
+    ZSTD_frameHeader header;
+    ASSERT_FALSE(ZSTD_isError(ZSTD_getFrameHeader(&header, compressed.data(), compressed.size())));
+    ASSERT_EQ(header.windowSize, uint64_t{1} << 25);
+}
+
+TEST(compress, zstdLongDistanceMatchingWindowLogIsCapped)
+{
+    std::string str(1024 * 1024, 'x');
+    auto compressed = compress(CompressionAlgo::zstd, str, {.zstdFrameSize = 0, .zstdLong = zstdMaxWindowLog + 1});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), str);
+
+    ZSTD_frameHeader header;
+    ASSERT_FALSE(ZSTD_isError(ZSTD_getFrameHeader(&header, compressed.data(), compressed.size())));
+    ASSERT_EQ(header.windowSize, uint64_t{1} << zstdMaxWindowLog);
+}
+
+TEST(compress, zstdLongDistanceMatchingMaxWindowLog)
+{
+    auto compressed = compress(CompressionAlgo::zstd, "hello", {.zstdFrameSize = 0, .zstdLong = zstdMaxWindowLog});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), "hello");
+
+    ZSTD_frameHeader header;
+    ASSERT_FALSE(ZSTD_isError(ZSTD_getFrameHeader(&header, compressed.data(), compressed.size())));
+    ASSERT_EQ(header.windowSize, uint64_t{1} << zstdMaxWindowLog);
+}
+
+TEST(compress, zstdLongDistanceMatchingRejectsSmallWindowLog)
+{
+    ASSERT_THROW(compress(CompressionAlgo::zstd, "hello", {.zstdLong = zstdMinWindowLog - 1}), CompressionError);
+}
+
+TEST(compress, zstdLongDistanceMatchingMinimumWindowLog)
+{
+    auto compressed = compress(CompressionAlgo::zstd, "hello", {.zstdFrameSize = 0, .zstdLong = zstdMinWindowLog});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), "hello");
+}
+
+TEST(compress, zstdLongDistanceMatchingStreamingParallel)
+{
+    std::mt19937 engine{789};
+    std::string str(16 * 1024 * 1024, '\0');
+    for (auto & c : str)
+        c = static_cast<char>(engine());
+
+    auto compressed = compress(CompressionAlgo::zstd, str, {.parallel = true, .zstdFrameSize = 0, .zstdLong = 24});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), str);
+    ASSERT_EQ(countZstdFrames(compressed), 1u);
+
+    ZSTD_frameHeader header;
+    ASSERT_FALSE(ZSTD_isError(ZSTD_getFrameHeader(&header, compressed.data(), compressed.size())));
+    ASSERT_EQ(header.windowSize, uint64_t{1} << 24);
+}
+
+TEST(compress, zstdLongDistanceMatchingAcrossMultipleFrames)
+{
+    std::mt19937 engine{456};
+    std::string block(1024 * 1024, '\0');
+    for (auto & c : block)
+        c = static_cast<char>(engine());
+    std::string gap(3 * 1024 * 1024, '\0');
+    for (auto & c : gap)
+        c = static_cast<char>(engine());
+    std::string tail(5 * 1024 * 1024, '\0');
+    for (auto & c : tail)
+        c = static_cast<char>(engine());
+    std::string str = block + gap + block + tail;
+
+    constexpr uint64_t frameSize = 8 * 1024 * 1024;
+    auto compressed =
+        compress(CompressionAlgo::zstd, str, {.parallel = true, .zstdFrameSize = frameSize, .zstdLong = 23});
+    ASSERT_EQ(decompress(CompressionAlgo::zstd, compressed), str);
+    ASSERT_EQ(countZstdFrames(compressed), 2u);
+
+    auto withoutLong = compress(CompressionAlgo::zstd, str, {.parallel = true, .zstdFrameSize = frameSize});
+    ASSERT_LT(compressed.size(), withoutLong.size());
 }
 
 /* ----------------------------------------------------------------------------
