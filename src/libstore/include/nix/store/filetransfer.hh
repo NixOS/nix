@@ -405,6 +405,11 @@ struct FileTransferResult
      * rel="immutable"` header.
      */
     std::optional<std::string> immutableUrl;
+
+    /**
+     * Value of the `Location` header, if available.
+     */
+    std::optional<std::string> location = std::nullopt;
 };
 
 class Store;

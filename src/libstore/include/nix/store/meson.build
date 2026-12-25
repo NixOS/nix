@@ -72,6 +72,7 @@ headers = [ config_pub_h ] + files(
   'names.hh',
   'nar-info-disk-cache.hh',
   'nar-info.hh',
+  'oci-store.hh',
   'outputs-query.hh',
   'outputs-spec.hh',
   'path-info.hh',
