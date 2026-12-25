@@ -67,6 +67,8 @@ struct NameError
 
 static Result<void, NameError> validateName(std::string_view name) noexcept
 {
+    using namespace std::string_view_literals;
+
     if (name.empty())
         return NameError{NameError::Empty{}};
     if (name.size() > StorePath::MaxNameLen)
@@ -74,15 +76,29 @@ static Result<void, NameError> validateName(std::string_view name) noexcept
     // See nameRegexStr for the definition
     if (name[0] == '.') {
         // check against "." and "..", followed by end or dash
-        if (name == "." || name == "..")
+        if (name == "."sv || name == ".."sv)
             return NameError{NameError::DotOrDotDot{}};
-        if (name.starts_with(".-") || name.starts_with("..-"))
+        if (name.starts_with(".-"sv) || name.starts_with("..-"sv))
             return NameError{NameError::DotDashPrefix{}};
     }
-    for (auto c : name)
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '+' || c == '-'
-              || c == '.' || c == '_' || c == '?' || c == '='))
+
+    for (char c : name) {
+        switch (c) {
+        case 'a' ... 'z':
+        case 'A' ... 'Z':
+        case '0' ... '9':
+        case '+':
+        case '-':
+        case '.':
+        case '_':
+        case '?':
+        case '=':
+            continue;
+        default:
             return NameError{NameError::IllegalChar{c}};
+        }
+    }
+
     return outcome::success();
 }
 
