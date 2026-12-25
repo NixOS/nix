@@ -261,6 +261,11 @@ protected:
 
     Realise realiseMode = Realise::Derivation;
 
+    bool isRecursive() const
+    {
+        return recursive;
+    }
+
 public:
 
     BuiltPathsCommand(bool recursive = false);
