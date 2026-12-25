@@ -506,7 +506,7 @@ void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
 #if NIX_WITH_AWS_AUTH
 std::optional<AwsCredentials> UnixDerivationBuilderImpl::preResolveAwsCredentials()
 {
-    if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
+    if (drv.builder == "builtin:fetchurl") {
         auto url = drv.env.find("url");
         if (url != drv.env.end()) {
             try {
@@ -860,7 +860,7 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
 #endif
         };
 
-        if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
+        if (drv.builder == "builtin:fetchurl") {
             try {
                 ctx.netrcData = readFile(fileTransferSettings.netrcFile.get());
             } catch (SystemError &) {
