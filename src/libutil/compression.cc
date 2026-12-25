@@ -8,11 +8,17 @@
 #include <archive_entry.h>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <limits>
 
 #include <brotli/decode.h>
 #include <brotli/encode.h>
 
+/* `ZSTD_getCParams` is needed to know the default window log for a
+   compression level. It is exported by shared libzstd builds. */
+#define ZSTD_STATIC_LINKING_ONLY
 #include <zstd.h>
+#undef ZSTD_STATIC_LINKING_ONLY
 #include <thread>
 
 namespace nix {
@@ -22,6 +28,42 @@ void CompressionError::anchor() {}
 void CompressionSink::anchor() {}
 
 static const int COMPRESSION_LEVEL_DEFAULT = -1;
+
+uint32_t zstdDefaultWindowLog(int level)
+{
+    auto effectiveLevel = level == COMPRESSION_LEVEL_DEFAULT ? ZSTD_CLEVEL_DEFAULT : level;
+    return ZSTD_getCParams(effectiveLevel, 0, 0).windowLog;
+}
+
+void warnIfZstdFrameSizeSmallerThanWindow(uint64_t frameSize, uint32_t windowLog)
+{
+    static std::atomic<bool> warned{false};
+    if (windowLog == 0 || frameSize == 0)
+        return;
+    auto windowSize = uint64_t{1} << windowLog;
+    if (frameSize < windowSize && !warned.exchange(true))
+        warn(
+            "zstd frame size (%d bytes) is smaller than the long-distance matching window (%d bytes), "
+            "so the window cannot be fully used; consider using a frame size of 0 or at least the window size",
+            frameSize,
+            windowSize);
+}
+
+void warnIfZstdWindowLogSmallerThanDefault(uint32_t windowLog, int level)
+{
+    static std::atomic<bool> warned{false};
+    if (windowLog == 0)
+        return;
+    auto effectiveLevel = level == COMPRESSION_LEVEL_DEFAULT ? ZSTD_CLEVEL_DEFAULT : level;
+    auto defaultWindowLog = zstdDefaultWindowLog(effectiveLevel);
+    if (windowLog < defaultWindowLog && !warned.exchange(true))
+        warn(
+            "zstd-long value %u is smaller than the default window log (%u) for compression level %d "
+            "and will reduce the compression window",
+            windowLog,
+            defaultWindowLog,
+            effectiveLevel);
+}
 
 namespace {
 
@@ -416,6 +458,10 @@ struct ZstdMultiFrameCompressionSink : CompressionSink
         , outbuf(ZSTD_CStreamOutSize())
         , bytesPerFrame(options.zstdFrameSize)
     {
+        if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+            if (bytesPerFrame > static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
+                throw CompressionError("zstd frame size is too large for this platform");
+        }
         if (bytesPerFrame > 0)
             inbuf.reserve(std::min<uint64_t>(bytesPerFrame, zstdDefaultFrameSize));
         cctx.reset(ZSTD_createCCtx());
@@ -431,14 +477,17 @@ struct ZstdMultiFrameCompressionSink : CompressionSink
                     options.zstdLong);
             auto windowLog = options.zstdLong;
             if (windowLog > zstdMaxWindowLog) {
-                static bool warned = false;
-                warnOnce(
-                    warned,
-                    "zstd-long value %u exceeds the maximum window log accepted by stock zstd decoders; clamping to %u",
-                    options.zstdLong,
-                    zstdMaxWindowLog);
+                static std::atomic<bool> warned{false};
+                if (!warned.exchange(true))
+                    warn(
+                        "zstd-long value %u exceeds the maximum window log accepted by stock zstd decoders; "
+                        "clamping to %u",
+                        options.zstdLong,
+                        zstdMaxWindowLog);
                 windowLog = zstdMaxWindowLog;
             }
+            warnIfZstdWindowLogSmallerThanDefault(windowLog, options.level);
+            warnIfZstdFrameSizeSmallerThanWindow(bytesPerFrame, windowLog);
             checkZstd(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_enableLongDistanceMatching, 1));
             checkZstd(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_windowLog, (int) windowLog));
         }

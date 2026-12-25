@@ -21,10 +21,7 @@ private:
     void anchor() override;
 
 public:
-    BinaryCacheStoreConfig(const Params & params)
-        : StoreConfig(params, FilePathType::Unix)
-    {
-    }
+    BinaryCacheStoreConfig(const Params & params);
 
     Setting<CompressionAlgo> compression{
         this,
@@ -91,7 +88,9 @@ public:
           parallelise and start decompressing before the whole NAR has
           been received, at a small cost in compression ratio. Larger
           frames improve the ratio. A value of `0` encodes the whole NAR
-          as a single frame, which gives the best ratio.
+          as a single frame, which gives the best ratio. For non-zero
+          values, up to one frame is buffered in memory during
+          compression.
         )"};
 
     Setting<uint32_t> zstdLong{
@@ -107,9 +106,16 @@ public:
           Non-zero values must be at least `10`. Values above `27` (a
           128 MiB window) are clamped to `27`, which is the largest
           window accepted by stock zstd decoders without raising their
-          window limit. Long-distance matching is only useful when the
-          frame size is much larger than the window, so combine it with
-          a large `zstd-frame-size` (or `0` for a single frame).
+          window limit. `zstd-long` sets the window log directly,
+          overriding the compression level's default window. Values
+          below that default reduce the window and may worsen
+          compression; a warning is emitted.
+
+          Since frames are compressed independently, long-distance
+          matching is only useful when the frame size is at least the
+          window size. If `zstd-frame-size` is not explicitly set, it is
+          automatically raised to the window size. If it is explicitly
+          set to a smaller non-zero value, a warning is emitted.
           Decompression may use up to `2^zstd-long` bytes of memory per
           NAR.
         )"};

@@ -29,6 +29,25 @@ inline constexpr uint32_t zstdMinWindowLog = 10;
 /** The largest window log stock zstd decoders accept (a 128 MiB window). */
 inline constexpr uint32_t zstdMaxWindowLog = 27;
 
+/**
+ * The default window log used by zstd for the given compression level,
+ * or -1 for zstd's default level.
+ */
+uint32_t zstdDefaultWindowLog(int level);
+
+/**
+ * Emit a warning (at most once per process) if a non-zero zstd frame
+ * size is smaller than a long-distance matching window.
+ */
+void warnIfZstdFrameSizeSmallerThanWindow(uint64_t frameSize, uint32_t windowLog);
+
+/**
+ * Emit a warning (at most once per process) if a zstd long-distance
+ * matching window log is smaller than the default window log for the
+ * compression level.
+ */
+void warnIfZstdWindowLogSmallerThanDefault(uint32_t windowLog, int level);
+
 struct CompressionOptions
 {
     /**

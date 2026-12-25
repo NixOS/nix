@@ -18,6 +18,7 @@
 #include <chrono>
 #include <future>
 #include <array>
+#include <limits>
 #include <regex>
 #include <sstream>
 #include <variant>
@@ -27,6 +28,54 @@
 namespace nix {
 
 void BinaryCacheStoreConfig::anchor() {}
+
+BinaryCacheStoreConfig::BinaryCacheStoreConfig(const Params & params)
+    : StoreConfig(params, FilePathType::Unix)
+{
+    if (compression.get() != CompressionAlgo::zstd) {
+        if (zstdFrameSize.overridden)
+            warn("setting 'zstd-frame-size' is ignored unless compression is 'zstd'");
+        if (zstdLong.overridden && zstdLong.get() != 0)
+            warn("setting 'zstd-long' is ignored unless compression is 'zstd'");
+        return;
+    }
+
+    auto frameSize = zstdFrameSize.get();
+    if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+        if (frameSize > static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
+            throw UsageError("setting 'zstd-frame-size' is too large for this platform");
+    }
+
+    auto longWindowLog = zstdLong.get();
+    if (longWindowLog == 0)
+        return;
+
+    if (longWindowLog < zstdMinWindowLog)
+        throw UsageError("setting 'zstd-long' must be 0 or at least %u, got %u", zstdMinWindowLog, longWindowLog);
+
+    if (longWindowLog > zstdMaxWindowLog) {
+        warn(
+            "setting 'zstd-long' value %u exceeds the maximum window log accepted by stock zstd "
+            "decoders; clamping to %u",
+            longWindowLog,
+            zstdMaxWindowLog);
+        longWindowLog = zstdMaxWindowLog;
+        zstdLong.get() = longWindowLog;
+    }
+
+    warnIfZstdWindowLogSmallerThanDefault(longWindowLog, compressionLevel.get());
+
+    auto windowSize = uint64_t{1} << longWindowLog;
+    if (frameSize != 0 && frameSize < windowSize) {
+        if (!zstdFrameSize.overridden) {
+            /* Make `zstd-long` useful on its own instead of silently
+               capping the window at the default frame size. */
+            zstdFrameSize.get() = windowSize;
+        } else {
+            warnIfZstdFrameSizeSmallerThanWindow(frameSize, longWindowLog);
+        }
+    }
+}
 
 void BinaryCacheStore::anchor() {}
 
