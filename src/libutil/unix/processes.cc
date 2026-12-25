@@ -340,17 +340,34 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 
 Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fdr)
 {
-    /* TODO: Communicate the failure reason for house-keeping from the child via a
-       pipe like in linux spawnProgram, also call setSeparatePG if options.setSid is true
-       and the setsid call succeeded. */
-    return startProcess(
+    /* Pipe that the child reports errors through. */
+    Pipe childErrorPipe;
+    childErrorPipe.create();
+
+    Pid pid = startProcess(
         [&] {
+            childErrorPipe.readSide.close();
+            /* At all times this fd refers to the pipe that errors should be reported through. */
+            Descriptor errorPipe = childErrorPipe.writeSide.get();
+
             try {
                 if (options.environment)
                     replaceEnv(*options.environment);
 
+                Descriptor maxTo = STDERR_FILENO;
                 std::vector<Descriptor> keepExtraFDs;
+
                 for (const auto & [from, to] : fdr) {
+                    /* Move the pipe into an unoccupied slot if needed. We are the thread
+                       group leader in this process so racy dup() is perfectly fine. */
+                    if (to == errorPipe) {
+                        AutoCloseFD newPipe = ::dup(errorPipe);
+                        if (!newPipe)
+                            throw SysError("moving the error pipe fd");
+                        ::close(errorPipe);
+                        errorPipe = newPipe.release();
+                    }
+
                     /* dup2 does nothing when from == to, but we still need to clear the CLOEXEC flag. */
                     if (from == to) {
                         if (int prev = ::fcntl(from, F_GETFD);
@@ -359,6 +376,7 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
                     } else if (::dup2(from, to) == -1)
                         throw SysError("dupping fd %d -> %d", from, to);
                     keepExtraFDs.push_back(to);
+                    maxTo = std::max(maxTo, to);
                 }
                 if (options.chdir && chdir((*options.chdir).c_str()) == -1)
                     throw SysError("chdir failed");
@@ -377,6 +395,20 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
 
                 restoreProcessContext(options.restoreMounts);
 
+                /* Move the error pipe as low as we can so close_range can do its thing
+                   with least manual close() calls. */
+                Descriptor relocatedErrorPipeFD = maxTo + 1;
+                if (errorPipe != relocatedErrorPipeFD) {
+                    if (::dup2(errorPipe, relocatedErrorPipeFD) == -1)
+                        throw SysError("dupping error pipe");
+                    errorPipe = relocatedErrorPipeFD;
+                }
+
+                /* Mark as CLOEXEC so that it's closed when exec completes, but don't
+                   close it in the initial pass. */
+                closeOnExec(errorPipe);
+                keepExtraFDs.push_back(errorPipe);
+
                 /* Unlike the Linux case, it doesn't matter much that we are closing
                    the FDs before or after restoreProcessContext(), but on Linux
                    it's crucial that it happens *after* restoreProcessContext() call
@@ -386,23 +418,59 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
                 if (options.setSid && ::setsid() == -1)
                     throw SysError("creating a new session");
 
-                if (options.lookupPath)
-                    execvp(options.program.c_str(), stringsToCharPtrs(args_).data());
                 // This allows you to refer to a program with a pathname relative
                 // to the PATH variable.
+                if (options.lookupPath)
+                    execvp(options.program.c_str(), stringsToCharPtrs(args_).data());
                 else
                     execv(options.program.c_str(), stringsToCharPtrs(args_).data());
 
                 throw SysError("executing %s", PathFmt(options.program));
-            } catch (Error & e) {
-                e.withExitStatus(127); /* Like posix_spawn. */
-                throw;
+            }
+            /* TODO: Under error conditions, we should probably avoid allocations and failable operations and
+               always write at least something to the error pipe. This will have to do for now. */
+            catch (Error & e) {
+                /* If this write fails, everything is FUBAR, so terminating is fine. */
+                FdSink errorSink(errorPipe);
+                errorSink << e;
+                errorSink.flush();
+                _exit(127);
+            } catch (...) {
+                FdSink errorSink(errorPipe);
+                errorSink << Error("unexpected error in child house-keeping");
+                errorSink.flush();
+                _exit(127);
             }
         },
         {
             /* TODO: This isn't really implemented on non-Linux. */
             .dieWithParent = options.dieWithParent,
         });
+
+    childErrorPipe.writeSide.close();
+    StringSink childErrorSink;
+    drainFD(childErrorPipe.readSide.get(), childErrorSink);
+
+    /* We don't write anything to the pipe on success. */
+    if (const auto & errorContent = childErrorSink.s; errorContent.size()) {
+        int status = pid.wait();
+        auto execErr = ExecError(status, "could not start program %1%", PathFmt(options.program));
+
+        try {
+            StringSource errorSource(childErrorSink.s);
+            auto error = readError(errorSource);
+            execErr.addTrace({}, HintFmt("spawn helper process failed: %1%", error.message()));
+        } catch (const SerialisationError & e) {
+            /* Ignore garbage. */
+        }
+
+        throw std::move(execErr);
+    }
+
+    /* If setSid is true, now we should be pretty sure that the child successfully called setsid(). */
+    pid.setSeparatePG(options.setSid);
+
+    return pid;
 }
 
 #endif
