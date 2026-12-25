@@ -116,6 +116,7 @@ suites = [
       'hash-convert.sh',
       'hash-path.sh',
       'help.sh',
+      'help-render.sh',
       'import-from-derivation.sh',
       'impure-derivations.sh',
       'impure-env.sh',

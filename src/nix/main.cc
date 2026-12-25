@@ -16,7 +16,7 @@
 #include "nix/util/finally.hh"
 #include "nix/main/loggers.hh"
 #include "nix/cmd/markdown.hh"
-#include "nix/util/memory-source-accessor.hh"
+#include "nix/cmd/manpage.hh"
 #include "nix/util/terminal.hh"
 #include "nix/util/users.hh"
 #include "nix/cmd/network-proxy.hh"
@@ -29,6 +29,9 @@
 #include "cli-config-private.hh"
 
 #include <sys/types.h>
+#include <filesystem>
+#include <fstream>
+#include <optional>
 #include <nlohmann/json.hpp>
 
 #ifndef _WIN32
@@ -246,56 +249,13 @@ static void showHelp(std::vector<std::string> subcommand, NixArgs & toplevel)
 
     auto mdName = subcommand.empty() ? "nix" : fmt("nix3-%s", concatStringsSep("-", subcommand));
 
-    evalSettings.restrictEval = true;
-    evalSettings.pureEval = true;
-    auto statePtr = std::make_shared<EvalState>(
-        LookupPath{},
-        openStore(StoreReference{.variant = StoreReference::Specified{.scheme = "dummy"}}),
-        fetchSettings,
-        evalSettings);
-    auto & state = *statePtr;
-
-    auto vGenerateManpage = state.allocValue();
-    state.eval(
-        state.parseExprFromString(
-            {
-#embed "doc/manual/generate-manpage.nix"
-            },
-            state.rootPath(CanonPath::root)),
-        *vGenerateManpage);
-
-    state.corepkgsFS->addFile(
-        CanonPath("utils.nix"),
-        {
-#embed "doc/manual/utils.nix"
-        });
-
-    state.corepkgsFS->addFile(
-        CanonPath("/generate-settings.nix"),
-        {
-#embed "doc/manual/generate-settings.nix"
-        });
-
-    state.corepkgsFS->addFile(
-        CanonPath("/generate-store-info.nix"),
-        {
-#embed "doc/manual/generate-store-info.nix"
-        });
-
-    auto vDump = state.allocValue();
-    vDump->mkString(toplevel.dumpCli(), state.mem);
-
-    auto vRes = state.allocValue();
-    state.callFunction(*vGenerateManpage, std::to_array({&state.getBuiltin("false"), vDump}), *vRes, noPos);
-
-    auto attr = vRes->attrs()->get(state.symbols.create(mdName + ".md"));
-    if (!attr)
+    auto pages = renderCommandManpages(nlohmann::json::parse(toplevel.dumpCli()), /* inlineHTML = */ false);
+    auto page = pages.find(mdName + ".md");
+    if (page == pages.end())
         throw UsageError("Nix has no subcommand '%s'", concatStringsSep("", subcommand));
 
-    auto markdown = state.forceString(*attr->value, noPos, "while evaluating the lowdown help text");
-
     RunPager pager;
-    std::cout << renderMarkdownToTerminal(markdown) << "\n";
+    std::cout << renderMarkdownToTerminal(page->second) << "\n";
 }
 
 static NixArgs & getNixArgs(Command & cmd)
@@ -444,6 +404,32 @@ void mainWrapped(int argc, char ** argv)
 
     if (argc == 2 && std::string(argv[1]) == "__dump-cli") {
         logger->cout(args.dumpCli());
+        return;
+    }
+
+    if (argc >= 3 && std::string(argv[1]) == "__dump-manpage") {
+        std::optional<std::filesystem::path> outDir;
+        bool inlineHTML = false;
+        for (int i = 2; i < argc; ++i) {
+            std::string arg = argv[i];
+            if (arg == "--inline-html")
+                inlineHTML = true;
+            else if (!outDir)
+                outDir = arg;
+            else
+                throw UsageError("unexpected argument '%s'", arg);
+        }
+        if (!outDir)
+            throw UsageError("usage: nix __dump-manpage <outdir> [--inline-html]");
+
+        std::filesystem::create_directories(*outDir);
+        auto pages = renderCommandManpages(nlohmann::json::parse(args.dumpCli()), inlineHTML);
+        for (const auto & [name, content] : pages) {
+            std::ofstream out(*outDir / name, std::ios::binary);
+            out << content;
+            if (!out)
+                throw Error("cannot write to '%s'", (*outDir / name).string());
+        }
         return;
     }
 
