@@ -913,7 +913,6 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
                     ctx.outputs.insert_or_assign(e.first, store->printStorePath(scratchOutputs.at(e.first)));
 
                 std::string builtinName = drv.builder.substr(8);
-                assert(RegisterBuiltinBuilder::builtinBuilders);
                 if (auto builtin = get(RegisterBuiltinBuilder::builtinBuilders(), builtinName))
                     (*builtin)(ctx);
                 else
