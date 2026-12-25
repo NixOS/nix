@@ -134,7 +134,11 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
 
     assert(pid != INVALID_PID);
 
-    return pid;
+    Pid res = pid;
+    /* We are sure that the spawned process now runs as a separate process group, if
+       setSid is true. */
+    res.setSeparatePG(options.setSid);
+    return res;
 }
 
 } // namespace nix
