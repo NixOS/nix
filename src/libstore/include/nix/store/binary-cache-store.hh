@@ -2,6 +2,7 @@
 ///@file
 
 #include "nix/util/compression-settings.hh"
+#include "nix/util/compression.hh"
 #include "nix/store/store-api.hh"
 #include "nix/store/log-store.hh"
 
@@ -76,6 +77,41 @@ public:
           The *preset level* to be used when compressing NARs.
           The meaning and accepted values depend on the compression method selected.
           `-1` specifies that the default compression level should be used.
+        )"};
+
+    Setting<uint64_t> zstdFrameSize{
+        this,
+        zstdDefaultFrameSize,
+        "zstd-frame-size",
+        R"(
+          When `compression` is `zstd`, the number of uncompressed bytes
+          to encode in each zstd frame. The default is 16 MiB.
+
+          Splitting the output into multiple frames lets a decoder
+          parallelise and start decompressing before the whole NAR has
+          been received, at a small cost in compression ratio. Larger
+          frames improve the ratio. A value of `0` encodes the whole NAR
+          as a single frame, which gives the best ratio.
+        )"};
+
+    Setting<uint32_t> zstdLong{
+        this,
+        0,
+        "zstd-long",
+        R"(
+          When `compression` is `zstd`, enable long-distance matching
+          with the given window log (the base-2 logarithm of the match
+          window size). A value of `0` (the default) disables
+          long-distance matching.
+
+          Non-zero values must be at least `10`. Values above `27` (a
+          128 MiB window) are clamped to `27`, which is the largest
+          window accepted by stock zstd decoders without raising their
+          window limit. Long-distance matching is only useful when the
+          frame size is much larger than the window, so combine it with
+          a large `zstd-frame-size` (or `0` for a single frame).
+          Decompression may use up to `2^zstd-long` bytes of memory per
+          NAR.
         )"};
 };
 

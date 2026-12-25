@@ -171,8 +171,15 @@ ref<NarInfo> BinaryCacheStore::uploadData(Source & narSource, RepairFlag repair,
         TeeSink teeSinkCompressed{fileSink, fileHashSink};
         bool parallel = config.parallelCompression.overridden ? config.parallelCompression.get()
                                                               : config.compression.get() == CompressionAlgo::zstd;
-        auto compressionSink =
-            makeCompressionSink(config.compression, teeSinkCompressed, parallel, config.compressionLevel);
+        auto compressionSink = makeCompressionSink(
+            config.compression,
+            teeSinkCompressed,
+            {
+                .parallel = parallel,
+                .level = config.compressionLevel,
+                .zstdFrameSize = config.zstdFrameSize,
+                .zstdLong = config.zstdLong,
+            });
         TeeSink teeSinkUncompressed{*compressionSink, narHashSink};
         TeeSource teeSource{narSource, teeSinkUncompressed};
         narAccessor = makeNarAccessor(parseNarListing(teeSource));
