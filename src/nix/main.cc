@@ -453,6 +453,7 @@ void mainWrapped(int argc, char ** argv)
             Xp::FetchClosure,
             Xp::DynamicDerivations,
             Xp::FetchTree,
+            Xp::FromYaml,
         };
         evalSettings.pureEval = false;
         auto statePtr = std::make_shared<EvalState>(

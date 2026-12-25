@@ -4,5 +4,6 @@ sources += files(
   'fetchMercurial.cc',
   'fetchTree.cc',
   'fromTOML.cc',
+  'fromYAML.cc',
   'regex.cc',
 )

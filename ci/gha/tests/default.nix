@@ -65,7 +65,8 @@ rec {
   );
 
   nixComponentsFuzzerOnly = nixComponents.overrideScope (
-    _: _: {
+    _: prev: {
+      nix-expr = prev.nix-expr.override { enableGC = !withSanitizers; };
       withUnitTests = false;
       withASan = withSanitizers;
       withUBSan = withSanitizers;
@@ -135,6 +136,7 @@ rec {
             [
               "nix-util-tests"
               "nix-store-tests"
+              "nix-expr-tests"
             ];
         fuzzerOnlyComponents = nixComponents.overrideScope (
           _: _: {
@@ -157,6 +159,7 @@ rec {
         );
         utilFuzzerOnly = fuzzerOnlyComponents.nix-util-tests;
         storeFuzzerOnly = fuzzerOnlyComponents.nix-store-tests;
+        exprFuzzerOnly = fuzzerOnlyComponents.nix-expr-tests;
       in
       assert (nix.appendPatches [ pkgs.emptyFile ]).libs.nix-util.src.patches == [ pkgs.emptyFile ];
       assert checkFuzzConfiguration false false true;
@@ -167,6 +170,8 @@ rec {
       assert checkFuzzConfiguration true true true;
       assert utilFuzzerOnly.buildInputs == [ (lib.getDev fuzzerOnlyComponents.nix-util) ];
       assert storeFuzzerOnly.buildInputs == [ (lib.getDev fuzzerOnlyComponents.nix-store) ];
+      assert exprFuzzerOnly.buildInputs == [ (lib.getDev fuzzerOnlyComponents.nix-expr) ];
+      assert !(exprFuzzerOnly.meta ? mainProgram);
       assert !(utilFuzzerOnly.tests ? run-without-new-syscalls);
       assert !(utilFuzzerOnly.meta ? mainProgram);
       assert !(storeFuzzerOnly.meta ? mainProgram);
@@ -217,6 +222,8 @@ rec {
         nixComponentsFuzzerOnly.nix-util-tests.tests.run;
       "${componentTestsPrefix}nix-store-tests-fuzzer-only" =
         nixComponentsFuzzerOnly.nix-store-tests.tests.run;
+      "${componentTestsPrefix}nix-expr-tests-fuzzer-only" =
+        nixComponentsFuzzerOnly.nix-expr-tests.tests.run;
     }
     // lib.optionalAttrs (pkgs.stdenv.hostPlatform == pkgs.stdenv.buildPlatform) {
       "${componentTestsPrefix}nix-functional-tests" = nixComponentsInstrumented.nix-functional-tests;
