@@ -6,6 +6,7 @@
 #  include "nix/store/s3-url.hh"
 #  include "nix/util/environment-variables.hh"
 #  include "nix/util/logging.hh"
+#  include "nix/util/sync.hh"
 
 #  include <aws/crt/Api.h>
 #  include <aws/crt/auth/Credentials.h>
@@ -16,6 +17,9 @@
 
 // C library headers for custom logging
 #  include <aws/common/logging.h>
+
+#  include <aws/common/task_scheduler.h>
+#  include <aws/io/event_loop.h>
 
 #  include <cstdarg>
 
@@ -296,7 +300,10 @@ public:
         // Install custom logger that routes AWS CRT logs through Nix's logging infrastructure.
         // This ensures AWS logs respect Nix's verbosity settings and are formatted consistently.
         initialiseAwsLogger();
+    }
 
+    void initNetworkProviders()
+    {
         // Create a shared TLS context for SSO, STS WebIdentity, and ECS providers (required for HTTPS)
         auto allocator = Aws::Crt::ApiAllocator();
         auto tlsCtxOptions = Aws::Crt::Io::TlsContextOptions::InitDefaultClient(allocator);
@@ -312,6 +319,39 @@ public:
         bootstrap = Aws::Crt::ApiHandle::GetOrCreateStaticDefaultClientBootstrap();
         if (!bootstrap) {
             throw AwsAuthError("failed to create AWS client bootstrap");
+        }
+
+        // GetOrCreateStaticDefaultClientBootstrap() returns before its event-loop threads
+        // finish starting, and mimalloc lazily initializes each thread's heap under an
+        // internal lock on first allocation. Run one allocation on every loop before
+        // returning so a subsequent builder fork()/clone() cannot inherit that lock held.
+        if (auto * handle = bootstrap->GetUnderlyingHandle()) {
+            auto * elg = handle->event_loop_group;
+            size_t n = aws_event_loop_group_get_loop_count(elg);
+
+            struct Barrier
+            {
+                size_t remaining;
+                std::condition_variable wakeup;
+            };
+
+            Sync<Barrier> barrier(n);
+            auto tasks = std::make_unique<aws_task[]>(n);
+            for (size_t i = 0; i < n; ++i) {
+                aws_task_init(
+                    &tasks[i],
+                    [](aws_task *, void * arg, aws_task_status) {
+                        aws_mem_release(Aws::Crt::ApiAllocator(), aws_mem_acquire(Aws::Crt::ApiAllocator(), 1));
+                        auto state = static_cast<Sync<Barrier> *>(arg)->lock();
+                        if (--state->remaining == 0)
+                            state->wakeup.notify_one();
+                    },
+                    &barrier,
+                    "nix_event_loop_startup_barrier");
+                aws_event_loop_schedule_task_now(aws_event_loop_group_get_loop_at(elg, i), &tasks[i]);
+            }
+            auto state = barrier.lock();
+            state.wait(state->wakeup, [&] { return state->remaining == 0; });
         }
     }
 
@@ -335,8 +375,9 @@ public:
 
 private:
     Aws::Crt::ApiHandle apiHandle;
+    std::once_flag networkInitFlag;
     std::shared_ptr<Aws::Crt::Io::TlsContext> tlsContext;
-    Aws::Crt::Io::ClientBootstrap * bootstrap;
+    Aws::Crt::Io::ClientBootstrap * bootstrap = nullptr;
     // Keyed by (profile, region). Region is part of the key because it is baked
     // into the STS WebIdentity provider at construction time; two S3 URLs with
     // different ?region= parameters need distinct chains.
@@ -374,6 +415,14 @@ AwsCredentialProviderImpl::createProviderForProfile(const std::string & profile,
     addProviderToChain("Environment", [&]() {
         return Aws::Crt::Auth::CredentialsProvider::CreateCredentialsProviderEnvironment(allocator);
     });
+    // aws-c-auth's environment provider always resolves when both variables are
+    // non-empty; return early to avoid starting TLS and ClientBootstrap threads.
+    if (!chainConfig.Providers.empty() && getEnvNonEmpty("AWS_ACCESS_KEY_ID")
+        && getEnvNonEmpty("AWS_SECRET_ACCESS_KEY")) {
+        return Aws::Crt::Auth::CredentialsProvider::CreateCredentialsProviderChain(chainConfig, allocator);
+    }
+
+    std::call_once(networkInitFlag, [this] { initNetworkProviders(); });
 
     // 2. SSO provider (try it, will fail gracefully if not configured)
     if (tlsContext) {
