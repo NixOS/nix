@@ -1,6 +1,7 @@
 #pragma once
 ///@file
 
+#include "nix/util/crypto/key-type.hh"
 #include "nix/util/crypto/signer.hh"
 
 #include <memory>
@@ -21,22 +22,40 @@ private:
 
 public:
     /**
-     * The raw secret key bytes, suitable for `make`.
+     * @return the key as a DER PKCS#8 `PrivateKeyInfo`.
      */
-    virtual std::string rawSecretKey() const = 0;
+    virtual Bytes toDER() const = 0;
 
     /**
      * A signer whose secret key is held in this machine's RAM.
      *
-     * @param secretKey the raw secret key bytes: the 32-byte Ed25519 seed
-     * followed by the 32-byte public key.
+     * @param secretKey the raw bytes of a secret key of the given type.
+     * For Ed25519, that is the 32-byte seed followed by the 32-byte
+     * public key.
      */
-    static std::unique_ptr<SecretKey> make(std::string secretKey);
+    static std::unique_ptr<SecretKey> make(KeyType type, BytesView secretKey);
 
     /**
-     * Generate a new Ed25519 secret key, held in this machine's RAM.
+     * Parse a secret key in either of its forms: the libsodium-style
+     * bytes of an Ed25519 key (the legacy form), or a DER PKCS#8
+     * `PrivateKeyInfo`.
+     *
+     * Both forms are tried, and exactly one of them must parse correctly
+     * for this function to succeed.
      */
-    static std::unique_ptr<SecretKey> generate();
+    static std::unique_ptr<SecretKey> parse(BytesView secretKey);
+
+    /**
+     * The inverse of `parse`: the legacy form for Ed25519 keys, so that
+     * anything that only knows that form can read them, and DER
+     * otherwise.
+     */
+    virtual Bytes render() const = 0;
+
+    /**
+     * Generate a new secret key, held in this machine's RAM.
+     */
+    static std::unique_ptr<SecretKey> generate(KeyType type);
 };
 
 } // namespace nix::crypto

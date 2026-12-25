@@ -13,7 +13,7 @@ schemas = [
   'hash-v1',
   'content-address-v1',
   'store-path-v1',
-  'signature-v2',
+  'signature-v3',
   'store-object-info-v3',
   'derivation-v4',
   'derivation-resolved-v4',

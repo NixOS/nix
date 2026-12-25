@@ -25,7 +25,7 @@ UnkeyedRealisation unkeyedWithSignature{
     .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
     .signatures =
         {
-            {"asdf", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+            {"asdf", crypto::Signature::fromEd25519(Bytes(64, std::byte{'\0'}))},
         },
 };
 
@@ -211,14 +211,16 @@ TEST_P(RealisationSigningTest, verify)
 
 TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
 {
+    using namespace nix::crypto;
+
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
-    publicKeys.emplace("wrong-key", crypto::SecretKey::generate()->getPublicKey());
+    publicKeys.emplace("wrong-key", SecretKey::generate(KeyType::Ed25519)->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
-    std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, crypto::SecretKey::make(testSecretKey->rawSecretKey()));
+    std::vector<std::pair<KeyName, std::unique_ptr<Signer>>> signerList;
+    signerList.emplace_back(testKeyName, SecretKey::make(KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 
@@ -227,14 +229,16 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
 
 TEST_P(RealisationSigningTest, verify_rejects_tampered_outpath)
 {
+    using namespace nix::crypto;
+
     const auto & [name, realisation] = GetParam();
 
     NamedPublicKeys publicKeys;
     publicKeys.emplace(testKeyName, testSecretKey->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
-    std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, crypto::SecretKey::make(testSecretKey->rawSecretKey()));
+    std::vector<std::pair<KeyName, std::unique_ptr<Signer>>> signerList;
+    signerList.emplace_back(testKeyName, SecretKey::make(KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 

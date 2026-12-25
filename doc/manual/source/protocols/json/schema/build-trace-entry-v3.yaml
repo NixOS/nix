@@ -80,4 +80,4 @@ additionalProperties: false
         description: |
           A set of cryptographic signatures attesting to the authenticity of this build trace entry.
         items:
-          "$ref": "signature-v2.yaml"
+          "$ref": "signature-v3.yaml"

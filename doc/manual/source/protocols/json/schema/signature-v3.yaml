@@ -1,0 +1,55 @@
+"$schema": "http://json-schema.org/draft-07/schema"
+"$id": "https://nix.dev/manual/nix/latest/protocols/json/schema/signature-v3.json"
+title: Signature
+description: |
+  A cryptographic signature along with the name of the key that produced it.
+
+  This schema describes the JSON representation of signatures as used in various Nix JSON APIs.
+
+  > **Warning**
+  >
+  > This JSON format is currently
+  > [**experimental**](@docroot@/development/experimental-features.md#xp-feature-nix-command)
+  > and subject to change.
+
+  ## Version History
+
+  - Version 1: Colon-separated string in the format `<key-name>:<signature-in-Base64>`
+
+  - Version 2: Structured object with `keyName` and `sig` fields, where `sig` is the raw Ed25519 signature bytes, Base64-encoded
+
+  - Version 3: `sig` is the DER encoding of the whole signature, including its algorithm, still Base64-encoded
+
+type: object
+required:
+  - keyName
+  - sig
+properties:
+  keyName:
+    type: string
+    title: Key Name
+    description: The name of the key used to produce this signature
+  sig:
+    type: string
+    title: Signature Data
+    description: |
+      The signature, Base64-encoded, as the DER encoding of
+
+      ```asn1
+      SEQUENCE {
+          signatureAlgorithm  AlgorithmIdentifier,
+          signatureValue      BIT STRING
+      }
+      ```
+
+      This is the same shape as an X.509 `SubjectPublicKeyInfo`, with the
+      signature algorithm and value split up as in an X.509 certificate
+      (RFC 5280). The `AlgorithmIdentifier` has no parameters.
+
+      Because the algorithm is included, signatures for algorithms that
+      this version of Nix does not support can be passed on unchanged.
+
+      For Ed25519, this is always `MEowBQYDK2VwA0EA` followed by the
+      Base64 of the 64 raw signature bytes. (That prefix is the Base64 of
+      the 12 bytes `30 4a 30 05 06 03 2b 65 70 03 41 00`, which encode the
+      Ed25519 OID and the start of the BIT STRING.)

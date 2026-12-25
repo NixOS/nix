@@ -4,6 +4,8 @@
 #include "nix/util/strings.hh"
 #include "nix/util/util.hh"
 
+#include <nlohmann/json.hpp>
+
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
 
@@ -48,7 +50,7 @@ TEST(key_name, unicode)
 TEST(key_name, unicodeRoundTrip)
 {
     auto keyName = "🔑-1";
-    auto sig = crypto::Signature::fromEd25519(std::string(64, 'a'));
+    auto sig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
 
     auto [parsedName, parsedSig] = named_signature::parse(named_signature::render(keyName, sig));
     ASSERT_EQ(parsedName, keyName);
@@ -64,7 +66,7 @@ TEST(key_name, parsedKeysAndSignaturesAreChecked)
 
 TEST(named_keys, verify)
 {
-    auto signer = crypto::SecretKey::generate();
+    auto signer = crypto::SecretKey::generate(crypto::KeyType::Ed25519);
     NamedPublicKeys publicKeys;
     publicKeys.emplace("test-key-1", signer->getPublicKey());
 
@@ -75,22 +77,22 @@ TEST(named_keys, verify)
 
 TEST(named_keys, roundTrip)
 {
-    auto sk = crypto::SecretKey::generate();
+    auto sk = crypto::SecretKey::generate(crypto::KeyType::Ed25519);
     auto pk = sk->getPublicKey();
 
     auto [skName, sk2] = named_secret_key::parse(named_secret_key::render("test-key-1", *sk));
     ASSERT_EQ(skName, "test-key-1");
-    ASSERT_EQ(sk2->rawSecretKey(), sk->rawSecretKey());
+    ASSERT_EQ(sk2->render(), sk->render());
 
     auto [pkName, pk2] = named_public_key::parse(named_public_key::render("test-key-1", *pk));
     ASSERT_EQ(pkName, "test-key-1");
-    ASSERT_EQ(pk2->rawPublicKey(), pk->rawPublicKey());
+    ASSERT_TRUE(*pk2 == *pk);
 }
 
 TEST(signatures, insertDeduplicates)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    auto a = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
+    auto b = crypto::Signature::fromEd25519(Bytes(64, std::byte{'b'}));
 
     NamedSignatures sigs;
     ASSERT_TRUE(sigs.insert("key", a));
@@ -106,21 +108,58 @@ TEST(signatures, insertDeduplicates)
 
 TEST(signatures, equalityIgnoresInsertionOrder)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    auto a = crypto::Signature::fromEd25519(Bytes(64, std::byte{'a'}));
+    auto b = crypto::Signature::fromEd25519(Bytes(64, std::byte{'b'}));
 
     ASSERT_EQ((NamedSignatures{{"key", a}, {"key", b}}), (NamedSignatures{{"key", b}, {"key", a}}));
 }
 
 TEST(signatures, stringRoundTrip)
 {
+    using namespace nix::crypto;
+
     NamedSignatures sigs{
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'b'))},
-        {"other-key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
+        {"key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
+        {"key", Signature::fromEd25519(Bytes(64, std::byte{'b'}))},
+        {"other-key", Signature::fromEd25519(Bytes(64, std::byte{'a'}))},
     };
 
     ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
+}
+
+/* A signature for an algorithm other than Ed25519, ML-DSA-87. */
+static crypto::Signature otherSig(Bytes sig = Bytes(3, std::byte{'x'}))
+{
+    return crypto::Signature{
+        .algorithm = crypto::Oid{{2, 16, 840, 1, 101, 3, 4, 3, 19}},
+        .sig = std::move(sig),
+    };
+}
+
+TEST(signatures, otherAlgorithmRoundTripsThroughText)
+{
+    /* Written in the DER form, which does say what the algorithm is. */
+    auto [keyName, sig] = named_signature::parse(named_signature::render("key", otherSig()));
+    ASSERT_EQ(keyName, "key");
+    ASSERT_EQ(sig, otherSig());
+}
+
+TEST(signatures, otherAlgorithmRoundTripsThroughJson)
+{
+    /* The JSON form does say what the algorithm is, so a signature for
+       one we do not support can be passed on. */
+    NamedSignatures sigs{{"key", otherSig()}};
+    nlohmann::json j = sigs;
+    ASSERT_EQ(j.get<NamedSignatures>(), sigs);
+}
+
+TEST(signatures, otherAlgorithmDoesNotVerify)
+{
+    auto signer = crypto::SecretKey::generate(crypto::KeyType::Ed25519);
+    auto sig = signer->signDetached("hello world");
+    ASSERT_TRUE(signer->getPublicKey()->verifyDetached("hello world", sig));
+    /* The very same bytes, but for another algorithm. */
+    ASSERT_FALSE(signer->getPublicKey()->verifyDetached("hello world", otherSig(sig.sig)));
 }
 
 } // namespace nix
@@ -241,7 +280,7 @@ public:
     }
 };
 
-static const auto zeroSig = crypto::Signature::fromEd25519(std::string(64, '\0'));
+static const auto zeroSig = crypto::Signature::fromEd25519(Bytes(64, std::byte{'\0'}));
 
 /* Just one, to pin down the format: key names on their own are covered
    above, and the property tests round-trip any of them through it. */
