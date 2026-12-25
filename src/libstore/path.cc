@@ -70,16 +70,16 @@ static Result<void, NameError> validateName(std::string_view name) noexcept
     using namespace std::string_view_literals;
 
     if (name.empty())
-        return NameError{NameError::Empty{}};
+        return outcome::failure(NameError::Empty{});
     if (name.size() > StorePath::MaxNameLen)
-        return NameError{NameError::TooLong{}};
+        return outcome::failure(NameError::TooLong{});
     // See nameRegexStr for the definition
     if (name[0] == '.') {
         // check against "." and "..", followed by end or dash
         if (name == "."sv || name == ".."sv)
-            return NameError{NameError::DotOrDotDot{}};
+            return outcome::failure(NameError::DotOrDotDot{});
         if (name.starts_with(".-"sv) || name.starts_with("..-"sv))
-            return NameError{NameError::DotDashPrefix{}};
+            return outcome::failure(NameError::DotDashPrefix{});
     }
 
     for (char c : name) {
@@ -95,7 +95,7 @@ static Result<void, NameError> validateName(std::string_view name) noexcept
         case '=':
             continue;
         default:
-            return NameError{NameError::IllegalChar{c}};
+            return outcome::failure(NameError::IllegalChar{c});
         }
     }
 
@@ -164,14 +164,14 @@ struct BaseNameError
 static Result<void, BaseNameError> validateStorePathBaseName(std::string_view baseName) noexcept
 {
     if (baseName.size() < StorePath::HashLen + 1)
-        return BaseNameError{BaseNameError::TooShort{}};
+        return outcome::failure(BaseNameError::TooShort{});
     for (auto c : baseName.substr(0, StorePath::HashLen))
         if (c == 'e' || c == 'o' || c == 'u' || c == 't' || !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')))
-            return BaseNameError{BaseNameError::IllegalBase32Char{c}};
+            return outcome::failure(BaseNameError::IllegalBase32Char{c});
     if (baseName[StorePath::HashLen] != '-')
-        return BaseNameError{BaseNameError::MissingDash{}};
+        return outcome::failure(BaseNameError::MissingDash{});
     if (auto res = validateName(baseName.substr(StorePath::HashLen + 1)); !res)
-        return BaseNameError{res.error()};
+        return outcome::failure(BaseNameError{res.error()});
     return outcome::success();
 }
 
