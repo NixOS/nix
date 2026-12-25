@@ -19,21 +19,15 @@ InputCache::CachedResult InputCache::getAccessor(
             auto [accessor, lockedInput] = originalInput.getAccessor(settings, store);
             fetched.emplace(CachedInput{.lockedInput = lockedInput, .accessor = accessor});
         } else {
-            if (useRegistries != UseRegistries::No) {
-                auto [res, extraAttrs] = lookupInRegistries(settings, store, originalInput, useRegistries);
-                resolvedInput = std::move(res);
-                fetched = lookup(resolvedInput);
-                if (!fetched) {
-                    auto [accessor, lockedInput] = resolvedInput.getAccessor(settings, store);
-                    fetched.emplace(
-                        CachedInput{.lockedInput = lockedInput, .accessor = accessor, .extraAttrs = extraAttrs});
-                }
-                upsert(resolvedInput, *fetched);
-            } else {
-                throw Error(
-                    "'%s' is an indirect flake reference, but registry lookups are not allowed",
-                    originalInput.to_string());
+            auto [res, extraAttrs] = lookupInRegistries(settings, store, originalInput, useRegistries);
+            resolvedInput = std::move(res);
+            fetched = lookup(resolvedInput);
+            if (!fetched) {
+                auto [accessor, lockedInput] = resolvedInput.getAccessor(settings, store);
+                fetched.emplace(
+                    CachedInput{.lockedInput = lockedInput, .accessor = accessor, .extraAttrs = extraAttrs});
             }
+            upsert(resolvedInput, *fetched);
         }
         upsert(originalInput, *fetched);
     }
