@@ -10,19 +10,28 @@ void Interrupted::anchor() {}
 
 void Cancelled::anchor() {}
 
-std::atomic<bool> _isInterrupted = false;
+static thread_local std::function<bool()> interruptCheck;
 
-thread_local std::function<bool()> interruptCheck;
+namespace detail {
 
-void _interrupted()
+std::atomic<size_t> interruptState = 0;
+
+bool isInterruptedSlow()
+{
+    return static_cast<bool>(interruptCheck) && interruptCheck();
+}
+
+void checkInterruptSlow()
 {
     /* Block user interrupts while an exception is being handled.
        Throwing an exception while another exception is being handled
        kills the program! */
-    if (!std::uncaught_exceptions()) {
+    if (isInterrupted() && !std::uncaught_exceptions()) {
         throw Interrupted("interrupted by the user");
     }
 }
+
+} // namespace detail
 
 InterruptCallback::~InterruptCallback() {}
 
@@ -100,7 +109,7 @@ void triggerSignalCallbacks(SignalType type)
 
 void triggerInterrupt()
 {
-    _isInterrupted.store(true, std::memory_order_relaxed);
+    setInterrupted(true);
     detail::triggerSignalCallbacks(SignalType::Int);
 }
 
@@ -147,16 +156,16 @@ std::unique_ptr<InterruptCallback> createInterruptCallback(fun<void()> callback)
 }
 
 ScopedInterruptCheck::ScopedInterruptCheck(fun<bool()> check)
-    : previous(::nix::interruptCheck)
+    : previous(interruptCheck)
 {
-    ::nix::interruptCheck = [previous = previous, check = std::move(check)] {
-        return (previous && previous()) || check();
-    };
+    interruptCheck = [previous = previous, check = std::move(check)] { return (previous && previous()) || check(); };
+    detail::interruptState.fetch_add(detail::scopedCheckStep, std::memory_order_relaxed);
 }
 
 ScopedInterruptCheck::~ScopedInterruptCheck()
 {
-    ::nix::interruptCheck = std::move(previous);
+    interruptCheck = std::move(previous);
+    detail::interruptState.fetch_sub(detail::scopedCheckStep, std::memory_order_relaxed);
 }
 
 } // namespace nix

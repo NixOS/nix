@@ -5,6 +5,7 @@
 #include "nix/util/fun.hh"
 
 #include <atomic>
+#include <cstddef>
 #include <functional>
 
 #if defined(__FreeBSD__)
@@ -18,25 +19,44 @@ namespace nix {
 
 /* User interruption and per-thread cancellation tokens. */
 
-extern std::atomic<bool> _isInterrupted;
+namespace detail {
 
-extern thread_local std::function<bool()> interruptCheck;
+/* Bit 0: process-wide interrupt flag (`setInterrupted` / `getInterrupted`).
+ * Bits 1+: number of live `ScopedInterruptCheck` guards across all threads.
+ *
+ * Packing both into one atomic lets `checkInterrupt()` test a single relaxed
+ * load in the common case without touching `thread_local` storage across DSO
+ * boundaries.
+ */
+inline constexpr size_t interruptFlagBit = 1;
+inline constexpr size_t scopedCheckStep = 2;
 
-void _interrupted();
+extern std::atomic<size_t> interruptState;
+
+bool isInterruptedSlow();
+[[gnu::noinline, gnu::cold]] void checkInterruptSlow();
+
+} // namespace detail
 
 inline void setInterrupted(bool isInterrupted) noexcept
 {
-    _isInterrupted = isInterrupted;
+    if (isInterrupted)
+        detail::interruptState.fetch_or(detail::interruptFlagBit, std::memory_order_relaxed);
+    else
+        detail::interruptState.fetch_and(~detail::interruptFlagBit, std::memory_order_relaxed);
 }
 
 inline bool getInterrupted() noexcept
 {
-    return _isInterrupted;
+    return (detail::interruptState.load(std::memory_order_relaxed) & detail::interruptFlagBit) != 0;
 }
 
 inline bool isInterrupted()
 {
-    return _isInterrupted || (interruptCheck && interruptCheck());
+    auto s = detail::interruptState.load(std::memory_order_relaxed);
+    if (s == 0) [[likely]]
+        return false;
+    return (s & detail::interruptFlagBit) != 0 || detail::isInterruptedSlow();
 }
 
 /**
@@ -47,12 +67,12 @@ inline bool isInterrupted()
  */
 inline void checkInterrupt()
 {
-    if (isInterrupted())
-        _interrupted();
+    if (detail::interruptState.load(std::memory_order_relaxed) != 0) [[unlikely]]
+        detail::checkInterruptSlow();
 }
 
 /**
- * Set the global nix::_isInterrupted flag and invoke SignalType::Int callbacks.
+ * Set the global interrupt flag and invoke SignalType::Int callbacks.
  */
 void triggerInterrupt();
 
