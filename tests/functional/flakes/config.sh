@@ -2,7 +2,7 @@
 
 source common.sh
 
-cp ../simple.nix ../simple.builder.sh "${config_nix}" "$TEST_HOME"
+cp ../simple.nix ../simple.builder.sh ../shell-hello.nix "${config_nix}" "$TEST_HOME"
 
 cd "$TEST_HOME"
 
@@ -54,3 +54,41 @@ clearStore
 nix build --accept-flake-config
 diff -q post-hook-ran previous-post-hook-run || \
     fail "Both post hook runs should report the same filename"
+
+# Locking needs `dep`, which is only in the registry that `nixConfig` sets.
+mkdir "$TEST_ROOT/dep"
+echo '{ outputs = _: { }; }' > "$TEST_ROOT/dep/flake.nix"
+nix registry add --registry "$TEST_ROOT/nix-config-registry.json" dep "path:$TEST_ROOT/dep"
+
+cat <<EOF > flake.nix
+{
+    nixConfig.flake-registry = "$TEST_ROOT/nix-config-registry.json";
+
+    inputs.dep.url = "flake:dep";
+
+    outputs = _: {
+       packages.$system.default = (import ./shell-hello.nix).hello;
+    };
+}
+EOF
+
+for command in \
+    "build --no-link" \
+    "develop --command true" \
+    "eval .#packages.$system.default.name" \
+    "flake check" \
+    "flake lock" \
+    "flake update" \
+    "run" \
+    "search . ^"
+do
+    rm -f flake.lock
+    # shellcheck disable=SC2086
+    nix $command || fail "'nix $command' should apply the flake's nixConfig"
+done
+
+# `builtins.getFlake` must not apply `nixConfig`, since calling a function should not change Nix's settings.
+rm flake.lock
+expectStderr 1 nix eval --impure --expr "(builtins.getFlake \"path:$PWD\").outPath" | \
+    grepQuiet "cannot find flake 'flake:dep' in the flake registries" || \
+    fail "builtins.getFlake should not apply the flake's nixConfig"
