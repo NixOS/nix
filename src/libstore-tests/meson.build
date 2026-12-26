@@ -69,6 +69,7 @@ sources = files(
   'path-info.cc',
   'path.cc',
   'pathlocks.cc',
+  'posix-fs-canonicalise.cc',
   'realisation.cc',
   'references.cc',
   's3-binary-cache-store.cc',
