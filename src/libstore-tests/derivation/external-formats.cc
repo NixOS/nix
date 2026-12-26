@@ -180,28 +180,20 @@ TEST_F(RoundtripATermTest, everythingGoes)
        when stored in a derivation. Some notable behavior:
        - Everything that can be escaped must be escaped.
        - Some fields are not validated at parse time.
-       Derivation serialisers doesn't escape certain fields, so the deserialiser can't parse it
-       back. This applies to output names and the platform.
-       TLDR; it's all broken, fix ASAP. */
+       - The platform and output names are never escaped, so characters that would need it are
+         rejected. See `UnquotableCharTest`. */
 
     /* Just a test string with all byte values. */
     std::string all(256, '\0');
     for (int i = 255; i >= 0; --i)
         all[i] = static_cast<unsigned char>(i);
 
-    /* FIXME: Hack because the serialiser doesn't check the unencoded value at
-       all and pastes it verbatim, but the decoder correctly rejects them. */
-    std::string escaped;
-    for (char c : all) {
-        if (c == '\\' || c == '\n' || c == '\t' || c == '\r' || c == '"')
-            /* Funnily enough, NULs aren't rejected. */
-            escaped += '\0';
-        else
-            escaped += c;
-    }
+    /* Every byte that may appear in an unquoted string, Funnily enough, NULs aren't rejected. */
+    std::string unquotable = all;
+    std::erase_if(unquotable, [](char c) { return std::string_view{"\\\n\r\t\""}.contains(c); });
 
     std::string outputName = "+_-._?=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890";
-    StorePath outputPath("j5v9jrrqr8yn981qi5x5dvcx075j29gm-foo-" + outputName);
+    StorePath outputPath("1va0f0wazrss0srmxqmcvvgdaf1h642r-foo-" + outputName);
 
     Derivation drv = {
         /* Store path length limitations. */
@@ -209,7 +201,7 @@ TEST_F(RoundtripATermTest, everythingGoes)
         /* Hopefully store path parsing is sufficiently tested. */
         .inputs = {},
         /* Platform is freeform text. */
-        .platform = escaped,
+        .platform = unquotable,
         /* As is the builder and the arguments. We should probably disallow embedded NULs
            at parse time, although derivation builders also check at exec-time. */
         .builder = all,
@@ -231,6 +223,86 @@ TEST_F(RoundtripATermTest, everythingGoes)
         ASSERT_EQ(derivation::parse(*store, std::move(aterm), drv.name), drv);
     });
 }
+
+struct UnquotableCharTest : DynDerivationTest, ::testing::WithParamInterface<char>
+{
+    Derivation drv = {
+        .outputs = {{"out", DerivationOutput::Deferred{}}},
+        .inputs = {},
+        .platform = "x86_64-linux",
+        .builder = "/bin/sh",
+        .name = "foo",
+    };
+
+    StorePath dep{"c015dhfh5l0lp6wxyvdn7bmwhbbr6hr9-dep.drv"};
+
+    std::string bad = std::string{"a"} + GetParam() + "b";
+
+    void assertUnparseThrows()
+    {
+        ASSERT_THROW(derivation::unparse(drv, *store, /*supportWindowsStoreDir=*/false), FormatError);
+    }
+
+    void assertParseThrows(std::string_view placeholder)
+    {
+        auto aterm = derivation::unparse(drv, *store, /*supportWindowsStoreDir=*/false);
+        auto pos = aterm.find(placeholder);
+        ASSERT_NE(pos, std::string::npos);
+        aterm.replace(pos, placeholder.size(), bad);
+        ASSERT_THROW(
+            derivation::parse(*store, std::move(aterm), drv.name, /*supportWindowsStoreDir=*/false, mockXpSettings),
+            FormatError);
+    }
+};
+
+TEST_P(UnquotableCharTest, platform)
+{
+    drv.platform = "placeholder";
+    assertParseThrows("placeholder");
+    drv.platform = bad;
+    assertUnparseThrows();
+}
+
+TEST_P(UnquotableCharTest, outputName)
+{
+    drv.outputs = {{"placeholder", DerivationOutput::Deferred{}}};
+    assertParseThrows("placeholder");
+    drv.outputs = {{bad, DerivationOutput::Deferred{}}};
+    assertUnparseThrows();
+}
+
+TEST_P(UnquotableCharTest, inputOutputName)
+{
+    drv.inputs = {SingleDerivedPath::Built{
+        .drvPath = makeConstantStorePathRef(dep),
+        .output = "placeholder",
+    }};
+    assertParseThrows("placeholder");
+    drv.inputs = {SingleDerivedPath::Built{
+        .drvPath = makeConstantStorePathRef(dep),
+        .output = bad,
+    }};
+    assertUnparseThrows();
+}
+
+TEST_P(UnquotableCharTest, dynamicInputOutputName)
+{
+    auto dynamicInput = [&](OutputName outputName) {
+        return SingleDerivedPath::Built{
+            .drvPath = make_ref<const SingleDerivedPath>(SingleDerivedPath::Built{
+                .drvPath = makeConstantStorePathRef(dep),
+                .output = std::move(outputName),
+            }),
+            .output = "out",
+        };
+    };
+    drv.inputs = {dynamicInput("placeholder")};
+    assertParseThrows("placeholder");
+    drv.inputs = {dynamicInput(bad)};
+    assertUnparseThrows();
+}
+
+INSTANTIATE_TEST_SUITE_P(DerivationATerm, UnquotableCharTest, ::testing::Values('"', '\\', '\n', '\r', '\t'));
 
 /**
  * A fixed-output derivation states its output path, but that path is a
