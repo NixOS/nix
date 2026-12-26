@@ -4,9 +4,4 @@
   builder = "/dontcare";
   __structuredAttrs = true;
   allowedReferences = [ ];
-  disallowedReferences = [ ];
-  allowedRequisites = [ ];
-  disallowedRequisites = [ ];
-  maxSize = 1234;
-  maxClosureSize = 12345;
 }).out
