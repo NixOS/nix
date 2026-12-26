@@ -82,3 +82,10 @@ else
     # impure derivations directly.
     (! nix build -L --no-link --json --file ./impure-derivations.nix inputAddressed 2>&1) | grep 'depends on impure derivation'
 fi
+
+# nix-build gets the output paths of impure derivations from the build result.
+printf 0 > "$TEST_ROOT"/counter
+path10=$(nix-build --no-out-link ./impure-derivations.nix -A impure)
+[[ $(< "$path10"/n) = 0 ]]
+nix-build --out-link "$TEST_ROOT"/impure-result ./impure-derivations.nix -A impure.stuff
+[[ $(< "$TEST_ROOT"/impure-result-stuff/bla) = 1 ]]
