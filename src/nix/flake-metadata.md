@@ -13,9 +13,9 @@ R""(
   Revision:      f691e2c991e75edb22836f1dbe632c40324215c5
   Last modified: 2021-01-21 15:41:26
   Inputs:
-  ├───nix: github:NixOS/nix/6254b1f5d298ff73127d7b0f0da48f142bdc753c
-  │   ├───lowdown-src: github:kristapsdz/lowdown/1705b4a26fbf065d9574dce47a94e8c7c79e052f
-  │   └───nixpkgs: github:NixOS/nixpkgs/ad0d20345219790533ebe06571f82ed6b034db31
+  ├───nix: (flake) github:NixOS/nix/6254b1f5d298ff73127d7b0f0da48f142bdc753c
+  │   ├───lowdown-src: (flake) github:kristapsdz/lowdown/1705b4a26fbf065d9574dce47a94e8c7c79e052f
+  │   └───nixpkgs: (flake) github:NixOS/nixpkgs/ad0d20345219790533ebe06571f82ed6b034db31
   └───nixpkgs follows input 'nix/nixpkgs'
   ```
 
@@ -82,7 +82,8 @@ data. This includes:
   most recent timestamp of any file inside the tarball.
 
 * `Inputs`: The flake inputs with their corresponding lock file
-  entries.
+  entries. Inputs that are flakes are marked with `(flake)`; inputs
+  with `flake = false` are not.
 
 With `--json`, the output is a JSON object with the following fields:
 
