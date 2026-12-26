@@ -1357,10 +1357,8 @@ struct CmdFlakeShow : FlakeCommand, MixJSON
                         try {
                             if (visitor.isDerivation())
                                 showDerivation();
-                            else {
-                                auto name = visitor.getAttrPathStr(state->s.name);
-                                logger->warn(fmt("%s is not a derivation", name));
-                            }
+                            else
+                                logger->warn(fmt("%s is not a derivation", attrPath.to_string(*state)));
                         } catch (IFDError & e) {
                             if (!json) {
                                 logger->coutStyled(
