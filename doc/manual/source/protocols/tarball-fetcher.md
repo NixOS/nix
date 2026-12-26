@@ -20,6 +20,9 @@ Link: <flakeref>; rel="immutable"
 
 (Note the required `<` and `>` characters around *flakeref*.)
 
+The header is only used to lock an input. Nix ignores it when fetching
+an input that is already locked.
+
 *flakeref* must be a tarball flakeref. It can contain the tarball flake attributes
 `narHash`, `rev`, `revCount` and `lastModified`. If `narHash` is included, its
 value must be the [NAR hash][Nix Archive] of the unpacked tarball (as computed via
