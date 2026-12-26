@@ -5,6 +5,7 @@
 #include "nix/expr/eval.hh"
 #include "nix/expr/eval-error.hh"
 #include "nix/expr/eval-settings.hh"
+#include "nix/util/signals.hh"
 #include <exception>
 
 namespace nix {
@@ -201,6 +202,8 @@ inline void EvalState::forceList(Value & v, const PosIdx pos, std::string_view e
 [[gnu::always_inline]]
 inline CallDepth EvalState::addCallDepth(const PosIdx pos)
 {
+    checkInterrupt();
+
     if (callDepth > settings.maxCallDepth)
         error<StackOverflowError>().atPos(pos).debugThrow();
 

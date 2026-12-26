@@ -198,6 +198,10 @@ FrameInfo SampleStack::getPrimOpFrameInfo(const PrimOp & primOp, std::span<Value
                 auto nameAttr = state.getAttr(state.s.name, attrs, "");
                 auto drvName = std::string(state.forceStringNoCtx(*nameAttr->value, pos, ""));
                 return DerivationStrictFrameInfo{.callPos = pos, .drvName = std::move(drvName)};
+            } catch (const Interrupted &) {
+                throw;
+            } catch (const Cancelled &) {
+                throw;
             } catch (...) {
                 /* Ignore all errors, since those will be diagnosed by the evaluator itself. */
             }

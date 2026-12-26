@@ -105,6 +105,7 @@ if get_option('benchmarks')
   benchmark_sources = files(
     'bench-main.cc',
     'dynamic-attrs-bench.cc',
+    'eval-interrupt-bench.cc',
     'get-drvs-bench.cc',
     'regex-cache-bench.cc',
   )

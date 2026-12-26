@@ -9,6 +9,7 @@
 #include "nix/expr/tests/gc.hh"
 #include "nix/util/memory-source-accessor.hh"
 #include "nix/util/finally.hh"
+#include "nix/util/signals.hh"
 
 namespace nix {
 
@@ -318,5 +319,115 @@ TEST_F(LibExprTest, resetFileCacheReleasesValues)
     EXPECT_EQ(nullptr, *weak);
 }
 #endif
+
+TEST_F(LibExprTest, interruptRecursion)
+{
+    size_t checks = 0;
+    ScopedInterruptCheck guard([&]() { return ++checks >= 50; });
+
+    EXPECT_THROW(eval("let f = n: if n == 0 then 0 else f (n - 1); in f 1000"), Interrupted);
+}
+
+TEST_F(LibExprTest, tryEvalDoesNotCatchInterrupted)
+{
+    size_t checks = 0;
+    ScopedInterruptCheck guard([&]() { return ++checks >= 50; });
+
+    EXPECT_THROW(eval("builtins.tryEval (let f = n: if n == 0 then 0 else f (n - 1); in f 1000)"), Interrupted);
+}
+
+TEST_F(LibExprTest, thunkAndAppRecoverAfterInterrupt)
+{
+    Value v = eval(R"(
+        let
+          sumTo = n: builtins.foldl' (a: b: a + b) 0 (builtins.genList (x: x) n);
+        in
+        {
+          thunkVal = sumTo 200;
+          appList = builtins.map sumTo [ 200 ];
+        }
+    )");
+    ASSERT_EQ(v.type(), nAttrs);
+
+    Value * thunkVal = v.attrs()->get(state.symbols.create("thunkVal"))->value;
+    Value * appList = v.attrs()->get(state.symbols.create("appList"))->value;
+    state.forceList(*appList, noPos, "in test");
+    Value * appVal = appList->listView()[0];
+    ASSERT_TRUE(thunkVal->isThunk());
+    ASSERT_TRUE(appVal->isApp());
+
+    {
+        size_t checks = 0;
+        ScopedInterruptCheck guard([&]() { return ++checks >= 50; });
+        EXPECT_THROW(state.forceValue(*thunkVal, noPos), Interrupted);
+    }
+    {
+        size_t checks = 0;
+        ScopedInterruptCheck guard([&]() { return ++checks >= 50; });
+        EXPECT_THROW(state.forceValue(*appVal, noPos), Interrupted);
+    }
+
+    /* Re-forcing the same Values after interruption clears must succeed
+       (e.g. in `nix repl`) rather than blackholing or rethrowing Interrupted. */
+    state.forceValue(*thunkVal, noPos);
+    state.forceValue(*appVal, noPos);
+    EXPECT_THAT(*thunkVal, IsIntEq(19900));
+    EXPECT_THAT(*appVal, IsIntEq(19900));
+}
+
+TEST_F(LibExprTest, interruptIterativePrimops)
+{
+    /* Pre-evaluate inputs outside `ScopedInterruptCheck` so each test case
+       genuinely exercises the target primop's own loop-body `checkInterrupt()`
+       rather than failing earlier while constructing its arguments. */
+    Value inputs = eval(R"(
+        let
+          nums = builtins.genList (x: 500 - x) 500;
+          lists = builtins.genList (x: [ x ]) 200;
+          attrsList = builtins.genList (x: { name = "k${toString x}"; value = x; a = x; }) 200;
+          bigSet = builtins.listToAttrs attrsList;
+          bigStr = builtins.concatStringsSep "" (builtins.genList (_: "xa") 200);
+        in
+        {
+          inherit nums lists attrsList bigSet bigStr;
+        }
+    )");
+    state.forceValueDeep(inputs);
+
+    struct Case
+    {
+        const char * name;
+        const char * fnExpr;
+    };
+
+    const Case cases[] = {
+        {"genList", "_: builtins.genList (x: x) 500"},
+        {"map", "inp: builtins.map (x: x) inp.nums"},
+        {"concatLists", "inp: builtins.concatLists inp.lists"},
+        {"mapAttrs", "inp: builtins.mapAttrs (_: v: v) inp.bigSet"},
+        {"listToAttrs", "inp: builtins.listToAttrs inp.attrsList"},
+        {"catAttrs", "inp: builtins.catAttrs \"a\" inp.attrsList"},
+        {"intersectAttrs", "inp: builtins.intersectAttrs inp.bigSet inp.bigSet"},
+        {"zipAttrsWith", "inp: builtins.zipAttrsWith (_: vs: vs) inp.attrsList"},
+        {"sortLessThan", "inp: builtins.sort builtins.lessThan inp.nums"},
+        {"replaceStrings", "inp: builtins.replaceStrings [\"b\"] [\"c\"] inp.bigStr"},
+        {"split", "inp: builtins.split \"a\" inp.bigStr"},
+        {"fromJSON", "_: builtins.fromJSON \"[1,2,3,4,5,6,7,8,9,10]\""},
+        {"fromTOML", "_: builtins.fromTOML \"a = [1, 2, 3, 4, 5, 6, 7, 8]\\n\""},
+    };
+
+    for (const auto & c : cases) {
+        SCOPED_TRACE(c.name);
+        Value fn = eval(c.fnExpr);
+        state.forceValue(fn, noPos);
+
+        /* Threshold > 2 skips the outer `callFunction(fn)` + single primop
+           dispatch and fires inside the primop's internal iteration loop. */
+        size_t checks = 0;
+        ScopedInterruptCheck guard([&]() { return ++checks >= 5; });
+        Value res;
+        EXPECT_THROW(state.callFunction(fn, inputs, res, noPos), Interrupted);
+    }
+}
 
 } // namespace nix

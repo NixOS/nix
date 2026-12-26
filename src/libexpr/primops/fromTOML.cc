@@ -16,6 +16,7 @@ static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * 
     auto toml = state.forceStringNoCtx(*args[0], noPos, "while evaluating the argument passed to builtins.fromTOML");
 
     auto visit = [&state](this auto & self, Value & v, toml::value t) -> void {
+        checkInterrupt();
         switch (t.type()) {
         case toml::value_t::table: {
             auto table = toml::get<toml::table>(t);
@@ -85,6 +86,10 @@ static void prim_fromTOML(EvalState & state, CallSite callSite, Value * const * 
         state.error<EvalError>("while parsing TOML: %s", Uncolored(toml::format_error(/*errkind=*/"", ei)))
             .atPos(noPos)
             .debugThrow();
+    } catch (const Interrupted &) {
+        throw;
+    } catch (const Cancelled &) {
+        throw;
     } catch (std::exception & e) {
         state.error<EvalError>("while parsing TOML: %s", Uncolored(e.what())).atPos(noPos).debugThrow();
     }

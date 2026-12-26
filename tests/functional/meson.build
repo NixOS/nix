@@ -88,6 +88,7 @@ suites = [
       'derivation-advanced-attributes.sh',
       'derivation-json.sh',
       'dump-db.sh',
+      'eval-interrupt.sh',
       'eval-store.sh',
       'eval-write-to.sh',
       'eval.sh',

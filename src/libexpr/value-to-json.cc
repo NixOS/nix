@@ -1,7 +1,6 @@
 #include "nix/expr/value-to-json.hh"
 #include "nix/expr/eval-inline.hh"
 #include "nix/store/store-api.hh"
-#include "nix/util/signals.hh"
 
 #include <cstdlib>
 #include <nlohmann/json.hpp>
@@ -103,8 +102,6 @@ listToJSON(EvalState & state, bool strict, Value & v, const PosIdx pos, NixStrin
 json printValueAsJSON(
     EvalState & state, bool strict, Value & v, const PosIdx pos, NixStringContext & context, bool copyToStore)
 {
-    checkInterrupt();
-
     auto _level = state.addCallDepth(pos);
 
     if (strict)
