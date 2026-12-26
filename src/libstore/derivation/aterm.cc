@@ -213,6 +213,23 @@ constexpr EscapeMap unescapes = [] {
 }();
 
 } // namespace
+static void printString(std::string & res, std::string_view s);
+
+/**
+ * Check that `s` can be written as an unquoted string: it must not
+ * contain any character which `printString` would escape
+ *
+ * @param what names the field for the error message
+ */
+static void checkUnquotable(std::string_view s, std::string_view what)
+{
+    for (auto c : s)
+        if (unescapes.lookup(c)) [[unlikely]] {
+            std::string quoted;
+            printString(quoted, s);
+            throw FormatError("%s %s contains a character that is not allowed in a derivation", what, quoted);
+        }
+}
 
 /* Read string `s' from stream `str'. */
 static void expect(StringViewStream & str, std::string_view s)
@@ -398,11 +415,12 @@ static void parseMap(StringViewStream & str, auto & map, auto parseKey, auto par
     });
 }
 
-static StringSet parseStrings(StringViewStream & str)
+static StringSet parseOutputNames(StringViewStream & str)
 {
     StringSet res;
     parseList(str, [&] {
         auto content = parseUnquotedString(str).toOwned();
+        checkUnquotable(content, "output name");
         checkMonotonic(res, content, [&] { return fmt("set item '%s'", content); });
         res.insert(res.end(), std::move(content));
     });
@@ -683,7 +701,7 @@ parseDerivedPathMapNode(const StoreDirConfig & store, StringViewStream & str, AT
 
     DerivedPathMap<StringSet>::ChildNode node;
 
-    auto parseNonDynamic = [&]() { node.value = parseStrings(str); };
+    auto parseNonDynamic = [&]() { node.value = parseOutputNames(str); };
 
     // Older derivation should never use new form, but newer
     // derivation can use old form.
@@ -698,12 +716,16 @@ parseDerivedPathMapNode(const StoreDirConfig & store, StringViewStream & str, AT
             break;
         case '(':
             expect(str, '(');
-            node.value = parseStrings(str);
+            node.value = parseOutputNames(str);
             expect(str, ',');
             parseMap(
                 str,
                 node.childMap,
-                [&] { return parseString(str).toOwned(); },
+                [&] {
+                    auto outputName = parseString(str).toOwned();
+                    checkUnquotable(outputName, "output name");
+                    return outputName;
+                },
                 [&](const auto &) { return parseDerivedPathMapNode(store, str, version); },
                 [](const auto & outputName) { return fmt("output name '%s'", outputName); });
             expect(str, ')');
@@ -747,7 +769,7 @@ ATermSerializer<DerivedPathMap<std::set<OutputName, std::less<>>>::ChildNode>::p
 std::set<OutputName, std::less<>>
 ATermSerializer<std::set<OutputName, std::less<>>>::parse(const StoreDirConfig &, StringViewStream & str, ATermVersion)
 {
-    auto outputNames = parseStrings(str);
+    auto outputNames = parseOutputNames(str);
     return {outputNames.begin(), outputNames.end()};
 }
 
@@ -823,7 +845,11 @@ Derivation<Inputs, Out> ATermSerializer<Derivation<Inputs, Out>>::parse(
     parseMap(
         str,
         drv.outputs,
-        [&] { return parseUnquotedString(str).toOwned(); },
+        [&] {
+            auto outputName = parseUnquotedString(str).toOwned();
+            checkUnquotable(outputName, "output name");
+            return outputName;
+        },
         [&](const auto & outputName) {
             const auto pathS = parseStorePathString(str, supportWindowsStoreDir);
             expect(str, ',');
@@ -870,6 +896,7 @@ Derivation<Inputs, Out> ATermSerializer<Derivation<Inputs, Out>>::parse(
     drv.inputs.srcs = parseStorePaths(store, str, supportWindowsStoreDir);
     expect(str, ',');
     drv.platform = parseUnquotedString(str).toOwned();
+    checkUnquotable(drv.platform, "platform");
     expect(str, ',');
     drv.builder = parseString(str).toOwned();
 
@@ -1031,9 +1058,15 @@ static void printStrings(std::string & res, const auto & strings)
     printList(res, strings, [&](const auto & s) { printString(res, s); });
 }
 
-static void printUnquotedStrings(std::string & res, const auto & strings)
+static void printOutputName(std::string & res, std::string_view outputName)
 {
-    printList(res, strings, [&](const auto & s) { printUnquotedString(res, s); });
+    checkUnquotable(outputName, "output name");
+    printUnquotedString(res, outputName);
+}
+
+static void printOutputNames(std::string & res, const auto & outputNames)
+{
+    printList(res, outputNames, [&](const auto & s) { printOutputName(res, s); });
 }
 
 /* The counterpart of `parseStorePathString`. */
@@ -1056,22 +1089,22 @@ static void printStorePaths(
 void ATermSerializer<std::set<OutputName, std::less<>>>::unparse(
     const StoreDirConfig &, std::string & s, const std::set<OutputName, std::less<>> & outputNames)
 {
-    printUnquotedStrings(s, outputNames);
+    printOutputNames(s, outputNames);
 }
 
 void ATermSerializer<DerivedPathMap<StringSet>::ChildNode>::unparse(
     const StoreDirConfig & store, std::string & s, const DerivedPathMap<StringSet>::ChildNode & node)
 {
     if (node.childMap.empty()) {
-        printUnquotedStrings(s, node.value);
+        printOutputNames(s, node.value);
     } else {
         s += '(';
-        printUnquotedStrings(s, node.value);
+        printOutputNames(s, node.value);
         s += ',';
         printMap(
             s,
             node.childMap,
-            [&](const auto & outputName) { printUnquotedString(s, outputName); },
+            [&](const auto & outputName) { printOutputName(s, outputName); },
             [&](const auto &, const auto & childNode) {
                 ATermSerializer<std::decay_t<decltype(childNode)>>::unparse(store, s, childNode);
             });
@@ -1176,7 +1209,7 @@ std::string ATermSerializer<Derivation<Inputs, Out>>::unparse(
     printMap(
         s,
         drv.outputs,
-        [&](const auto & outputName) { printUnquotedString(s, outputName); },
+        [&](const auto & outputName) { printOutputName(s, outputName); },
         [&](const auto & outputName, const auto & output) {
             auto raw = ATermSerializer<Out>::unparse(store, output, drv.name, outputName);
             printStorePathString(s, raw.path, supportWindowsStoreDir);
@@ -1201,6 +1234,7 @@ std::string ATermSerializer<Derivation<Inputs, Out>>::unparse(
     printStorePaths(store, s, drv.inputs.srcs, supportWindowsStoreDir);
 
     s += ',';
+    checkUnquotable(drv.platform, "platform");
     printUnquotedString(s, drv.platform);
     s += ',';
     printString(s, drv.builder);
