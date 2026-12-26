@@ -267,18 +267,17 @@ static std::pair<TrustedFlag, std::optional<std::string>> authPeer(const unix::P
 }
 
 /**
- * Run a server. The loop opens a socket and accepts new connections from that
- * socket.
+ * Run a server. The loop listens on a socket, created or handed over by
+ * socket activation, and accepts new connections from it.
  *
  * @param storeConfig The store configuration to use for opening stores.
  * @param forceTrustClientOpt If present, force trusting or not trusted
  * the client. Otherwise, decide based on the authentication settings
  * and user credentials (from the unix domain socket).
+ * @param listen Where to listen.
  */
 static void daemonLoop(
-    ref<const StoreConfig> storeConfig,
-    std::optional<TrustedFlag> forceTrustClientOpt,
-    std::filesystem::path socketPath)
+    ref<const StoreConfig> storeConfig, std::optional<TrustedFlag> forceTrustClientOpt, unix::ListenSockets listen)
 {
     using namespace nix::unix;
     using namespace nix::daemon;
@@ -380,9 +379,7 @@ static void daemonLoop(
     try {
         serveUnixSocket(
             {
-                .socketPath = std::move(socketPath),
-                .socketMode = 0666,
-                .activationName = "nix-daemon.socket",
+                .listen = std::move(listen),
                 .auxiliaryFd = sigChldPipe.pipe.readSide.get(),
                 .onAuxiliaryFdPollin =
                     [&crashCount]() {
@@ -411,7 +408,7 @@ static void daemonLoop(
                     },
             },
             [&](AutoCloseFD remote) {
-                /* Listening sockets are already marked CLOEXEC by the accept loop in serveUnixSocket. */
+                /* Listening sockets are already marked CLOEXEC, by `takeActivatedSockets()` or on creation. */
                 closeOnExec(remote.get());
 
                 PeerInfo peer;
@@ -554,17 +551,85 @@ struct StdIO
 using UnixSocket = std::optional<std::filesystem::path>;
 
 /**
+ * Tag indicating the daemon should listen on the sockets systemd socket
+ * activation handed it.
+ */
+struct SocketActivated
+{
+    unix::ActivatedSockets sockets;
+};
+
+/**
  * How the daemon should accept connections. See the underlying types for
  * details on each choice.
  */
-using DaemonMode = std::variant<StdIO, UnixSocket>;
+using DaemonMode = std::variant<StdIO, UnixSocket, SocketActivated>;
+
+/**
+ * The mode for the given flags. Not using standard I/O, the daemon listens
+ * on the sockets socket activation handed it, if any, and otherwise on the
+ * given socket path, or the default one.
+ *
+ * Only checked when not using standard I/O, because the workers the
+ * acceptor runs with `--stdio` inherit its `LISTEN_*` environment
+ * variables, which do not name them.
+ */
+static DaemonMode getDaemonMode(bool stdio, UnixSocket socketPath)
+{
+    if (stdio)
+        return StdIO{};
+    if (auto activated = unix::takeActivatedSockets("nix-daemon.socket"))
+        return SocketActivated{std::move(*activated)};
+    return socketPath;
+}
+
+/**
+ * The store the daemon serves: the configured one, with `auto` resolved once,
+ * here, and the `store` setting overridden with the outcome.
+ *
+ * The acceptor hands its workers only the overridden settings, and a worker
+ * resolving `auto` afresh would see the acceptor's socket, by then created,
+ * and so find the choice ambiguous and warn, to the connecting client.
+ *
+ * A socket-activated daemon takes `auto` as `local`. `auto` weighs the
+ * local store against connecting to a daemon, by whether the daemon's
+ * socket exists, but here that socket is the daemon's own, handed to it, so
+ * its existence says nothing. Nor can the daemon tell whether `auto` was
+ * chosen or merely left as the default. Otherwise `auto` keeps its usual
+ * meaning, as serving another daemon's store is perfectly reasonable.
+ */
+static ref<StoreConfig> resolveDaemonStoreConfig(const DaemonMode & mode)
+{
+    auto ref = settings.storeUri.get();
+    if (std::holds_alternative<SocketActivated>(mode) && std::holds_alternative<StoreReference::Auto>(ref.variant)) {
+        ref.variant = StoreReference::Local{};
+        settings.storeUri.override(ref);
+    }
+    auto config = resolveStoreConfig(StoreReference{ref});
+    if (std::holds_alternative<StoreReference::Auto>(ref.variant)) {
+        if (auto * local = dynamic_cast<const LocalStore::Config *>(&*config)) {
+            ref.variant = StoreReference::Local{};
+            /* `auto` may have picked a chroot store, which plain `local`
+               would not name. */
+            if (auto & root = local->rootDir.get())
+                ref.params.insert({"root", root->path().string()});
+        } else {
+            /* `auto` resolves to nothing else. */
+            assert(dynamic_cast<const UDSRemoteStore::Config *>(&*config));
+            ref.variant = StoreReference::Daemon{};
+        }
+        settings.storeUri.override(ref);
+    }
+    return config;
+}
 
 /**
  * Entry point shared between the new CLI `nix daemon` and old CLI
  * `nix-daemon`.
  *
  * @param storeConfig The store configuration to use for opening stores.
- * @param mode How the daemon accepts connections; stdio or UNIX socket.
+ * @param mode How the daemon accepts connections; stdio, UNIX socket, or
+ * socket activation.
  * @param forceTrustClientOpt See `daemonLoop()` and the parameter with
  * the same name over there for details.
  *
@@ -618,7 +683,10 @@ static void runDaemon(
                         "daemon socket path %s is the same as the store's socket path; this will fail",
                         PathFmt(socketPath));
 
-                daemonLoop(storeConfig, forceTrustClientOpt, std::move(socketPath));
+                daemonLoop(storeConfig, forceTrustClientOpt, unix::CreateSocket{.path = std::move(socketPath)});
+            },
+            [&](SocketActivated & activated) {
+                daemonLoop(storeConfig, forceTrustClientOpt, std::move(activated.sockets));
             },
         },
         mode);
@@ -653,11 +721,9 @@ static int main_nix_daemon(int argc, char ** argv)
             return true;
         });
 
-        runDaemon(
-            resolveStoreConfig(StoreReference{settings.storeUri.get()}),
-            stdio ? DaemonMode{StdIO{}} : DaemonMode{UnixSocket{}},
-            isTrustedOpt,
-            processOps);
+        auto mode = getDaemonMode(stdio, std::nullopt);
+        auto storeConfig = resolveDaemonStoreConfig(mode);
+        runDaemon(std::move(storeConfig), std::move(mode), isTrustedOpt, processOps);
 
         return 0;
     }
@@ -740,15 +806,23 @@ struct CmdDaemon : StoreConfigCommand
             ;
     }
 
-    void run(ref<StoreConfig> storeConfig) override
+    /**
+     * Set by `createStoreConfig()`, which runs before `run()`, as the store
+     * depends on it.
+     */
+    std::optional<DaemonMode> mode;
+
+    ref<StoreConfig> createStoreConfig() override
     {
         if (stdio && socketPath)
             throw UsageError("'--stdio' and '--socket-path' are incompatible");
-        runDaemon(
-            std::move(storeConfig),
-            stdio ? DaemonMode{StdIO{}} : DaemonMode{std::move(socketPath)},
-            isTrustedOpt,
-            processOps);
+        mode = getDaemonMode(stdio, std::move(socketPath));
+        return resolveDaemonStoreConfig(*mode);
+    }
+
+    void run(ref<StoreConfig> storeConfig) override
+    {
+        runDaemon(std::move(storeConfig), std::move(*mode), isTrustedOpt, processOps);
     }
 };
 

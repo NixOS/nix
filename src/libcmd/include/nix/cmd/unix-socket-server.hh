@@ -6,6 +6,9 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string_view>
+#include <variant>
+#include <vector>
 #include <sys/types.h>
 
 namespace nix::unix {
@@ -36,30 +39,59 @@ PeerInfo getPeerInfo(Descriptor remote);
 using UnixSocketHandler = fun<void(AutoCloseFD socket)>;
 
 /**
- * Options for the serve loop.
- *
- * Only used if no systemd socket activation is detected.
+ * Listening sockets handed to this process by systemd socket activation.
  */
-struct ServeUnixSocketOptions
+struct ActivatedSockets
+{
+    std::vector<AutoCloseFD> sockets;
+};
+
+/**
+ * Take the listening sockets handed to this process by systemd socket
+ * activation (`LISTEN_FDS`, with `LISTEN_PID` naming this process), if any.
+ * They are marked close-on-exec.
+ *
+ * Call this at most once, as the result owns the sockets.
+ *
+ * @param activationName Name of the socket, as included in
+ * `LISTEN_FDNAMES`, ordinarily the name of the socket unit, e.g.
+ * `nix-daemon.socket`. If empty, no name filtering is performed.
+ *
+ * @return `std::nullopt` if this process was not socket-activated.
+ * Throws if it was, but none of the sockets match `activationName`.
+ */
+std::optional<ActivatedSockets> takeActivatedSockets(std::string_view activationName);
+
+/**
+ * A Unix domain socket for the serve loop to create and listen on.
+ */
+struct CreateSocket
 {
     /**
      * The Unix domain socket path to create and listen on.
      */
-    std::filesystem::path socketPath;
+    std::filesystem::path path;
 
     /**
      * Mode for the created socket file.
      */
-    mode_t socketMode = 0666;
+    mode_t mode = 0666;
+};
+
+/**
+ * Where the serve loop listens: a socket to create, or sockets already
+ * handed over by socket activation (see `takeActivatedSockets()`).
+ */
+using ListenSockets = std::variant<CreateSocket, ActivatedSockets>;
+
+/**
+ * Options for the serve loop.
+ */
+struct ServeUnixSocketOptions
+{
+    ListenSockets listen;
 
 #ifndef _WIN32
-    /**
-     * Name of the socket for socket activation, as included in `LISTEN_FDNAMES`
-     * Ordinarily the name of the socket unit, e.g. `nix-daemon.socket`
-     * If this field is empty, no name filtering will be performed.
-     */
-    std::string activationName = "";
-
     /**
      * Additional file descriptor to poll. Useful for doing a self-pipe trick
      * https://cr.yp.to/docs/selfpipe.html.
@@ -79,8 +111,7 @@ MakeError(AbortServeSocket, BaseError);
  * Run a server loop that accepts connections and calls the handler for each.
  *
  * This function handles:
- * - systemd socket activation (via LISTEN_FDS environment variable)
- * - Creating and binding a Unix domain socket if no activation is detected
+ * - Creating and binding a Unix domain socket, unless given activated ones
  * - Polling for incoming connections
  * - Accepting connections
  *
