@@ -102,6 +102,10 @@ endif
 subdir('nix-meson-build-support/export-all-symbols')
 subdir('nix-meson-build-support/windows-version')
 
+if host_machine.system() == 'windows'
+  deps_private_no_pkgconfig += cxx.find_library('ws2_32')
+endif
+
 configdata = configuration_data()
 
 # The CLI has a more detailed version string than the libraries; see `nixVersion`
@@ -139,6 +143,7 @@ nix_sources = [ config_priv_h ] + files(
   'config.cc',
   'copy.cc',
   'crash-handler.cc',
+  'daemon.cc',
   'derivation-add.cc',
   'derivation-show.cc',
   'derivation.cc',
@@ -174,6 +179,7 @@ nix_sources = [ config_priv_h ] + files(
   'store-gc.cc',
   'store-info.cc',
   'store-repair.cc',
+  'store-roots-daemon.cc',
   'store-submit-output.cc',
   'store.cc',
   'upgrade-nix.cc',
@@ -181,13 +187,6 @@ nix_sources = [ config_priv_h ] + files(
   'version.cc',
   'why-depends.cc',
 )
-
-if host_machine.system() != 'windows'
-  nix_sources += files(
-    'unix/daemon.cc',
-    'unix/store-roots-daemon.cc',
-  )
-endif
 
 nix_sources += [
   # TODO: Get rid of this for good. It's used in profile.md with
