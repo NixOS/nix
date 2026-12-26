@@ -6,16 +6,17 @@
 #include "nix/util/file-descriptor.hh"
 #include "nix/util/os-string.hh"
 
+#include <optional>
+#include <thread>
+#include <memory>
 #include <filesystem>
+#include <cstddef>
 
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
 #include <signal.h>
-
-#include <optional>
-#include <thread>
 
 namespace nix {
 
@@ -106,7 +107,6 @@ public:
  * a SIGKILL.
  */
 void killUser(uid_t uid, gid_t gid);
-#endif
 
 /**
  * Fork a process that runs the given function, and return the child
@@ -124,13 +124,45 @@ struct ProcessOptions
      * Implemented on best-effort basis and ignored if not implemented.
      */
     bool dieWithParent = true;
+
+#  ifdef __linux__
     /**
-     * use clone() with the specified flags (Linux only)
+     * Use clone() with the specified flags.
      */
     int cloneFlags = 0;
+#  endif
 };
 
-#ifndef _WIN32
+/**
+ * @brief Owned stack for use with clone().
+ */
+class ProcessStack
+{
+    class Deleter
+    {
+        friend class ProcessStack;
+        std::size_t size;
+    public:
+        Deleter(std::size_t size)
+            : size(size)
+        {
+        }
+
+        void operator()(char *) noexcept;
+    };
+
+    std::unique_ptr<char, Deleter> stack;
+
+public:
+    ProcessStack(std::size_t size);
+
+    char * top() const noexcept
+    {
+        /* We only support architectures where the stack grows downwards. */
+        return stack.get() + stack.get_deleter().size;
+    }
+};
+
 pid_t startProcess(fun<void()> processMain, const ProcessOptions & options = ProcessOptions());
 #endif
 

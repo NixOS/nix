@@ -85,7 +85,7 @@ bool Type::isImpure() const
 template<typename Inputs, typename Out>
 bool Derivation<Inputs, Out>::isBuiltin() const
 {
-    return builder.substr(0, 8) == "builtin:";
+    return builder.starts_with("builtin:");
 }
 
 } // namespace derivation

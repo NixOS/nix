@@ -6,7 +6,6 @@
 #include "nix/util/serialise.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/processes.hh"
-#include "nix/util/finally.hh"
 #include "nix/util/config.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/logging.hh"
@@ -20,6 +19,7 @@
 
 #include <grp.h>
 #include <sys/types.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -30,7 +30,6 @@
 
 #ifdef __linux__
 #  include <sys/prctl.h>
-#  include <sys/mman.h>
 #endif
 
 #include "util-unix-config-private.hh"
@@ -259,6 +258,41 @@ static int childEntry(void * arg)
 }
 #endif
 
+void ProcessStack::Deleter::operator()(char * ptr) noexcept
+{
+    if (ptr)
+        ::munmap(ptr, size);
+}
+
+ProcessStack::ProcessStack(std::size_t size)
+    : stack([size] {
+        static const std::size_t pageSize = ::sysconf(_SC_PAGESIZE);
+        /* Align up. */
+        std::size_t pages = (size + pageSize - 1) / pageSize;
+        /* One more for a guard page at the bottom. */
+        std::size_t allocatedSize = (pages + 1) * pageSize;
+        int flags = MAP_PRIVATE;
+#ifdef MAP_STACK
+        /* On Linux, this is a no-op currently. */
+        flags |= MAP_STACK;
+#endif
+#ifdef MAP_ANON
+        flags |= MAP_ANON;
+#else
+        flags |= MAP_ANONYMOUS;
+#endif
+        void * stack_ = ::mmap(0, allocatedSize, PROT_WRITE | PROT_READ, flags, -1, 0);
+        if (stack_ == MAP_FAILED)
+            throw std::bad_alloc();
+        auto ptr = decltype(ProcessStack::stack)(static_cast<char *>(stack_), Deleter(allocatedSize));
+        /* Explicit guard page at the bottom. */
+        if (::mprotect(stack_, pageSize, PROT_NONE) == -1)
+            throw std::bad_alloc();
+        return ptr;
+    }())
+{
+}
+
 pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 {
     using namespace nix::unix;
@@ -308,24 +342,19 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 
     pid_t pid = INVALID_PID;
 
-    if (options.cloneFlags) {
 #ifdef __linux__
-        // Not supported, since then we don't know when to free the stack.
-        assert(!(options.cloneFlags & CLONE_VM));
-
-        size_t stackSize = 1 * 1024 * 1024;
-        auto stack = static_cast<char *>(
-            mmap(0, stackSize, PROT_WRITE | PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0));
-        if (stack == MAP_FAILED)
-            throw SysError("allocating stack");
-
-        Finally freeStack([&] { munmap(stack, stackSize); });
-
-        pid = clone(childEntry, stack + stackSize, options.cloneFlags | SIGCHLD, &wrapper);
-#else
-        throw Error("clone flags are only supported on Linux");
-#endif
+    if (options.cloneFlags) {
+        /* Sharing the address space with the parent is not possible, because:
+           - We modify global state (e.g. replacing the logger above). Same goes
+             for the file descriptor table.
+           - The caller must ensure that the stack lives for as long as the process does.
+             In practice it means only freeing it after waitpid().
+           */
+        assert(!(options.cloneFlags & CLONE_VM) && !(options.cloneFlags & CLONE_FILES));
+        ProcessStack stack(/*1 MiB=*/1 * 1024 * 1024);
+        pid = clone(childEntry, stack.top(), options.cloneFlags | SIGCHLD, &wrapper);
     } else
+#endif
         pid = doFork(wrapper);
 
     if (pid == INVALID_PID)

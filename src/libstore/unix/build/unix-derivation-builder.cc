@@ -506,7 +506,7 @@ void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
 #if NIX_WITH_AWS_AUTH
 std::optional<AwsCredentials> UnixDerivationBuilderImpl::preResolveAwsCredentials()
 {
-    if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
+    if (drv.builder == "builtin:fetchurl") {
         auto url = drv.env.find("url");
         if (url != drv.env.end()) {
             try {
@@ -860,7 +860,7 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
 #endif
         };
 
-        if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
+        if (drv.builder == "builtin:fetchurl") {
             try {
                 ctx.netrcData = readFile(fileTransferSettings.netrcFile.get());
             } catch (SystemError &) {
@@ -913,7 +913,6 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
                     ctx.outputs.insert_or_assign(e.first, store->printStorePath(scratchOutputs.at(e.first)));
 
                 std::string builtinName = drv.builder.substr(8);
-                assert(RegisterBuiltinBuilder::builtinBuilders);
                 if (auto builtin = get(RegisterBuiltinBuilder::builtinBuilders(), builtinName))
                     (*builtin)(ctx);
                 else
