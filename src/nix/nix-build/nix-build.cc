@@ -696,7 +696,39 @@ static void main_nix_build(int argc, char ** argv)
                 drvMap[drvPath] = {drvMap.size(), {outputName}};
         }
 
-        buildPaths(pathsToBuild);
+        /* Impure derivations register no realisations, so their output
+           paths are only known from the build results. */
+        bool anyImpure = false;
+        for (auto & [drvPath, _] : drvMap)
+            if (type(evalStore->derivationFromPath(drvPath)).isImpure())
+                anyImpure = true;
+
+        std::map<std::pair<StorePath, OutputName>, StorePath> builtOutputs;
+
+        if (anyImpure && !dryRun) {
+            if (settings.printMissing)
+                printMissing(ref<Store>(store), pathsToBuild);
+
+            auto results = store->getBuilder(evalStore)->buildPathsWithResults(pathsToBuild, buildMode);
+
+            ExitStatusFlags exitStatusFlags;
+            for (auto & result : results)
+                if (auto * failure = result.tryGetFailure())
+                    exitStatusFlags.updateFromStatus(failure->status);
+            for (auto & result : results)
+                result.tryThrowBuildError(exitStatusFlags.failingExitStatus());
+
+            for (auto & result : results) {
+                auto * built = std::get_if<DerivedPath::Built>(&result.path.raw());
+                auto * success = result.tryGetSuccess();
+                if (!built || !success)
+                    continue;
+                auto & drvPath = built->drvPath->getBaseStorePath();
+                for (auto & [outputName, realisation] : success->builtOutputs)
+                    builtOutputs.insert_or_assign({drvPath, outputName}, realisation.outPath);
+            }
+        } else
+            buildPaths(pathsToBuild);
 
         if (dryRun)
             return;
@@ -709,7 +741,11 @@ static void main_nix_build(int argc, char ** argv)
             if (counter)
                 drvPrefix += fmt("-%d", counter + 1);
 
-            auto outPath = deepQueryPartialDerivationOutput(*store, drvPath, outputName, &*evalStore);
+            std::optional<StorePath> outPath;
+            if (auto i = builtOutputs.find({drvPath, outputName}); i != builtOutputs.end())
+                outPath = i->second;
+            else
+                outPath = deepQueryPartialDerivationOutput(*store, drvPath, outputName, &*evalStore);
             if (!outPath)
                 throw MissingRealisation(*store, drvPath, outputName);
             auto outputPath = *outPath;
