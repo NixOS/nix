@@ -721,9 +721,9 @@ struct CompareValues
     {
         try {
             if (v1->type() == nFloat && v2->type() == nInt)
-                return v1->fpoint() < v2->integer().value;
+                return detail::compareIntFloat(v2->integer(), v1->fpoint()) > 0;
             if (v1->type() == nInt && v2->type() == nFloat)
-                return v1->integer().value < v2->fpoint();
+                return detail::compareIntFloat(v1->integer(), v2->fpoint()) < 0;
             if (v1->type() != v2->type())
                 state
                     .error<EvalError>(
