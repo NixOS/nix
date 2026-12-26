@@ -82,6 +82,10 @@ sources = files(
   'worker-substitution.cc',
 )
 
+if host_machine.system() == 'darwin'
+  sources += files('darwin-ipc.cc')
+endif
+
 include_dirs = [ include_directories('.') ]
 
 if build_unit_tests
