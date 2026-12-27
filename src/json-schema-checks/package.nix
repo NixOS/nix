@@ -31,6 +31,7 @@ mkMesonDerivation (finalAttrs: {
     ../../src/libstore-tests/data/nar-info
     ../../src/libstore-tests/data/build-result
     ../../src/libstore-tests/data/dummy-store
+    ../../src/libstore-tests/data/signature
     ./.
   ];
 

@@ -1,6 +1,7 @@
 #include "nix/store/named-key.hh"
 #include "nix/store/tests/named-key.hh"
 #include "nix/util/tests/characterization.hh"
+#include "nix/util/file-system.hh"
 #include "nix/util/strings.hh"
 #include "nix/util/util.hh"
 
@@ -228,7 +229,8 @@ BAD_KEY_NAME_TEST(empty)
 #undef BAD_KEY_NAME_TEST
 
 /**
- * `<key-name>:<signature-in-Base64>`, as in a `.narinfo` `Sig:` line.
+ * `<key-name>:<signature-in-Base64>`, as in a `.narinfo` `Sig:` line, or
+ * JSON.
  */
 class SignatureTest : public CharacterizationTest
 {
@@ -238,6 +240,29 @@ public:
     std::filesystem::path goldenMaster(std::string_view testStem) const override
     {
         return unitTestData / testStem;
+    }
+
+    /* `NamedSignatures` is a JSON array. The files are one element of it,
+       since that is what the JSON schema is for. */
+
+    void readJsonTest(std::string_view testStem, const crypto::Signature & sig)
+    {
+        using namespace nlohmann;
+        readTest(std::string{testStem} + ".json", [&](const std::string & encoded) {
+            ASSERT_EQ(
+                json::array({json::parse(encoded)}).get<NamedSignatures>(),
+                (NamedSignatures{{"cache.nixos.org-1", sig}}));
+        });
+    }
+
+    void writeJsonTest(std::string_view testStem, const crypto::Signature & sig)
+    {
+        using namespace nlohmann;
+        writeTest(
+            std::string{testStem} + ".json",
+            [&]() -> json { return json(NamedSignatures{{"cache.nixos.org-1", sig}}).at(0); },
+            [](const auto & file) { return json::parse(readFile(file)); },
+            [](const auto & file, const auto & got) { return writeFile(file, got.dump(2) + "\n"); });
     }
 };
 
@@ -258,6 +283,16 @@ TEST_F(SignatureTest, ascii_from_text)
 TEST_F(SignatureTest, ascii_to_text)
 {
     writeTest("ascii.txt", [] { return named_signature::render("cache.nixos.org-1", zeroSig) + "\n"; });
+}
+
+TEST_F(SignatureTest, simple_from_json)
+{
+    readJsonTest("simple", zeroSig);
+}
+
+TEST_F(SignatureTest, simple_to_json)
+{
+    writeJsonTest("simple", zeroSig);
 }
 
 /* Signatures that are bad other than in their key name. These files are
