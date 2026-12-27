@@ -27,6 +27,7 @@
 #include <chrono>
 #include <algorithm>
 #include <array>
+#include <tuple>
 
 #include <sys/types.h>
 #include <fcntl.h>
@@ -249,10 +250,18 @@ Goal::Co<size_t> readChild(AutoCloseStreamFD & stream, asio::mutable_buffer buf,
     if (Timeout::Clock::now() >= deadline.transform([](auto & d) { return d.first; }))
         throw TimedOut(deadline->second.count());
 
-    if (deadline)
+    boost::system::error_code ec;
+    size_t n;
+    /* Not `co_await (deadline ? ... : ...)`, since GCC (16.2.0 as of writing)
+       evaluates `timeouts->timeout(token)` there even without a deadline, when
+       `timeouts` can be null. Probably the same bug as
+       https://gcc.gnu.org/bugzilla/show_bug.cgi?id=101244 */
+    if (deadline) {
         timeouts->timeout.expiresAt(deadline->first);
-    auto [ec, n] = co_await (
-        deadline ? stream.async_read_some(buf, timeouts->timeout(token)) : stream.async_read_some(buf, token));
+        std::tie(ec, n) = co_await stream.async_read_some(buf, timeouts->timeout(token));
+    } else {
+        std::tie(ec, n) = co_await stream.async_read_some(buf, token);
+    }
 
     if (n) {
         if (timeouts)
