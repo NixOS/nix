@@ -47,6 +47,8 @@ Nix supports keys in the following formats (specified using the `--key-type` opt
 
 * `ed25519`. This is the default key type. It produces compact keys and signatures, but may not be resistant to attacks using quantum computers.
 
+* `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`. These are the three parameter sets of ML-DSA ([FIPS 204](https://doi.org/10.6028/NIST.FIPS.204)), from the smallest and fastest to the most secure. Their keys and signatures are much larger (a signature is 2.4 to 4.6 kB, rather than 64 bytes), but they are believed to be resistant to attacks using quantum computers. Versions of Nix before 2.37 do not support them.
+
 # Format
 
 Both secret and public keys are represented as the key name followed
@@ -55,5 +57,7 @@ by a [Base64](https://en.wikipedia.org/wiki/Base64) encoding of the key data, e.
 ```
 cache.example.org-0:E7lAO+MsPwTFfPXsdPtW8GKui/5ho4KQHVcAGnX+Tti1V4dUxoVoqLyWJ4YESuZJwQ67GVIksDt47og+tPVUZw==
 ```
+
+For `ed25519`, the key data is the raw key. For all other key types, it is DER: a PKCS#8 `PrivateKeyInfo` for a secret key, and an X.509 `SubjectPublicKeyInfo` for a public key.
 
 )""

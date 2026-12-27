@@ -7,6 +7,7 @@
 
 #include "openssl-private.hh"
 
+#include <openssl/core_names.h>
 #include <openssl/x509.h>
 
 #include <algorithm>
@@ -40,13 +41,33 @@ static constexpr std::size_t ed25519SecretKeyBytes = ed25519SeedBytes + ed25519P
 /* crypto_sign_BYTES, size of the ed25519 signature. */
 static constexpr std::size_t ed25519SignatureBytes = 64;
 
+/**
+ * @return the size of the signatures of the given type.
+ */
+static constexpr std::size_t signatureBytes(KeyType type)
+{
+    switch (type) {
+    case KeyType::Ed25519:
+        return ed25519SignatureBytes;
+    /* [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204), table 2. */
+    case KeyType::MLDSA44:
+        return 2420;
+    case KeyType::MLDSA65:
+        return 3309;
+    case KeyType::MLDSA87:
+        return 4627;
+    default:
+        unreachable();
+    }
+}
+
 } // namespace nix::crypto
 
 namespace nix::openssl {
 
+using crypto::allKeyTypes;
 using crypto::ed25519PublicKeyBytes;
 using crypto::ed25519SeedBytes;
-using crypto::ed25519SignatureBytes;
 using crypto::KeyType;
 using crypto::Signature;
 
@@ -100,20 +121,40 @@ static Bytes derEncode(int (*i2d)(const T *, unsigned char **), const T & x)
 }
 
 /**
+ * @return the name OpenSSL has for the given type of key.
+ */
+static const char * algorithmName(KeyType type)
+{
+    switch (type) {
+    case KeyType::Ed25519:
+        return "ED25519";
+    case KeyType::MLDSA44:
+        return "ML-DSA-44";
+    case KeyType::MLDSA65:
+        return "ML-DSA-65";
+    case KeyType::MLDSA87:
+        return "ML-DSA-87";
+    default:
+        unreachable();
+    }
+}
+
+/**
  * @return the type of `pkey`, or `std::nullopt` if it is not one we
  * support.
  */
 static std::optional<KeyType> keyTypeOf(::EVP_PKEY & pkey)
 {
-    if (::EVP_PKEY_is_a(&pkey, "ED25519") == 1)
-        return KeyType::Ed25519;
+    for (auto type : allKeyTypes)
+        if (::EVP_PKEY_is_a(&pkey, algorithmName(type)) == 1)
+            return type;
     return std::nullopt;
 }
 
 namespace {
 
 /**
- * An Ed25519 public key, used through OpenSSL.
+ * A public key, used through OpenSSL.
  */
 struct PublicKey : crypto::PublicKey
 {
@@ -123,19 +164,16 @@ struct PublicKey : crypto::PublicKey
      */
     openssl::EVPPKey publicKey;
 
+    KeyType keyType;
+
     KeyType getKeyType() const override
     {
-        return KeyType::Ed25519;
-    }
-
-    Bytes raw() const
-    {
-        return rawEd25519PublicKey(*publicKey);
+        return keyType;
     }
 
     Bytes render() const override
     {
-        return getKeyType() == KeyType::Ed25519 ? raw() : toDER();
+        return getKeyType() == KeyType::Ed25519 ? rawEd25519PublicKey(*publicKey) : toDER();
     }
 
     Bytes toDER() const override
@@ -147,14 +185,17 @@ struct PublicKey : crypto::PublicKey
 
     explicit PublicKey(openssl::EVPPKey publicKey)
         : publicKey(std::move(publicKey))
+        , keyType(keyTypeOf(*this->publicKey).value())
     {
     }
 };
 
 bool PublicKey::verifyDetached(std::string_view data, const Signature & sig) const
 {
+    using namespace nix::crypto;
+
     /* The signature may well be fine, but for some other type of key. */
-    if (sig.sig.size() != ed25519SignatureBytes)
+    if (sig.sig.size() != signatureBytes(keyType))
         return false;
     auto mdctx = openssl::EVPMdCtx(::EVP_MD_CTX_new());
     if (!mdctx)
@@ -169,11 +210,16 @@ bool PublicKey::verifyDetached(std::string_view data, const Signature & sig) con
         data.size());
     /* 1 means the signature matches, 0 - doesn't match. -1 if something went seriously wrong.
        TODO: Reconsider whether returning false on non 0 or 1 results makes sense. */
-    return res == 1;
+    if (res == 1)
+        return true;
+    /* Do not leave behind what was wrong with it for some later, unrelated
+       error to report. */
+    ::ERR_clear_error();
+    return false;
 }
 
 /**
- * A signer whose Ed25519 secret key is held in this machine's RAM, and
+ * A signer whose secret key is held in this machine's RAM, and
  * used through OpenSSL.
  */
 struct SecretKey : crypto::SecretKey
@@ -199,11 +245,14 @@ struct SecretKey : crypto::SecretKey
         return publicKey;
     }
 
-    Bytes raw() const;
+    /**
+     * Only for Ed25519.
+     */
+    Bytes rawEd25519() const;
 
     Bytes render() const override
     {
-        return getKeyType() == KeyType::Ed25519 ? raw() : toDER();
+        return getKeyType() == KeyType::Ed25519 ? rawEd25519() : toDER();
     }
 
     Bytes toDER() const override
@@ -213,28 +262,51 @@ struct SecretKey : crypto::SecretKey
 
     KeyType getKeyType() const override
     {
-        return KeyType::Ed25519;
+        return publicKey->getKeyType();
     }
 };
 
 Signature SecretKey::signDetached(std::string_view data) const
 {
+    using namespace nix::crypto;
+
     auto mdctx = openssl::EVPMdCtx(::EVP_MD_CTX_new());
     if (!mdctx)
         throw OpenSSLError("creating an EVP_MD_CTX: %s");
-    if (::EVP_DigestSignInit(mdctx.get(), nullptr, nullptr, nullptr, keyPair.get()) != 1)
+    /* ML-DSA signatures are randomised by default. Ask for the
+       deterministic variant, since Ed25519 is deterministic too, and
+       signing something again should not add another signature to it.
+       Ed25519 does not have this parameter. */
+    int deterministic = 1;
+    std::array params{
+        ::OSSL_PARAM_construct_int(OSSL_SIGNATURE_PARAM_DETERMINISTIC, &deterministic),
+        ::OSSL_PARAM_construct_end(),
+    };
+    if (::EVP_DigestSignInit_ex(
+            mdctx.get(),
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            keyPair.get(),
+            getKeyType() == KeyType::Ed25519 ? nullptr : params.data())
+        != 1)
         throw OpenSSLError("initialising a signing context: %s");
-    std::array<unsigned char, ed25519SignatureBytes> sig;
+    Bytes sig(signatureBytes(getKeyType()));
     std::size_t sigLen = sig.size();
     if (::EVP_DigestSign(
-            mdctx.get(), sig.data(), &sigLen, reinterpret_cast<const unsigned char *>(data.data()), data.size())
+            mdctx.get(),
+            reinterpret_cast<unsigned char *>(sig.data()),
+            &sigLen,
+            reinterpret_cast<const unsigned char *>(data.data()),
+            data.size())
         != 1)
-        throw OpenSSLError("failed to create ed25519 signature: %s");
+        throw OpenSSLError("failed to create %s signature: %s", key_type::print(getKeyType()));
     assert(sigLen == sig.size()); /* Sanity check. */
-    return Signature{.sig = to_owned(std::as_bytes(std::span{sig}).first(sigLen))};
+    return Signature{.sig = std::move(sig)};
 }
 
-Bytes SecretKey::raw() const
+Bytes SecretKey::rawEd25519() const
 {
     std::array<unsigned char, ed25519SeedBytes> seed;
     std::size_t seedLen = seed.size();
@@ -293,6 +365,20 @@ ref<const PublicKey> PublicKey::make(KeyType type, BytesView key)
             throw OpenSSLError("public key is not valid: %s");
         return make_ref<openssl::PublicKey>(std::move(publicKey));
     }
+    case KeyType::MLDSA44:
+    case KeyType::MLDSA65:
+    case KeyType::MLDSA87: {
+        auto publicKey = openssl::EVPPKey(
+            ::EVP_PKEY_new_raw_public_key_ex(
+                nullptr,
+                openssl::algorithmName(type),
+                nullptr,
+                reinterpret_cast<const unsigned char *>(key.data()),
+                key.size()));
+        if (!publicKey)
+            throw OpenSSLError("public key is not valid: %s");
+        return make_ref<openssl::PublicKey>(std::move(publicKey));
+    }
     default:
         unreachable();
     }
@@ -318,6 +404,20 @@ std::unique_ptr<SecretKey> SecretKey::make(KeyType type, BytesView secretKey)
            https://arxiv.org/abs/2308.15009. */
         if (!std::ranges::equal(openssl::rawEd25519PublicKey(*keyPair), secretKey.subspan(ed25519SeedBytes)))
             throw Error("secret key is not valid: its public key part does not match its seed");
+        return std::make_unique<openssl::SecretKey>(std::move(keyPair));
+    }
+    case KeyType::MLDSA44:
+    case KeyType::MLDSA65:
+    case KeyType::MLDSA87: {
+        auto keyPair = openssl::EVPPKey(
+            ::EVP_PKEY_new_raw_private_key_ex(
+                nullptr,
+                openssl::algorithmName(type),
+                nullptr,
+                reinterpret_cast<const unsigned char *>(secretKey.data()),
+                secretKey.size()));
+        if (!keyPair)
+            throw OpenSSLError("secret key is not valid: %s");
         return std::make_unique<openssl::SecretKey>(std::move(keyPair));
     }
     default:
@@ -413,22 +513,17 @@ std::unique_ptr<SecretKey> SecretKey::parse(BytesView secretKey)
 
 std::unique_ptr<SecretKey> SecretKey::generate(KeyType type)
 {
-    switch (type) {
-    case KeyType::Ed25519: {
-        auto pctx = openssl::EVPPKeyCtx(::EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr));
-        if (!pctx)
-            throw OpenSSLError("creating an EVP_PKEY_CTX: %s");
-        if (::EVP_PKEY_keygen_init(pctx.get()) != 1)
-            throw OpenSSLError("setting up EVP_PKEY_CTX for key generation: %s");
-        openssl::EVPPKey keyPair;
-        if (::EVP_PKEY_keygen(pctx.get(), Setter(keyPair)) != 1)
-            throw OpenSSLError("generating an ed25519 key pair: %s");
-        assert(keyPair); /* Sanity check. */
-        return std::make_unique<openssl::SecretKey>(std::move(keyPair));
-    }
-    default:
-        unreachable();
-    }
+    auto name = openssl::algorithmName(type);
+    auto pctx = openssl::EVPPKeyCtx(::EVP_PKEY_CTX_new_from_name(nullptr, name, nullptr));
+    if (!pctx)
+        throw OpenSSLError("creating an EVP_PKEY_CTX for '%s': %s", name);
+    if (::EVP_PKEY_keygen_init(pctx.get()) != 1)
+        throw OpenSSLError("setting up EVP_PKEY_CTX for key generation: %s");
+    openssl::EVPPKey keyPair;
+    if (::EVP_PKEY_generate(pctx.get(), Setter(keyPair)) != 1)
+        throw OpenSSLError("generating an %s key pair: %s", key_type::print(type));
+    assert(keyPair); /* Sanity check. */
+    return std::make_unique<openssl::SecretKey>(std::move(keyPair));
 }
 
 } // namespace nix::crypto

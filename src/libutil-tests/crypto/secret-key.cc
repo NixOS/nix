@@ -1,5 +1,7 @@
 #include "nix/util/crypto/secret-key.hh"
 #include "nix/util/base-n.hh"
+#include "nix/util/file-system.hh"
+#include "nix/util/tests/test-data.hh"
 
 #include <algorithm>
 
@@ -12,7 +14,9 @@ struct SecretKeyTest : ::testing::TestWithParam<crypto::KeyType>
 
 TEST_P(SecretKeyTest, signAndVerify)
 {
-    auto signer = crypto::SecretKey::generate(GetParam());
+    using namespace nix::crypto;
+
+    auto signer = SecretKey::generate(GetParam());
     auto pk = signer->getPublicKey();
 
     auto sig = signer->signDetached("hello world");
@@ -100,6 +104,50 @@ TEST(secret_key, ed25519Forms)
     auto pkDer = sk->getPublicKey()->toDER();
     EXPECT_EQ(Bytes(pkDer.begin(), pkDer.begin() + 12), to_owned(as_bytes(base16::decode("302a300506032b6570032100"))));
 }
+
+static std::string readTestVector(crypto::KeyType type, std::string_view part)
+{
+    return base16::decode(
+        chomp(readFile(getUnitTestData() / "crypto" / fmt("%s-%s.hex", crypto::key_type::print(type), part))));
+}
+
+/**
+ * Test vectors from NIST's
+ * [ACVP](https://github.com/usnistgov/ACVP-Server/blob/15c0f3deeefbfa8cb6cd32a99e1ca3b738c66bf0/gen-val/json-files/ML-DSA-sigGen-FIPS204/internalProjection.json),
+ * for the external interface with pure, deterministic signing and an
+ * empty context.
+ */
+struct MlDsaTestVector : ::testing::TestWithParam<crypto::KeyType>
+{
+    std::string read(std::string_view part)
+    {
+        return readTestVector(GetParam(), part);
+    }
+};
+
+TEST_P(MlDsaTestVector, sign)
+{
+    using namespace nix::crypto;
+
+    auto message = read("message");
+    auto sk = SecretKey::make(GetParam(), as_bytes(read("sk")));
+    auto sig = sk->signDetached(message);
+    EXPECT_EQ(sig.sig, to_owned(as_bytes(read("signature"))));
+    EXPECT_TRUE(sk->getPublicKey()->verifyDetached(message, sig));
+
+    /* Only the expanded key is known here, and not its seed. */
+    EXPECT_EQ(SecretKey::parse(sk->toDER())->signDetached(message), sig);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    secret_key,
+    MlDsaTestVector,
+    ::testing::Values(crypto::KeyType::MLDSA44, crypto::KeyType::MLDSA65, crypto::KeyType::MLDSA87),
+    [](const ::testing::TestParamInfo<crypto::KeyType> & info) {
+        std::string name{crypto::key_type::print(info.param)};
+        std::ranges::replace(name, '-', '_');
+        return name;
+    });
 
 TEST(secret_key, invalid)
 {

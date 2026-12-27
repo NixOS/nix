@@ -31,7 +31,8 @@ public:
      *
      * @param secretKey the raw bytes of a secret key of the given type.
      * For Ed25519, that is the 32-byte seed followed by the 32-byte
-     * public key.
+     * public key. For ML-DSA, that is the expanded secret key of
+     * [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204), not the seed.
      */
     static std::unique_ptr<SecretKey> make(KeyType type, BytesView secretKey);
 
