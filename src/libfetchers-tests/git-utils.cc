@@ -5,10 +5,13 @@
 #include "nix/util/serialise.hh"
 #include "nix/util/git.hh"
 #include "nix/util/finally.hh"
+#include "nix/util/deleter.hh"
 
 #include <span>
 #include <tuple>
 #include <array>
+#include <memory>
+#include <vector>
 
 #include <git2/global.h>
 #include <git2/repository.h>
@@ -17,6 +20,7 @@
 #include <git2/object.h>
 #include <git2/tag.h>
 #include <git2/blob.h>
+#include <git2/sys/commit.h>
 #include <git2/tree.h>
 #include <git2/version.h>
 
@@ -196,6 +200,56 @@ TEST_F(GitUtilsTest, peel_reference)
 
     git_signature_free(sig);
     git_repository_free(rawRepo);
+}
+
+TEST_F(GitUtilsTest, getRevCount_merge)
+{
+    std::unique_ptr<git_repository, Deleter<git_repository_free>> rawRepo;
+    ASSERT_EQ(git_repository_open(Setter(rawRepo), tmpDir.string().c_str()), 0);
+
+    std::unique_ptr<git_treebuilder, Deleter<git_treebuilder_free>> builder;
+    ASSERT_EQ(git_treebuilder_new(Setter(builder), rawRepo.get(), nullptr), 0);
+
+    git_oid tree;
+    ASSERT_EQ(git_treebuilder_write(&tree, builder.get()), 0);
+
+    std::unique_ptr<git_signature, Deleter<git_signature_free>> sig;
+    ASSERT_EQ(git_signature_new(Setter(sig), "nix", "nix@example.com", /*time=*/0, /*offset=*/0), 0);
+
+    auto commit = [&](git_oid & oid, const char * message, std::vector<const git_oid *> parents) {
+        ASSERT_EQ(
+            git_commit_create_from_ids(
+                &oid,
+                rawRepo.get(),
+                /*update_ref=*/nullptr,
+                sig.get(),
+                sig.get(),
+                /*message_encoding=*/nullptr,
+                message,
+                &tree,
+                parents.size(),
+                parents.data()),
+            0);
+    };
+
+    /*
+        *   merge
+        |\
+        | * right
+        * | left
+        |/
+        * root
+     */
+    git_oid root, left, right, merge;
+    ASSERT_NO_FATAL_FAILURE(commit(root, "root", {}));
+    ASSERT_NO_FATAL_FAILURE(commit(left, "left", {&root}));
+    ASSERT_NO_FATAL_FAILURE(commit(right, "right", {&root}));
+    ASSERT_NO_FATAL_FAILURE(commit(merge, "merge", {&left, &right}));
+
+    auto rev = Hash::parseAny(git_oid_tostr_s(&merge), HashAlgorithm::SHA1);
+
+    /* `getRevCount` counts the root once, although it is reachable through both parents. */
+    ASSERT_EQ(openWriterPool()->getRevCount(rev), 4u);
 }
 
 TEST_F(GitUtilsTest, duplicateTreeEntries)
