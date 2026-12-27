@@ -55,6 +55,7 @@
 #include <boost/unordered/concurrent_flat_set.hpp>
 #include <boost/unordered/unordered_flat_map.hpp>
 #include <boost/unordered/unordered_flat_set.hpp>
+#include <cstring>
 #include <iostream>
 #include <regex>
 #include <ranges>
@@ -66,7 +67,10 @@ struct hash<git_oid>
 {
     size_t operator()(const git_oid & oid) const
     {
-        return *(size_t *) oid.id;
+        size_t res;
+        /* `id` is a byte array, not aligned for `size_t`. */
+        std::memcpy(&res, oid.id /* the raw git hash */, sizeof(res));
+        return res;
     }
 };
 
