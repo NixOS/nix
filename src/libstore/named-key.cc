@@ -261,7 +261,12 @@ bool verifyDetached(
     std::string_view data, const KeyId & keyId, const crypto::Signature & sig, const PublicKeys & publicKeys)
 {
     auto key = publicKeys.find(keyId);
-    return key && key->verifyDetached(data, sig);
+    if (!key || !key->verifyDetached(data, sig))
+        return false;
+    /* There can only be one signature by each content-addressed key, so
+       no one else should be able to make another. For ordinary names, be
+       lenient, since Determinate Nix does not normalise its signatures. */
+    return !keyId.isContentAddressed() || key->isNormalised(sig);
 }
 
 /**

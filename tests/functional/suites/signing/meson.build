@@ -1,4 +1,11 @@
-foreach key_type : [ 'ed25519', 'ml-dsa-44', 'ml-dsa-65', 'ml-dsa-87' ]
+foreach key_type : [
+  'ed25519',
+  'ml-dsa-44',
+  'ml-dsa-65',
+  'ml-dsa-87',
+  'ecdsa-p384',
+  'ecdsa-p521',
+]
   signing_test_conf = configuration_data()
   signing_test_conf.set('KEY_TYPE', key_type)
 

@@ -27,6 +27,10 @@ struct Signature
      * - For ML-DSA, the bytes of
      *   [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204), `c̃ || z || h`.
      *
+     * - For ECDSA, the DER `ECDSA-Sig-Value` of
+     *   [RFC 3279 §2.2.3](https://www.rfc-editor.org/rfc/rfc3279#section-2.2.3),
+     *   `SEQUENCE { r, s }`.
+     *
      * This is what an X.509 `signatureValue` would contain, for all of them.
      *
      * Not checked: a malformed signature just fails to verify.

@@ -71,6 +71,16 @@ public:
     virtual bool verifyDetached(std::string_view data, const Signature & sig) const = 0;
 
     /**
+     * @return whether `sig`, if it is correct, is the only correct one that
+     * can be made from it without the secret key.
+     *
+     * This only matters for ECDSA, where one can negate `s`. The one with
+     * the lower `s` is the normalised one, and the one we make. All
+     * correct signatures of other algorithms are normalised.
+     */
+    virtual bool isNormalised(const Signature & sig) const = 0;
+
+    /**
      * Public keys are equal when they are for the same algorithm, and
      * have the same key bits.
      */

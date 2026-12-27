@@ -24,6 +24,14 @@ enum struct KeyType {
     MLDSA65,
     MLDSA87,
     ///@}
+    ///@{
+    /**
+     * ECDSA ([FIPS 186-5](https://doi.org/10.6028/NIST.FIPS.186-5)), with
+     * the P-384 curve and SHA-384, or the P-521 curve and SHA-512.
+     */
+    ECDSAP384,
+    ECDSAP521,
+    ///@}
 };
 
 /**
@@ -34,6 +42,8 @@ inline constexpr std::array allKeyTypes{
     KeyType::MLDSA44,
     KeyType::MLDSA65,
     KeyType::MLDSA87,
+    KeyType::ECDSAP384,
+    KeyType::ECDSAP521,
 };
 
 namespace key_type {

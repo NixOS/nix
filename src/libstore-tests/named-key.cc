@@ -249,6 +249,41 @@ TEST(content_addressed_keys, verify)
     EXPECT_FALSE(verifyDetached("hello world", "key", sig, publicKeys));
 }
 
+TEST(content_addressed_keys, onlyNormalisedEcdsa)
+{
+    using namespace nix::crypto;
+
+    auto sk = SecretKey::generate(KeyType::ECDSAP384);
+    auto pk = sk->getPublicKey();
+    auto name = KeyId::hashOf(*pk);
+    PublicKeys publicKeys;
+    publicKeys.insert(name, pk);
+    publicKeys.insert("key", pk);
+
+    auto sig = sk->signDetached("hello world");
+    EXPECT_TRUE(verifyDetached("hello world", name, sig, publicKeys));
+
+    /* Replace `s` with n - s, where n is the order of the curve. */
+    auto order = base16::decode(
+        "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973");
+    std::size_t rSize = std::to_integer<std::size_t>(sig.sig[3]);
+    Bytes s(sig.sig.begin() + 4 + rSize + 2, sig.sig.end());
+    s.insert(s.begin(), 48 - s.size(), std::byte{0});
+    int borrow = 0;
+    for (int i = 47; i >= 0; i--) {
+        int d = static_cast<unsigned char>(order[i]) - std::to_integer<int>(s[i]) - borrow;
+        borrow = d < 0;
+        s[i] = std::byte(d & 0xff);
+    }
+    Bytes other{std::byte{0x30}, std::byte(2 + rSize + 2 + 49)};
+    other.insert(other.end(), sig.sig.begin() + 2, sig.sig.begin() + 4 + rSize);
+    other.insert(other.end(), {std::byte{2}, std::byte{49}, std::byte{0}});
+    other.insert(other.end(), s.begin(), s.end());
+
+    EXPECT_TRUE(verifyDetached("hello world", "key", Signature{.sig = other}, publicKeys));
+    EXPECT_FALSE(verifyDetached("hello world", name, Signature{.sig = other}, publicKeys));
+}
+
 TEST(content_addressed_keys, oneSignaturePerKey)
 {
     using namespace nix::crypto;
