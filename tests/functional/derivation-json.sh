@@ -21,3 +21,7 @@ jq '.name = "foo"' < "$TEST_HOME/simple.json" | expectStderr 1 nix derivation ad
 # deferred and fill in the right input address for us.
 drvPath3=$(jq '.outputs |= map_values(del(.path))' < "$TEST_HOME/simple.json" | nix derivation add)
 [[ "$drvPath" = "$drvPath3" ]]
+
+# The platform is written to the ATerm without escaping
+jq '.system = "a\"b" | .outputs |= map_values(del(.path))' < "$TEST_HOME/simple.json" \
+    | expectStderr 1 nix derivation add | grepQuiet "contains a character that is not allowed in a derivation"
