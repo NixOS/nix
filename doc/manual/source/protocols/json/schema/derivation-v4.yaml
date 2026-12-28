@@ -230,6 +230,11 @@ additionalProperties: false
           title: Expected hash value
           description: |
             The expected content hash.
+        fileType:
+          "$ref": "./content-address-v1.yaml#/$defs/fileType"
+          title: Expected file type
+          description: |
+            The expected type of the root file system object, just for the `git` method.
       additionalProperties: false
 
     caFloating:

@@ -69,8 +69,7 @@ std::optional<ContentAddressWithReferences> ValidPathInfo::contentAddressWithRef
     if (!ca)
         return std::nullopt;
 
-    switch (ca->method.raw) {
-    case ContentAddressMethod::Raw::Text: {
+    if (ca->method == ContentAddressMethodWithTypeAsNeeded::Text) {
         assert(references.count(path) == 0);
         return TextInfo{
             .hash = ca->hash,
@@ -78,27 +77,21 @@ std::optional<ContentAddressWithReferences> ValidPathInfo::contentAddressWithRef
         };
     }
 
-    case ContentAddressMethod::Raw::Flat:
-    case ContentAddressMethod::Raw::NixArchive:
-    case ContentAddressMethod::Raw::Git:
-    default: {
-        auto refs = references;
-        bool hasSelfReference = false;
-        if (refs.count(path)) {
-            hasSelfReference = true;
-            refs.erase(path);
-        }
-        return FixedOutputInfo{
-            .method = ca->method.getFileIngestionMethod(),
-            .hash = ca->hash,
-            .references =
-                {
-                    .others = std::move(refs),
-                    .self = hasSelfReference,
-                },
-        };
+    auto refs = references;
+    bool hasSelfReference = false;
+    if (refs.count(path)) {
+        hasSelfReference = true;
+        refs.erase(path);
     }
-    }
+    return FixedOutputInfo{
+        .method = ca->method.getFileIngestionMethod(),
+        .hash = ca->hash,
+        .references =
+            {
+                .others = std::move(refs),
+                .self = hasSelfReference,
+            },
+    };
 }
 
 bool ValidPathInfo::isContentAddressed(const StoreDirConfig & store) const

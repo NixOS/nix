@@ -1145,10 +1145,10 @@ void LocalStore::addToStore(const ValidPathInfo & info, Source & source, RepairF
 
                 if (info.ca) {
                     auto & specified = *info.ca;
-                    auto actualHash = ({
+                    auto actual = [&]() -> ContentAddress {
                         SourcePath sourcePath = {makeFSSourceAccessor(tempPath)};
-                        Hash h{HashAlgorithm::SHA256}; // throwaway def to appease C++
-                        auto fim = specified.method.getFileIngestionMethod();
+                        auto method = specified.method.withoutFileType();
+                        auto fim = method.getFileIngestionMethod();
                         switch (fim) {
                         case file::IngestionMethod::Flat:
                         case file::IngestionMethod::NixArchive: {
@@ -1157,24 +1157,27 @@ void LocalStore::addToStore(const ValidPathInfo & info, Source & source, RepairF
                                 std::string{info.path.hashPart()},
                             };
                             dumpPath(sourcePath, caSink, (file::SerialisationMethod) fim);
-                            h = caSink.finish().hash;
-                            break;
+                            return {
+                                .method = specified.method,
+                                .hash = caSink.finish().hash,
+                            };
                         }
-                        case file::IngestionMethod::Git:
-                            h = git::dumpHash(specified.hash.algo, sourcePath).hash;
-                            break;
+                        case file::IngestionMethod::Git: {
+                            auto root = git::dumpHash(specified.hash.algo, sourcePath);
+                            return {
+                                .method = ContentAddressMethodWithTypeAsNeeded::make(method, root.mode),
+                                .hash = root.hash,
+                            };
                         }
-                        ContentAddress{
-                            .method = specified.method,
-                            .hash = std::move(h),
-                        };
-                    });
-                    if (specified.hash != actualHash.hash) {
+                        }
+                        unreachable();
+                    }();
+                    if (specified != actual) {
                         throw Error(
                             "ca hash mismatch importing path '%s';\n  specified: %s\n  got:       %s",
                             printStorePath(info.path),
-                            specified.hash.to_string(HashFormat::Nix32, true),
-                            actualHash.hash.to_string(HashFormat::Nix32, true));
+                            specified.renderHash(HashFormat::Nix32),
+                            actual.renderHash(HashFormat::Nix32));
                     }
                 }
 
@@ -1341,10 +1344,23 @@ StorePath LocalStore::addToStoreFromDump(
         references = originalReferences;
     }
 
+    auto ca = [&]() -> ContentAddress {
+        if (methodsMatch)
+            return {
+                /* No file type, since no dump method matches Git. */
+                .method = ContentAddressMethodWithTypeAsNeeded::make(hashMethod, std::nullopt),
+                .hash = dumpHash,
+            };
+        auto ingested = hashPath(makeFSSourceAccessor(tempPath), hashMethod.getFileIngestionMethod(), hashAlgo);
+        return {
+            .method = ContentAddressMethodWithTypeAsNeeded::forFile(hashMethod, ingested.fileType),
+            .hash = ingested.hash,
+        };
+    }();
+
     auto desc = ContentAddressWithReferences::fromParts(
-        hashMethod,
-        methodsMatch ? dumpHash
-                     : hashPath(makeFSSourceAccessor(tempPath), hashMethod.getFileIngestionMethod(), hashAlgo).first,
+        ca.method,
+        ca.hash,
         {
             .others = references,
             // caller is not capable of creating a self-reference, because this is content-addressed without modulus
@@ -1507,8 +1523,9 @@ bool LocalStore::verifyStore(bool checkContents, RepairFlag repair)
             auto name = link.path().filename();
             printMsg(lvlTalkative, "checking contents of %s", PathFmt(name));
             std::string hash =
-                hashPath(makeFSSourceAccessor(link.path()), file::IngestionMethod::NixArchive, HashAlgorithm::SHA256)
-                    .first.to_string(HashFormat::Nix32, false);
+                hashPath(
+                    makeFSSourceAccessor(link.path()), file::SerialisationMethod::NixArchive, HashAlgorithm::SHA256)
+                    .hash.to_string(HashFormat::Nix32, false);
             if (hash != name.string()) {
                 printError(
                     "link %s was modified! expected hash %s, got '%s'", PathFmt(link.path()), name.string(), hash);

@@ -137,15 +137,15 @@ VERSIONED_CHARACTERIZATION_TEST(
     defaultVersion,
     (std::tuple<ContentAddress, ContentAddress, ContentAddress>{
         ContentAddress{
-            .method = ContentAddressMethod::Raw::Text,
+            .method = ContentAddressMethodWithTypeAsNeeded::Text,
             .hash = hashString(HashAlgorithm::SHA256, "Derive(...)"),
         },
         ContentAddress{
-            .method = ContentAddressMethod::Raw::Flat,
+            .method = ContentAddressMethodWithTypeAsNeeded::Flat,
             .hash = hashString(HashAlgorithm::SHA1, "blob blob..."),
         },
         ContentAddress{
-            .method = ContentAddressMethod::Raw::NixArchive,
+            .method = ContentAddressMethodWithTypeAsNeeded::NixArchive,
             .hash = hashString(HashAlgorithm::SHA256, "(...)"),
         },
     }))
@@ -757,7 +757,7 @@ VERSIONED_CHARACTERIZATION_TEST(
                 store,
                 "foo",
                 FixedOutputInfo{
-                    .method = file::IngestionMethod::NixArchive,
+                    .method = file::SerialisationMethod::NixArchive,
                     .hash = hashString(HashAlgorithm::SHA256, "(...)"),
                     .references =
                         {
@@ -848,7 +848,7 @@ VERSIONED_CHARACTERIZATION_TEST(
         std::nullopt,
         std::optional{
             ContentAddress{
-                .method = ContentAddressMethod::Raw::Flat,
+                .method = ContentAddressMethodWithTypeAsNeeded::Flat,
                 .hash = hashString(HashAlgorithm::SHA1, "blob blob..."),
             },
         },

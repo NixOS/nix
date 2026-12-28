@@ -1,7 +1,11 @@
 #pragma once
 ///@file
 
+#include <variant>
+
+#include "nix/util/merkle-files.hh"
 #include "nix/util/source-accessor.hh"
+#include "nix/util/variant-wrapper.hh"
 
 namespace nix {
 
@@ -165,16 +169,78 @@ IngestionMethod parseIngestionMethod(std::string_view input);
 std::string_view renderIngestionMethod(IngestionMethod method);
 
 /**
- * Compute the hash of the given file system object according to the
- * given method, and for some ingestion methods, the size of the
- * serialisation.
+ * A merkle format, along with the type of the root file.
+ *
+ * A merkle format records the type of each file in its parent
+ * directory. The root has no parent, so its type must be kept alongside
+ * the hash. Without it e.g. an executable and a non-executable file with
+ * the same contents would be conflated.
+ */
+struct TypedMerkleMethod
+{
+    MerkleMethod method;
+    merkle::Mode fileType;
+
+    bool operator==(const TypedMerkleMethod &) const = default;
+    auto operator<=>(const TypedMerkleMethod &) const = default;
+};
+
+/**
+ * A `IngestionMethod`, along with whatever is needed besides the
+ * hash to identify a file system object ingested that way.
+ *
+ * For methods that hash a serialisation, that is nothing. For merkle
+ * methods, it is the type of the root file.
+ */
+struct IngestionMethodWithTypeAsNeeded
+{
+    using Raw = std::variant<SerialisationMethod, TypedMerkleMethod>;
+
+    Raw raw;
+
+    bool operator==(const IngestionMethodWithTypeAsNeeded &) const = default;
+    auto operator<=>(const IngestionMethodWithTypeAsNeeded &) const = default;
+
+    MAKE_WRAPPER_CONSTRUCTOR(IngestionMethodWithTypeAsNeeded);
+
+    /**
+     * Forget the file type (if any).
+     */
+    IngestionMethod withoutFileType() const;
+
+    /**
+     * The type of the root file, just for merkle methods.
+     */
+    std::optional<merkle::Mode> getFileType() const;
+};
+
+/**
+ * Return value of `hashPath` for an `IngestionMethod`.
+ */
+struct IngestionResult
+{
+    /**
+     * The type of the root file. This is always returned, even though
+     * only merkle methods need it to be kept alongside the hash.
+     */
+    merkle::Mode fileType;
+
+    Hash hash;
+
+    /**
+     * The size of the serialisation. Not returned for merkle methods, as
+     * this is not both simple and useful to define for them.
+     */
+    std::optional<uint64_t> numBytesDigested;
+};
+
+/**
+ * Hash the given file system object according to the given method.
  *
  * Unlike the other `hashPath`, this works on an arbitrary
- * `IngestionMethod` instead of `SerialisationMethod`, but
- * may not return the size as this is this is not a both simple and
- * useful defined for a merkle format.
+ * `IngestionMethod` instead of `SerialisationMethod`.
  */
-std::pair<Hash, std::optional<uint64_t>>
+IngestionResult
 hashPath(const SourcePath & path, IngestionMethod method, HashAlgorithm ha, PathFilter & filter = defaultPathFilter);
 
 } // namespace file

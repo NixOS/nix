@@ -397,7 +397,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
             rewriteOutput(outputRewrites);
             /* FIXME optimize and deduplicate with addToStore */
             std::string oldHashPart{scratchPath->hashPart()};
-            auto got = [&] {
+            auto got = [&]() -> ContentAddress {
                 auto fim = outputHash.method.getFileIngestionMethod();
                 switch (fim) {
                 case file::IngestionMethod::Flat:
@@ -406,10 +406,17 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
                     auto fim = outputHash.method.getFileIngestionMethod();
                     dumpPath(
                         {makeFSSourceAccessor(actualPath), CanonPath::root}, caSink, (file::SerialisationMethod) fim);
-                    return caSink.finish().hash;
+                    return {
+                        .method = ContentAddressMethodWithTypeAsNeeded::make(outputHash.method, std::nullopt),
+                        .hash = caSink.finish().hash,
+                    };
                 }
                 case file::IngestionMethod::Git: {
-                    return git::dumpHash(outputHash.hashAlgo, {makeFSSourceAccessor(actualPath), CanonPath::root}).hash;
+                    auto root = git::dumpHash(outputHash.hashAlgo, {makeFSSourceAccessor(actualPath), CanonPath::root});
+                    return {
+                        .method = ContentAddressMethodWithTypeAsNeeded::make(outputHash.method, root.mode),
+                        .hash = root.hash,
+                    };
                 }
                 }
                 unreachable();
@@ -418,7 +425,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
             auto newInfo0 = ValidPathInfo::makeFromCA(
                 *store,
                 outputPathName(drv.name, outputName),
-                ContentAddressWithReferences::fromParts(outputHash.method, std::move(got), rewriteRefs()),
+                ContentAddressWithReferences::fromParts(got.method, got.hash, rewriteRefs()),
                 Hash::dummy);
             if (*scratchPath != newInfo0.path) {
                 // If the path has some self-references, we need to rewrite
@@ -490,7 +497,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
                     moveOutputToTempDir();
                     return newInfoFromCA(
                         DerivationOutput::CAFloating{
-                            .method = dof.ca.method,
+                            .method = dof.ca.method.withoutFileType(),
                             .hashAlgo = wanted.algo,
                         });
                 },

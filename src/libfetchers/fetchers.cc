@@ -436,7 +436,7 @@ StorePath Input::computeStorePath(Store & store) const
     return store.makeFixedOutputPath(
         getName(),
         FixedOutputInfo{
-            .method = file::IngestionMethod::NixArchive,
+            .method = file::SerialisationMethod::NixArchive,
             .hash = *narHash,
             .references = {},
         });

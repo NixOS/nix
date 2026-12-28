@@ -259,8 +259,8 @@ struct StaticEvalSymbols
     Symbol with, outPath, drvPath, type, meta, name, value, system, overrides, outputs, outputName, ignoreNulls, file,
         line, column, functor, toString, right, wrong, structuredAttrs, json, allowedReferences, allowedRequisites,
         disallowedReferences, disallowedRequisites, maxSize, maxClosureSize, builder, args, contentAddressed, impure,
-        outputHash, outputHashAlgo, outputHashMode, recurseForDerivations, description, self, epsilon, startSet,
-        operator_, key, path, prefix, outputSpecified, requiredSystemFeatures;
+        outputHash, outputHashAlgo, outputHashMode, outputHashFileType, recurseForDerivations, description, self,
+        epsilon, startSet, operator_, key, path, prefix, outputSpecified, requiredSystemFeatures;
 
     Expr::AstSymbols exprSymbols;
 
@@ -303,6 +303,7 @@ struct StaticEvalSymbols
             .outputHash = alloc.create("outputHash"),
             .outputHashAlgo = alloc.create("outputHashAlgo"),
             .outputHashMode = alloc.create("outputHashMode"),
+            .outputHashFileType = alloc.create("outputHashFileType"),
             .recurseForDerivations = alloc.create("recurseForDerivations"),
             .description = alloc.create("description"),
             .self = alloc.create("self"),

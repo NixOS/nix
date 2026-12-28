@@ -42,6 +42,8 @@ schemas = [
     'files' : [
       'text.json',
       'nar.json',
+      'git-directory.json',
+      'git-executable.json',
     ],
   },
   {
@@ -117,6 +119,7 @@ schemas += [
     'files' : [
       'output-caFixedFlat.json',
       'output-caFixedNAR.json',
+      'output-caFixedGit.json',
       'output-caFixedText.json',
       'output-caFloating.json',
       'output-deferred.json',
@@ -138,6 +141,7 @@ schemas += [
     'files' : [
       'output-caFixedFlat.json',
       'output-caFixedNAR.json',
+      'output-caFixedGit.json',
       'output-caFixedText.json',
     ],
   },

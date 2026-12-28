@@ -71,7 +71,7 @@ struct CmdAddToStore : MixDryRun, StoreCommand
 
                 return storePath.value();
             } else if (dryRun) {
-                return store->computeStorePath(*namePart, sourcePath, caMethod, hashAlgo, {}).first;
+                return store->computeStorePath(*namePart, sourcePath, caMethod, hashAlgo, {}).storePath;
             } else {
                 return store->addToStoreSlow(*namePart, sourcePath, caMethod, hashAlgo, {}).path;
             }

@@ -567,7 +567,7 @@ fetch(EvalState & state, Value * const * args, Value & v, const std::string & wh
         auto expectedPath = state.store->makeFixedOutputPath(
             name,
             FixedOutputInfo{
-                .method = unpack ? file::IngestionMethod::NixArchive : file::IngestionMethod::Flat,
+                .method = unpack ? file::SerialisationMethod::NixArchive : file::SerialisationMethod::Flat,
                 .hash = *expectedHash,
                 .references = {}});
 

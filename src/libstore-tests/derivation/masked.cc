@@ -103,7 +103,7 @@ protected:
                     "out",
                     Output::CAFixed{
                         .ca{
-                            .method = ContentAddressMethod::Raw::NixArchive,
+                            .method = ContentAddressMethodWithTypeAsNeeded::NixArchive,
                             .hash = Hash::parseAnyPrefixed("sha256-iUUXyRY8iW7DGirb0zwGgf1fRbLA7wimTJKgP7l/OQ8="),
                         },
                     },

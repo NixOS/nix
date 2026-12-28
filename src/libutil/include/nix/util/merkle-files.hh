@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 #include "nix/util/filename.hh"
 #include "nix/util/hash.hh"
@@ -37,6 +38,25 @@ inline std::optional<Mode> decodeMode(RawMode m)
         return std::nullopt;
     }
 }
+
+/**
+ * Parse a `Mode` by name. Choice of:
+ *
+ *  - `directory`: `Mode::Directory`
+ *  - `regular`: `Mode::Regular`
+ *  - `executable`: `Mode::Executable`
+ *  - `symlink`: `Mode::Symlink`
+ *
+ * Opposite of `renderMode`.
+ */
+Mode parseMode(std::string_view name);
+
+/**
+ * Render a `Mode` by name.
+ *
+ * Opposite of `parseMode`.
+ */
+std::string_view renderMode(Mode mode);
 
 /**
  * An entry in a content-addressed/merkle file system directory.

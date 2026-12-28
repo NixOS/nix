@@ -97,17 +97,70 @@ HashResult hashPath(const SourcePath & path, SerialisationMethod method, HashAlg
     return sink.finish();
 }
 
-std::pair<Hash, std::optional<uint64_t>>
-hashPath(const SourcePath & path, IngestionMethod method, HashAlgorithm ht, PathFilter & filter)
+IngestionMethod IngestionMethodWithTypeAsNeeded::withoutFileType() const
+{
+    return std::visit(
+        overloaded{
+            [](SerialisationMethod method) { return static_cast<IngestionMethod>(method); },
+            [](const TypedMerkleMethod & typed) {
+                switch (typed.method) {
+                case MerkleMethod::Git:
+                    return IngestionMethod::Git;
+                }
+                unreachable();
+            },
+        },
+        raw);
+}
+
+std::optional<merkle::Mode> IngestionMethodWithTypeAsNeeded::getFileType() const
+{
+    if (auto * typed = std::get_if<TypedMerkleMethod>(&raw))
+        return typed->fileType;
+    return std::nullopt;
+}
+
+static merkle::Mode getFileType(const SourcePath & path)
+{
+    auto st = path.lstat();
+
+    switch (st.type) {
+    case SourceAccessor::tRegular:
+        return st.isExecutable ? merkle::Mode::Executable : merkle::Mode::Regular;
+    case SourceAccessor::tDirectory:
+        return merkle::Mode::Directory;
+    case SourceAccessor::tSymlink:
+        return merkle::Mode::Symlink;
+    case SourceAccessor::tChar:
+    case SourceAccessor::tBlock:
+    case SourceAccessor::tSocket:
+    case SourceAccessor::tFifo:
+    case SourceAccessor::tUnknown:
+    default:
+        throw Error("file '%1%' has an unsupported type of %2%", path, st.typeString());
+    }
+}
+
+IngestionResult hashPath(const SourcePath & path, IngestionMethod method, HashAlgorithm ht, PathFilter & filter)
 {
     switch (method) {
     case IngestionMethod::Flat:
     case IngestionMethod::NixArchive: {
-        auto res = hashPath(path, (SerialisationMethod) method, ht, filter);
-        return {res.hash, res.numBytesDigested};
+        auto res = hashPath(path, static_cast<SerialisationMethod>(method), ht, filter);
+        return {
+            .fileType = getFileType(path),
+            .hash = res.hash,
+            .numBytesDigested = res.numBytesDigested,
+        };
     }
-    case IngestionMethod::Git:
-        return {git::dumpHash(ht, path, filter).hash, std::nullopt};
+    case IngestionMethod::Git: {
+        auto root = git::dumpHash(ht, path, filter);
+        return {
+            .fileType = root.mode,
+            .hash = root.hash,
+            .numBytesDigested = std::nullopt,
+        };
+    }
     }
     assert(false);
 }

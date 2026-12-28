@@ -29,6 +29,7 @@ try () {
 try2 () {
     local hashPath="$1"
     local expected="$2"
+    local fileType="$3"
 
     local path
     path=$(nix store add --mode git --hash-algo "$hashAlgo" "$repo/$hashPath")
@@ -46,9 +47,11 @@ try2 () {
 
     nix path-info --json --json-format 2 "$path" | jq -e \
         --arg hashSRI "$hashSRI" \
+        --arg fileType "$fileType" \
         '.info.[].ca == {
             method: "git",
-            hash: $hashSRI
+            hash: $hashSRI,
+            fileType: $fileType
         }'
 }
 
@@ -68,6 +71,13 @@ test1 () {
 test2 () {
     rm -rf "$repo/dummy1"
     echo Hello World! > "$repo/dummy1"
+}
+
+# Same contents as `test2`, and so same Git blob, but executable
+test2x () {
+    rm -rf "$repo/dummy1x"
+    echo Hello World! > "$repo/dummy1x"
+    chmod +x "$repo/dummy1x"
 }
 
 test3 () {

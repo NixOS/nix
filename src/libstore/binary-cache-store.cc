@@ -519,7 +519,8 @@ StorePath BinaryCacheStore::addToStoreFromDump(
                        *this,
                        name,
                        ContentAddressWithReferences::fromParts(
-                           hashMethod,
+                           /* No file type, since we ruled out Git above. */
+                           ContentAddressMethodWithTypeAsNeeded::make(hashMethod, std::nullopt),
                            caHash ? *caHash : nar.hash,
                            {
                                .others = references,
@@ -625,7 +626,7 @@ StorePath BinaryCacheStore::addToStore(
        non-recursive+sha256 so we can just use the default
        implementation of this method in terms of addToStoreFromDump. */
 
-    auto h = hashPath(path, method.getFileIngestionMethod(), hashAlgo, filter).first;
+    auto ingested = hashPath(path, method.getFileIngestionMethod(), hashAlgo, filter);
 
     auto source = sinkToSource([&](Sink & sink) { path.dumpPath(sink, filter); });
     return addToStoreCommon(
@@ -637,8 +638,8 @@ StorePath BinaryCacheStore::addToStore(
                        *this,
                        name,
                        ContentAddressWithReferences::fromParts(
-                           method,
-                           h,
+                           ContentAddressMethodWithTypeAsNeeded::forFile(method, ingested.fileType),
+                           ingested.hash,
                            {
                                .others = references,
                                // caller is not capable of creating a self-reference, because this is content-addressed

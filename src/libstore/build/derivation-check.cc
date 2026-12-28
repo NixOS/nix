@@ -19,18 +19,18 @@ void checkCAOutput(
     std::visit(
         overloaded{
             [&](const DerivationOutput::CAFixed & dof) {
-                auto & wanted = dof.ca.hash;
+                auto & wanted = dof.ca;
 
                 /* Check wanted hash */
                 assert(info.ca);
-                auto & got = info.ca->hash;
+                auto & got = *info.ca;
                 if (wanted != got) {
                     throw BuildError(
                         BuildResult::Failure::HashMismatch,
                         "hash mismatch in fixed-output derivation '%s':\n  specified: %s\n     got:    %s",
                         store.printStorePath(drvPath),
-                        wanted.to_string(HashFormat::SRI, true),
-                        got.to_string(HashFormat::SRI, true));
+                        wanted.renderHash(HashFormat::SRI),
+                        got.renderHash(HashFormat::SRI));
                 }
                 if (!info.references.empty()) {
                     auto numViolations = info.references.size();
@@ -51,14 +51,14 @@ void checkCAOutput(
                         outputName,
                         store.printStorePath(info.path));
                 }
-                if (info.ca->method != dof.method) {
+                if (info.ca->method.withoutFileType() != dof.method) {
                     throw BuildError(
                         BuildResult::Failure::OutputRejected,
                         "content-addressing derivation '%s' output '%s' (at '%s') was hashed with method '%s', expected '%s'",
                         store.printStorePath(drvPath),
                         outputName,
                         store.printStorePath(info.path),
-                        info.ca->method.render(),
+                        info.ca->method.withoutFileType().render(),
                         dof.method.render());
                 }
                 if (info.ca->hash.algo != dof.hashAlgo) {

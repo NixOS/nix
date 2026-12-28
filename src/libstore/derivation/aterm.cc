@@ -480,17 +480,29 @@ struct ATermSerializer<Derivation<Inputs, Out>>
 };
 
 /**
- * The method and algorithm the three content-addressing alternatives
- * all begin by parsing out of the `hashAlgo` field.
+ * The method the three content-addressing alternatives all begin by
+ * parsing out of the `hashAlgo` field, leaving the rest of it.
  */
-static std::pair<ContentAddressMethod, HashAlgorithm>
-parseCaMethodAlgo(std::string_view hashAlgoStr, const ExperimentalFeatureSettings & xpSettings)
+static ContentAddressMethod
+parseCaMethod(std::string_view & hashAlgoStr, const ExperimentalFeatureSettings & xpSettings)
 {
     if (hashAlgoStr.empty())
         throw FormatError("content-addressing derivation output must specify a hash algorithm");
     ContentAddressMethod method = ContentAddressMethod::parsePrefix(hashAlgoStr);
     if (method == ContentAddressMethod::Raw::Text)
         xpSettings.require(Xp::DynamicDerivations, "text-hashed derivation output");
+    return method;
+}
+
+/**
+ * The method and algorithm of the alternatives which do not have a
+ * fixed content address. The whole `hashAlgo` field is just that: there
+ * is no file type, as that is a result of the build.
+ */
+static std::pair<ContentAddressMethod, HashAlgorithm>
+parseCaMethodAlgo(std::string_view hashAlgoStr, const ExperimentalFeatureSettings & xpSettings)
+{
+    auto method = parseCaMethod(hashAlgoStr, xpSettings);
     return {std::move(method), parseHashAlgo(hashAlgoStr)};
 }
 
@@ -554,7 +566,10 @@ Output::CAFixed ATermSerializer<Output::CAFixed>::parse(
 
     auto [pathS, hashAlgoStr, hashS] = raw;
 
-    auto [method, hashAlgo] = parseCaMethodAlgo(hashAlgoStr, xpSettings);
+    auto method = parseCaMethod(hashAlgoStr, xpSettings);
+    auto typedMethod = ContentAddressMethodWithTypeAsNeeded::make(
+        method, method == ContentAddressMethod::Raw::Git ? parseFileTypePrefix(hashAlgoStr) : std::nullopt);
+    auto hashAlgo = parseHashAlgo(hashAlgoStr);
     if (hashS.empty())
         throw FormatError("fixed-output derivation output must specify a hash");
     if (hashS == "impure"sv)
@@ -563,7 +578,7 @@ Output::CAFixed ATermSerializer<Output::CAFixed>::parse(
     Output::CAFixed dof{
         .ca =
             ContentAddress{
-                .method = std::move(method),
+                .method = std::move(typedMethod),
                 .hash = Hash::parseNonSRIUnprefixed(hashS, hashAlgo),
             },
     };

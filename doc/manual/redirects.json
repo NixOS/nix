@@ -139,6 +139,7 @@
         "adv-attr-impureEnvVars": "language/advanced-attributes.html#adv-attr-impureEnvVars",
         "adv-attr-outputHash": "language/advanced-attributes.html#adv-attr-outputHash",
         "adv-attr-outputHashAlgo": "language/advanced-attributes.html#adv-attr-outputHashAlgo",
+        "adv-attr-outputHashFileType": "language/advanced-attributes.html#adv-attr-outputHashFileType",
         "adv-attr-outputHashMode": "language/advanced-attributes.html#adv-attr-outputHashMode",
         "adv-attr-passAsFile": "language/advanced-attributes.html#adv-attr-passAsFile",
         "adv-attr-preferLocalBuild": "language/advanced-attributes.html#adv-attr-preferLocalBuild",
