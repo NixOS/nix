@@ -27,7 +27,8 @@ void checkCAOutput(
  * any of them, so they are needed to resolve those names. They may
  * not be valid yet (`registerOutputs` checks before registering
  * them), hence they need to contain all information required to
- * compute closure sizes.
+ * compute closure sizes. With `builder-rpc-v0`, they are instead the
+ * outputs submitted so far, already registered.
  *
  * @param outputName The name of the output being checked.
  *

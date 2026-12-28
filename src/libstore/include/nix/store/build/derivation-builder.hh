@@ -141,6 +141,12 @@ struct DerivationBuilderCallbacks
     virtual void closeLogFile() = 0;
 
     /**
+     * The builder submitted an output mid-build (`builder-rpc-v0`).
+     * May be called from a daemon connection thread.
+     */
+    virtual void outputSubmitted(const OutputName & outputName, const StorePath & path) {}
+
+    /**
      * Process a recursive Nix daemon connection, using a builder
      * that enforces the restrictions of the given context.
      */
@@ -222,17 +228,21 @@ public:
      * Check that the derivation outputs all exist and register them
      * as valid.
      *
-     * Not used with `builder-rpc-v0`; see `checkSubmittedOutputs`.
+     * Not used with `builder-rpc-v0`; see `checkSubmittedOutput`.
      */
     virtual SingleDrvOutputs registerOutputs(LocalStore & store) = 0;
 
     /**
-     * Check that the derivation outputs submitted by recursive-nix
-     * exist and attach them to the derivation.
+     * Check, sign, and register one output the builder submitted over
+     * recursive-nix, remembering it so later submissions are checked
+     * against it.
      *
-     * Only used with `builder-rpc-v0`.
+     * Only used with `builder-rpc-v0`. The builder cannot call this
+     * itself, as it has no store. Instead, the `outputSubmitted`
+     * callback should be defined to call this.
      */
-    virtual SingleDrvOutputs checkSubmittedOutputs(LocalStore & store) = 0;
+    virtual Realisation
+    checkSubmittedOutput(LocalStore & store, const OutputName & outputName, const StorePath & path) = 0;
 
     /**
      * Delete the temporary directory, if we have one.

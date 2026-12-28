@@ -1207,6 +1207,10 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
 
     DerivationBuilderUnique builder;
 
+    /* The outputs a `builder-rpc-v0` builder has submitted, shared with
+       its callbacks. */
+    auto submitted = std::make_shared<Sync<OutputPathMap>>();
+
     // Will continue here while waiting for a build user below
     while (true) {
 
@@ -1244,11 +1248,32 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
                 fun<void()> openLogFileFn;
                 fun<void()> closeLogFileFn;
 
+                /**
+                 * The builder and the store it builds in, for checking
+                 * the outputs it submits (`builder-rpc-v0`). The builder
+                 * is set once it exists, before it starts.
+                 */
+                DerivationBuilder * builder = nullptr;
+                LocalStore & localStore;
+
+                /**
+                 * The outputs the builder has submitted so far, each
+                 * already checked and registered. Filled from daemon
+                 * connection threads.
+                 */
+                std::shared_ptr<Sync<OutputPathMap>> submitted;
+
                 DerivationBuildingGoalCallbacks(
-                    GoalContext & goal, fun<void()> openLogFileFn, fun<void()> closeLogFileFn)
+                    GoalContext & goal,
+                    fun<void()> openLogFileFn,
+                    fun<void()> closeLogFileFn,
+                    LocalStore & localStore,
+                    std::shared_ptr<Sync<OutputPathMap>> submitted)
                     : goal{goal}
                     , openLogFileFn{std::move(openLogFileFn)}
                     , closeLogFileFn{std::move(closeLogFileFn)}
+                    , localStore{localStore}
+                    , submitted{std::move(submitted)}
                 {
                 }
 
@@ -1262,6 +1287,12 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
                 void closeLogFile() override
                 {
                     closeLogFileFn();
+                }
+
+                void outputSubmitted(const OutputName & outputName, const StorePath & path) override
+                {
+                    builder->checkSubmittedOutput(localStore, outputName, path);
+                    submitted->lock()->insert_or_assign(outputName, path);
                 }
 
                 void processDaemonConnection(
@@ -1327,6 +1358,9 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
                 .desugaredEnv = std::move(desugaredEnv),
             };
 
+            auto callbacks = std::make_shared<DerivationBuildingGoalCallbacks>(
+                goal, openLogFile, closeLogFile, localBuildCap.localStore, submitted);
+
             /* If we have to wait and retry (see below), then `builder` will
                already be created, so we don't need to create it again. */
             builder = localBuildCap.externalBuilder
@@ -1337,14 +1371,15 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
 #else
                           makeExternalDerivationBuilder(
                               makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                              std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
+                              callbacks,
                               std::move(params),
                               *localBuildCap.externalBuilder)
 #endif
                           : makeDerivationBuilder(
                                 makeBuildingStoreFromLocalStore(localBuildCap.localStore),
-                                std::make_shared<DerivationBuildingGoalCallbacks>(goal, openLogFile, closeLogFile),
+                                callbacks,
                                 std::move(params));
+            callbacks->builder = builder.get();
         }
 
         auto builderOutFd = builder->startBuild();
@@ -1412,12 +1447,25 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
 
     SingleDrvOutputs builtOutputs;
     try {
-        /* Compute the FS closure of the outputs and register them as
-           being valid. With builder-rpc-v0 the builder already submitted
-           the outputs, so check those instead. */
-        builtOutputs = drvOptions.getRequiredSystemFeatures(*drv).count(std::string{drvFeatureBuilderRpcV0})
-                           ? builder->checkSubmittedOutputs(localBuildCap.localStore)
-                           : builder->registerOutputs(localBuildCap.localStore);
+        if (drvOptions.getRequiredSystemFeatures(*drv).count(std::string{drvFeatureBuilderRpcV0})) {
+            /* The builder checked and registered each submission as it
+               arrived, so all that is left is making sure every output
+               was submitted. */
+            auto submittedOutputs = *submitted->readLock();
+            for (auto & [outputName, output] : drv->outputs) {
+                auto * outputPath = get(submittedOutputs, outputName);
+                if (!outputPath)
+                    throw BuildError(
+                        BuildResult::Failure::OutputRejected,
+                        "builder for '%s' failed to submit output path for '%s'",
+                        worker.store.printStorePath(drvPath),
+                        outputName);
+                builtOutputs.emplace(outputName, build_trace::Value{.outPath = *outputPath});
+            }
+        } else
+            /* Compute the FS closure of the outputs and register them as
+               being valid. */
+            builtOutputs = builder->registerOutputs(localBuildCap.localStore);
         builder->cleanupBuild(true);
     } catch (BuilderFailureError & e) {
         builder.reset();
