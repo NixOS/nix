@@ -63,12 +63,8 @@ void GoalScheduling::finish(std::exception_ptr ex)
        substitute, will try building" - that's expected behavior, not an
        error. Top-level goals are not logged either: their failure is
        reported by whoever ran the worker. */
-    if (const auto * failure = this->failure(); failure && failure->status != BuildResult::Failure::NoSubstituters) {
-        if (!handle().preserveFailure && !worker.topGoals.count(handle().shared_from_this()))
-            logError(failure->info());
-        else
-            logErrorInfo(lvlDebug, failure->info());
-    }
+    if (const auto * failure = this->failure(); failure && failure->status != BuildResult::Failure::NoSubstituters)
+        reportFailure(*failure);
 
     for (auto && waiter : std::exchange(waiters, {}))
         /* Would be nicer to return pass a borrowed BuildResult (or nullopt if cancelled) to the handlers. */
@@ -86,8 +82,48 @@ void GoalScheduling::finish(std::exception_ptr ex)
             f();
     });
 
+    /* Nothing need keep us running any more. What did holds on to us,
+       so let go of it later, rather than maybe being destroyed here. */
+    if (auto kept = worker.keptRunning.extract(&handle()))
+        asio::post(worker.ex, [stops = std::move(kept.mapped())] {});
+
     /* Clean up the weak pointer. */
     worker.removeGoal(handle().shared_from_this());
+}
+
+bool GoalScheduling::failureIsOurs()
+{
+    return !handle().preserveFailure && !worker.topGoals.count(handle().shared_from_this());
+}
+
+void GoalScheduling::reportFailure(const BuildResult::Failure & failure)
+{
+    if (failureIsOurs())
+        logError(failure.info());
+    else
+        logErrorInfo(lvlDebug, failure.info());
+}
+
+std::function<void()> GoalScheduling::enter(GoalPtr goalPtr)
+{
+    ++goalPtr->scheduling().numWaiters;
+
+    return [goalPtr, left = std::make_shared<bool>(false)]() {
+        auto & goal = goalPtr->scheduling();
+        if (std::exchange(*left, true))
+            return;
+        if (--goal.numWaiters == 0 && !goal.hasFinished() && !goal.error) {
+            /* Erase if from the scheduler entirely now, since it's no longer needed
+               by anything. */
+            goal.worker.removeGoal(goalPtr);
+            goal.cancelSignal.emit(asio::cancellation_type::terminal);
+        }
+    };
+}
+
+void GoalScheduling::keepRunning(std::function<void()> stop)
+{
+    worker.keptRunning[&handle()].push_back(std::move(stop));
 }
 
 asio::awaitable<void> GoalScheduling::join(GoalPtr goalPtr)
@@ -102,8 +138,6 @@ asio::awaitable<void> GoalScheduling::join(GoalPtr goalPtr)
     if (goal.error)
         rethrowExceptionCopy(goal.error);
 
-    ++goal.numWaiters;
-
     /* Stop waiting for the goal. The last waiter to leave while the goal is
        still running cancels it, as nothing needs it any more. Done from
        our cancellation handler too, right when cancellation is emitted
@@ -112,18 +146,7 @@ asio::awaitable<void> GoalScheduling::join(GoalPtr goalPtr)
        the semaphore handing it the build slot its failed sibling just
        released. Emitting here is safe, since cancelling an operation
        only schedules its completion; nothing resumes inline. */
-    auto left = std::make_shared<bool>(false);
-    auto leave = [goalPtr, left]() {
-        auto & goal = goalPtr->scheduling();
-        if (std::exchange(*left, true))
-            return;
-        if (--goal.numWaiters == 0 && !goal.hasFinished() && !goal.error) {
-            /* Erase if from the scheduler entirely now, since it's no longer needed
-               by anything. */
-            goal.worker.removeGoal(goalPtr);
-            goal.cancelSignal.emit(asio::cancellation_type::terminal);
-        }
-    };
+    auto leave = enter(goalPtr);
 
     Finally onExit(leave);
 

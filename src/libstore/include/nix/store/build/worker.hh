@@ -192,6 +192,14 @@ private:
     std::set<GoalPtr> topGoals;
 
     /**
+     * How to stop keeping running each goal that nothing waits for any
+     * more (see @ref GoalScheduling::keepRunning), by goal, until it
+     * finishes. Run when we are interrupted, so that those goals are
+     * cancelled too.
+     */
+    std::map<const GoalBase *, std::vector<std::function<void()>>> keptRunning;
+
+    /**
      * Maps used to prevent multiple instantiations of a goal for the
      * same derivation / path.
      */

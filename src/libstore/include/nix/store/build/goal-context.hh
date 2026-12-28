@@ -99,4 +99,39 @@ protected:
     }
 };
 
+/**
+ * What the top-level coroutine of a *multi-goal* may do: the same as any
+ * goal, and also complete the goals it is responsible for, one per key,
+ * each when it has that goal's result.
+ *
+ * A plain goal's coroutine produces its one result by returning, which
+ * wakes all its waiters at once. A multi-goal's coroutine instead hands
+ * out results as it goes, each to the waiters of one key only, and keeps
+ * running: it calls their continuations, rather than returning to them.
+ * Those waiters see an ordinary goal per key, which they cannot tell
+ * apart from a plain goal.
+ *
+ * Put another way, a goal is an event that happens at most once: it
+ * fires with its result, or never fires if it is cancelled. Awaiting
+ * goals is how a coroutine sequences such events, and returning is how
+ * it fires its own. A multi-goal's coroutine instead drives a whole
+ * family of at-most-once events, one per key, which fire at different
+ * times. That is not something a coroutine can express by returning, so
+ * it fires each one explicitly with `complete`.
+ */
+template<typename K, typename V>
+class MultiGoalContext : public virtual GoalContext
+{
+public:
+    /**
+     * Complete the goal for @p key with @p value, waking its waiters,
+     * and return to carry on. Only the first completion of a key counts:
+     * later ones are ignored. A key nobody has asked for (yet) is
+     * remembered, for the goal made for it later.
+     *
+     * Must be called on the worker's executor.
+     */
+    virtual void complete(const K & key, V value) = 0;
+};
+
 } // namespace nix

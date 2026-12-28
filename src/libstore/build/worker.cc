@@ -270,6 +270,11 @@ void Worker::run(const Goals & _topGoals)
     auto callback = createInterruptCallback([&]() {
         asio::post(ex, [&interrupted, this] {
             interrupted.emit(asio::cancellation_type::terminal);
+            /* Stop keeping running what nothing waits for, so that it is
+               cancelled too. */
+            for (auto & [_, stops] : std::exchange(keptRunning, {}))
+                for (auto & stop : stops)
+                    stop();
             /* No new builds are expected. */
             buildSemaphore.cancel();
             substitutionSemaphore.cancel();
