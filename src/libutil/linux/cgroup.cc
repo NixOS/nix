@@ -127,7 +127,11 @@ static CgroupStats destroyCgroup(const std::filesystem::path & cgroup, bool retu
                 try {
                     auto cmdline = readFile(fmt("/proc/%d/cmdline", pid));
                     using namespace std::string_literals;
-                    warn("killing stray builder process %d (%s)...", pid, trim(replaceStrings(cmdline, "\0"s, " ")));
+                    warn(
+                        "killing stray builder process %d in cgroup %s (%s)...",
+                        pid,
+                        cgroup.native(),
+                        trim(replaceStrings(cmdline, "\0"s, " ")));
                 } catch (SystemError &) {
                 }
             }
