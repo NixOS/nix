@@ -169,7 +169,7 @@ static ListNarResult<deep> listNarImpl(SourceAccessor & accessor, const CanonPat
             if constexpr (deep) {
                 dir.entries.emplace(name, listNarImpl<true>(accessor, path / name));
             } else {
-                dir.entries.emplace(name, fso::Opaque{});
+                dir.entries.emplace(name, file::Opaque{});
             }
         }
         return dir;
