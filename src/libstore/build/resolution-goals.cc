@@ -347,7 +347,7 @@ static asio::awaitable<BuildResult> buildOutput(
     if (resolved)
         worker.store.writeDerivation(unresolve(*resolution->drv));
 
-    auto g = worker.makeDerivationBuildingGoal(resolution->drvPath, resolution->drv, buildMode);
+    auto g = worker.makeDerivationBuildingGoal(resolution->drvPath, resolution->drv, buildMode, output);
 
     /* We will finish with it ourselves, as if we were the derivational
        goal. Except when building a derivation this one resolved to: then
@@ -362,11 +362,6 @@ static asio::awaitable<BuildResult> buildOutput(
     auto result = g->result ? *g->result : BuildResult{.inner = *g->getFailure()};
 
     if (auto * success = result.tryGetSuccess()) {
-        /* The builder gives us info for our output, but also for other
-           outputs. Filter down to just our output so as not to leak info
-           on unrelated things. */
-        std::erase_if(success->builtOutputs, [&](auto & o) { return o.first != output; });
-
         /* In checking mode, the builder will not register any outputs. So
            we take the one we checked, which is there, as it was. */
         if (!success->builtOutputs.contains(output)) {

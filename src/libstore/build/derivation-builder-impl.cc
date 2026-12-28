@@ -716,62 +716,84 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
     return builtOutputs;
 }
 
-SingleDrvOutputs DerivationBuilderImpl::checkSubmittedOutputs(LocalStore & localStore)
+Realisation DerivationBuilderImpl::checkSubmittedOutput(
+    LocalStore & localStore, const OutputName & outputName, const StorePath & path)
 {
     // Submitted outputs from the recursive nix daemon
-    // It's fine to lock here since all other threads with the reference have been shut down.
+    // The lock means that only one output submission can succeed at a time, but that should be fine.
     auto submittedOutputs(this->submittedOutputs.lock());
 
-    SingleDrvOutputs builtOutputs;
+    if (submittedOutputs->contains(outputName))
+        throw BuildError(
+            BuildResult::Failure::OutputRejected,
+            "Attempted to submit duplicate output '%s' (old '%s', new '%s')",
+            outputName,
+            store->printStorePath(*get(*submittedOutputs, outputName)),
+            store->printStorePath(path));
+
+    auto * outputSpec = get(drv.outputs, outputName);
+    if (!outputSpec)
+        throw BuildError(
+            BuildResult::Failure::OutputRejected,
+            "builder for '%s' submitted unknown output '%s' (Valid outputs are [%s])",
+            store->printStorePath(drvPath),
+            outputName,
+            concatMapStringsSep(", ", drv.outputs, [](auto & output) { return output.first; }));
+
+    // We should have already checked that the derivation is content-addressing in startBuild
+    // and that the outputs of a content-addressing derivation is content-addressed in checkOutputs.
+    // Add an assert here just in case, but it should never trigger.
+    assert(
+        std::get_if<DerivationOutput::CAFloating>(&outputSpec->raw)
+        || std::get_if<DerivationOutput::CAFixed>(&outputSpec->raw));
+
+    const derivation::OutputChecks<StorePath> noChecks;
+    const auto * outputChecks = std::visit(
+        overloaded{
+            [&](const derivation::OutputChecks<StorePath> & checks) { return &checks; },
+            [&](const std::map<std::string, derivation::OutputChecks<StorePath>, std::less<>> & checksPerOutput) {
+                return get(checksPerOutput, outputName);
+            },
+        },
+        drvOptions.outputChecks);
 
     std::map<std::string, ValidPathInfo> infos;
-
-    for (auto & [outputName, outputPath] : *submittedOutputs) {
-        infos.emplace(outputName, *localStore.queryPathInfo(outputPath));
-    }
-
+    infos.emplace(outputName, *localStore.queryPathInfo(path));
+    /* Earlier submissions are already registered, and are needed to
+       resolve reference specs that name those sibling outputs. */
+    for (auto & [siblingName, siblingPath] : *submittedOutputs)
+        infos.emplace(siblingName, *localStore.queryPathInfo(siblingPath));
     // checkOutputs only performs checks that make sense for both submitting and non-submitting derivations,
     // more verification steps needed afterward
-    checkOutputs(localStore, drvPath, drv, drvOptions.outputChecks, infos);
+    checkOutput(
+        localStore,
+        drvPath,
+        drv.name,
+        *outputSpec,
+        outputChecks ? *outputChecks : noChecks,
+        infos,
+        outputName,
+        infos.at(outputName));
 
-    for (auto & [outputName, output] : drv.outputs) {
-        // For some reason cannot be moved to checkOutputs, needs debugging
-        if (!submittedOutputs->contains(outputName)) {
-            throw BuildError(
-                BuildResult::Failure::OutputRejected,
-                "builder for '%s' failed to submit output path for '%s'",
-                store->printStorePath(drvPath),
-                outputName);
-        }
+    submittedOutputs->insert_or_assign(outputName, path);
 
-        // We should have already checked that the derivation is content-addressing in startBuild
-        // and that the outputs of a content-addressing derivation is content-addressed in checkOutputs.
-        // Add an assert here just in case, but it should never trigger.
-        assert(
-            std::get_if<DerivationOutput::CAFloating>(&output.raw)
-            || std::get_if<DerivationOutput::CAFixed>(&output.raw));
+    // No need to sign CA outputs, only the realisation matters
+    auto realisation = Realisation{
+        .id =
+            {
+                .drvPath = drvPath,
+                .outputName = outputName,
+            },
+        .value =
+            {
+                .outPath = path,
+            },
+    };
+    localStore.signRealisation(realisation);
+    localStore.registerDrvOutput(realisation, NoCheckSigs);
 
-        // No need to sign CA outputs, only the realisation matters
-        auto realisation = Realisation{
-            .id =
-                {
-                    .drvPath = drvPath,
-                    .outputName = outputName,
-                },
-            .value =
-                {
-                    .outPath = *get(*submittedOutputs, outputName),
-                },
-        };
-
-        localStore.signRealisation(realisation);
-        localStore.registerDrvOutput(realisation, NoCheckSigs);
-        builtOutputs.emplace(outputName, realisation.value);
-
-        // TODO: handle --check
-    }
-
-    return builtOutputs;
+    // TODO: handle --check
+    return realisation;
 }
 
 BuildingStore::~BuildingStore() = default;

@@ -10,8 +10,10 @@ suites += {
     'dep-built-drv.sh',
     'dep-built-drv-2.sh',
     'dep-built-drv-submitted.sh',
+    'early-release.sh',
     'submit-failure.sh',
     'submit-reference.sh',
+    'submit-sibling-reference.sh',
   ],
   'workdir' : meson.current_source_dir(),
 }

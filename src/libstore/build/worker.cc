@@ -169,13 +169,15 @@ Worker::makeDerivationResolutionGoal(const StorePath & drvPath, ref<const Deriva
     return slot;
 }
 
-std::shared_ptr<Goal<BuildResult>>
-Worker::makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode)
+std::shared_ptr<Goal<BuildResult>> Worker::makeDerivationBuildingGoal(
+    const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode, const OutputName & output)
 {
-    return initGoalIfNeeded(
-        derivationBuildingGoals[drvPath],
-        [this, drvPath](const GoalPtr & goal) { eraseIfSame(derivationBuildingGoals, drvPath, goal); },
-        [&](GoalImpl<BuildResult> & goal) {
+    /* As `initGoalIfNeeded`, but for the goal running the build, which is
+       not handed out itself: only its parts are. */
+    auto & weak = derivationBuildingGoals[drvPath];
+    auto goal = weak.lock();
+    if (!goal) {
+        goal = std::make_shared<DerivationBuildingGoal>(*this, [&](DerivationBuildingGoal & goal) {
             goal.name = fmt("building derivation '%s'", store.printStorePath(drvPath));
             goal.trace("created");
 
@@ -187,9 +189,17 @@ Worker::makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDer
             auto mcExpectedBuilds = std::make_unique<MaintainCount<uint64_t>>(expectedBuilds);
             updateProgress();
 
-            return buildBasicDerivation(goal, drvPath, std::move(drv), buildMode, std::move(mcExpectedBuilds));
+            return [](asio::awaitable<void> build) -> asio::awaitable<std::monostate> {
+                co_await std::move(build);
+                co_return std::monostate{};
+            }(buildBasicDerivation(goal, drvPath, std::move(drv), buildMode, std::move(mcExpectedBuilds)));
         });
+        goal->unregister = [this, drvPath](const GoalPtr & goal) { eraseIfSame(derivationBuildingGoals, drvPath, goal); };
+        weak = goal;
+    }
+    return goal->part(output, fmt("building output '%s' of '%s'", output, store.printStorePath(drvPath)));
 }
+
 
 std::shared_ptr<Goal<BuildResult>>
 Worker::makeStoreObjectSubstitutionGoal(const StorePath & path, RepairFlag repair, std::optional<ContentAddress> ca)
@@ -270,6 +280,11 @@ void Worker::run(const Goals & _topGoals)
     auto callback = createInterruptCallback([&]() {
         asio::post(ex, [&interrupted, this] {
             interrupted.emit(asio::cancellation_type::terminal);
+            /* Stop keeping running what nothing waits for, so that it is
+               cancelled too. */
+            for (auto & [_, stops] : std::exchange(keptRunning, {}))
+                for (auto & stop : stops)
+                    stop();
             /* No new builds are expected. */
             buildSemaphore.cancel();
             substitutionSemaphore.cancel();

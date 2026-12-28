@@ -12,6 +12,8 @@
 #include "nix/util/async.hh"
 
 #include <boost/asio/strand.hpp>
+
+#include <variant>
 #include <boost/asio/thread_pool.hpp>
 #include <boost/asio/experimental/channel.hpp>
 
@@ -118,6 +120,16 @@ public:
 struct WorkerSettings;
 struct Resolution;
 struct OutputResolution;
+template<typename K, typename V>
+class MultiGoalScheduling;
+template<typename T, typename Base>
+class GoalImpl;
+
+/**
+ * The goal running a build, which completes a goal per output of the
+ * derivation (see @ref buildBasicDerivation).
+ */
+using DerivationBuildingGoal = GoalImpl<std::monostate, MultiGoalScheduling<OutputName, BuildResult>>;
 
 #ifndef _WIN32 // TODO Enable building on Windows
 /* Forward definition. */
@@ -192,6 +204,14 @@ private:
     std::set<GoalPtr> topGoals;
 
     /**
+     * How to stop keeping running each goal that nothing waits for any
+     * more (see @ref GoalScheduling::keepRunning), by goal, until it
+     * finishes. Run when we are interrupted, so that those goals are
+     * cancelled too.
+     */
+    std::map<const GoalBase *, std::vector<std::function<void()>>> keptRunning;
+
+    /**
      * Maps used to prevent multiple instantiations of a goal for the
      * same derivation / path.
      */
@@ -208,7 +228,7 @@ private:
      * building it.
      */
     std::map<StorePath, std::shared_ptr<Goal<std::shared_ptr<const Resolution>>>> derivationResolutionGoals;
-    std::map<StorePath, std::weak_ptr<Goal<BuildResult>>> derivationBuildingGoals;
+    std::map<StorePath, std::weak_ptr<DerivationBuildingGoal>> derivationBuildingGoals;
     std::map<StorePath, std::weak_ptr<Goal<BuildResult>>> storeObjectSubstitutionGoals;
     std::map<DrvOutput, std::weak_ptr<Goal<std::optional<build_trace::Value>>>> buildTraceEntrySubstitutionGoals;
 
@@ -321,10 +341,12 @@ public:
     makeDerivationResolutionGoal(const StorePath & drvPath, ref<const Derivation> drv);
 
     /**
-     * @ref buildBasicDerivation "derivation building goal"
+     * @ref buildBasicDerivation "derivation building goal", for one of
+     * its outputs: the result of building the derivation, for that output.
+     * Goals for different outputs of the same derivation share one build.
      */
-    std::shared_ptr<Goal<BuildResult>>
-    makeDerivationBuildingGoal(const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode);
+    std::shared_ptr<Goal<BuildResult>> makeDerivationBuildingGoal(
+        const StorePath & drvPath, ref<const BasicDerivation> drv, BuildMode buildMode, const OutputName & output);
 
     /**
      * @ref substituteStoreObject "substitution goal"

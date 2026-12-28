@@ -6,7 +6,12 @@
 #include <boost/asio/bind_cancellation_slot.hpp>
 #include <boost/compat/move_only_function.hpp>
 
+#include "nix/util/logging.hh"
+#include "nix/util/util.hh"
+
+#include <functional>
 #include <list>
+#include <map>
 #include <vector>
 
 namespace nix {
@@ -36,11 +41,15 @@ namespace nix {
  *   releasing anything other goals may be waiting for (see @ref finish
  *   and @ref addFinalizer).
  */
-class GoalScheduling : public GoalContext
+class GoalScheduling : public virtual GoalContext
 {
     friend class Worker;
-    template<typename T>
+    template<typename T, typename Base>
     friend class GoalImpl;
+    template<typename V>
+    friend class PartGoal;
+    template<typename K, typename V>
+    friend class MultiGoalScheduling;
 
     /**
      * Cancellation signal connected to the cancellation slot of the top-level
@@ -91,10 +100,9 @@ class GoalScheduling : public GoalContext
      */
     std::optional<BuildResult::Failure> thrownFailure;
 
-    GoalScheduling(Worker & worker)
-        : GoalContext(worker)
-    {
-    }
+    /* `GoalContext`, a virtual base, is initialised by the most derived
+       class. */
+    GoalScheduling() = default;
 
     /**
      * The goal as handed out by the worker.
@@ -141,6 +149,23 @@ class GoalScheduling : public GoalContext
     asio::any_io_executor executor() const;
 
     /**
+     * Count as one more waiter of @p goal, which must be running.
+     *
+     * @return How to stop counting, which does something only the first
+     * time. The last waiter to stop while the goal is still running
+     * cancels it, as nothing needs it any more.
+     */
+    static std::function<void()> enter(GoalPtr goal);
+
+    /**
+     * Keep this goal running although @p stop's waiter no longer waits
+     * for it, until it finishes, or the worker is interrupted: then
+     * @p stop, which is how that waiter would have stopped waiting for it
+     * (see @ref enter), is run.
+     */
+    void keepRunning(std::function<void()> stop);
+
+    /**
      * Await for the goal to complete.
      */
     static asio::awaitable<void> join(GoalPtr goal);
@@ -165,6 +190,19 @@ class GoalScheduling : public GoalContext
      */
     void finish(std::exception_ptr ex);
 
+    /**
+     * Whether a failure of this goal is for it to report, rather than for
+     * whoever awaits it (see @ref GoalBase::preserveFailure), or whoever
+     * ran the worker (for a top-level goal).
+     */
+    bool failureIsOurs();
+
+    /**
+     * Report the failure this goal finished with: logged if it is ours
+     * (see @ref failureIsOurs), and only noted otherwise.
+     */
+    virtual void reportFailure(const BuildResult::Failure & failure);
+
 public:
     ~GoalScheduling() override;
 
@@ -186,11 +224,235 @@ public:
 };
 
 /**
+ * A goal for one key of a multi-goal (see @ref MultiGoalScheduling): a goal
+ * like any other to whoever awaits it, but with no coroutine of its own.
+ * Its result is handed to it by the coroutine of the multi-goal it is a
+ * part of, as that coroutine goes (@ref MultiGoalContext::complete).
+ *
+ * It needs that coroutine running, so it waits for its multi-goal like
+ * any other waiter would, spawning it, and being one of those whose
+ * leaving cancels it. Once completed, it hands its place among them to
+ * the worker, which keeps it until interrupted: the multi-goal has handed
+ * out part of its work, and should see the rest through, rather than
+ * being cancelled half done (and so having to start over, and maybe hand
+ * out something different, when asked again).
+ *
+ * If the multi-goal finishes without completing it, it finishes as the
+ * multi-goal did: with its failure, or its error.
+ */
+template<typename V>
+class PartGoal final : public Goal<V>, public GoalScheduling
+{
+    /**
+     * The multi-goal, whose coroutine completes us, and its scheduling.
+     */
+    GoalPtr multiGoal;
+    GoalScheduling & multi;
+
+    /**
+     * Whether one of the parts of our multi-goal has reported a failure
+     * already. They all fail alike, so only the first reports it.
+     */
+    bool & failureReported;
+
+    /**
+     * Stop waiting for the multi-goal; see @ref enter.
+     */
+    std::function<void()> leaveMultiGoal;
+
+    GoalScheduling & scheduling() override
+    {
+        return *this;
+    }
+
+    GoalBase & handle() override
+    {
+        return *this;
+    }
+
+    bool hasResult() const override
+    {
+        return this->result.has_value();
+    }
+
+    const BuildResult::Failure * getResultFailure() const override
+    {
+        return this->result ? goalFailure(*this->result) : nullptr;
+    }
+
+    void spawn() override
+    {
+        /* Completed before anything waited for us. */
+        if (hasFinished())
+            return;
+
+        multi.maybeSpawnLazily();
+
+        /* Finished already, without completing us. */
+        if (multi.hasFinished() || multi.error) {
+            asio::post(executor(), [self = std::static_pointer_cast<PartGoal>(this->shared_from_this())] {
+                self->multiGoalFinished();
+            });
+            return;
+        }
+
+        leaveMultiGoal = enter(multiGoal);
+
+        /* Learn when the multi-goal finishes, in case it does so without
+           completing us. */
+        multi.waiters.push_back([weak = std::weak_ptr(std::static_pointer_cast<PartGoal>(this->shared_from_this()))](
+                                    boost::system::error_code) {
+            if (auto self = weak.lock())
+                self->multiGoalFinished();
+        });
+
+        /* We have no coroutine for our cancellation signal to cancel:
+           being cancelled is leaving the multi-goal. */
+        cancelSignal.slot().assign([this](asio::cancellation_type) {
+            if (hasFinished() || error)
+                return;
+            leaveMultiGoal();
+            finish(std::make_exception_ptr(boost::system::system_error(asio::error::operation_aborted)));
+        });
+    }
+
+    void multiGoalFinished()
+    {
+        if (hasFinished() || error)
+            return;
+        if (multi.error)
+            return finish(multi.error);
+        if (auto * failure = multi.failure())
+            thrownFailure = *failure;
+        else
+            thrownFailure = BuildError(
+                BuildResult::Failure::MiscFailure, "%s finished without completing %s", multi.getName(), getName());
+        finish(nullptr);
+    }
+
+    void reportFailure(const BuildResult::Failure & failure) override
+    {
+        if (failureIsOurs() && !failureReported) {
+            failureReported = true;
+            logError(failure.info());
+        } else
+            logErrorInfo(lvlDebug, failure.info());
+    }
+
+public:
+    PartGoal(Worker & worker, GoalPtr multiGoal, GoalScheduling & multi, bool & failureReported, std::string name)
+        : GoalContext(worker)
+        , multiGoal(std::move(multiGoal))
+        , multi(multi)
+        , failureReported(failureReported)
+    {
+        this->name = std::move(name);
+    }
+
+    /**
+     * Finish with @p value, unless finished already.
+     */
+    void complete(V value)
+    {
+        if (hasFinished() || error)
+            return;
+        this->result = std::move(value);
+        /* Our waiters will be gone soon, but the multi-goal should go on
+           (see above). */
+        if (leaveMultiGoal)
+            multi.keepRunning(std::move(leaveMultiGoal));
+        finish(nullptr);
+    }
+
+    bool finished() const override
+    {
+        return hasFinished();
+    }
+
+    const BuildResult::Failure * getFailure() const override
+    {
+        return failure();
+    }
+};
+
+/**
+ * The scheduling of a multi-goal: a goal whose coroutine, rather than
+ * producing one result for all its waiters, completes a goal per key
+ * (a @ref PartGoal), each when it has that goal's result, and goes on.
+ *
+ * Its parts are what the worker hands out, and what are awaited: whoever
+ * awaits one cannot tell it from a plain goal. The multi-goal itself is
+ * only awaited by its parts, so its own result (if it has one at all)
+ * is just how it finished, for the parts it did not complete.
+ */
+template<typename K, typename V>
+class MultiGoalScheduling : public GoalScheduling, public MultiGoalContext<K, V>
+{
+    std::map<K, std::weak_ptr<PartGoal<V>>> parts;
+
+    /**
+     * Every key completed so far, with its value, for parts asked for
+     * only later.
+     */
+    std::map<K, V> completed;
+
+    /**
+     * @see PartGoal::failureReported
+     */
+    bool failureReported = false;
+
+protected:
+    MultiGoalScheduling() = default;
+
+    /**
+     * A failure of ours is one of each of our parts, which report it.
+     */
+    void reportFailure(const BuildResult::Failure &) override {}
+
+public:
+    /**
+     * The goal for @p key, named @p name if it is made now.
+     */
+    std::shared_ptr<Goal<V>> part(const K & key, std::string name)
+    {
+        if (auto * weak = get(parts, key))
+            if (auto part = weak->lock())
+                return part;
+        auto part = std::make_shared<PartGoal<V>>(
+            this->worker, handle().shared_from_this(), *this, failureReported, std::move(name));
+        if (auto * value = get(completed, key))
+            part->complete(*value);
+        parts.insert_or_assign(key, part);
+        return part;
+    }
+
+    void complete(const K & key, V value) override
+    {
+        auto [it, fresh] = completed.try_emplace(key, std::move(value));
+        if (!fresh) {
+            /* Too late for the goal, which has been completed already:
+               what was handed out cannot be taken back. A failure is still
+               worth knowing about, though, and no goal is left to report
+               it. */
+            if (auto * failure = goalFailure(value); failure && !std::exchange(failureReported, true))
+                logError(failure->info());
+            return;
+        }
+        if (auto * weak = get(parts, key))
+            if (auto part = weak->lock())
+                part->complete(it->second);
+    }
+};
+
+/**
  * A goal producing a @p T: what the worker hands out of it, and what the
  * scheduler and its top-level coroutine do with it, together.
+ *
+ * @tparam Base The scheduling of the goal: plain @ref GoalScheduling, or
+ * one that also completes other goals (@ref MultiGoalScheduling).
  */
-template<typename T>
-class GoalImpl final : public Goal<T>, public GoalScheduling
+template<typename T, typename Base = GoalScheduling>
+class GoalImpl final : public Goal<T>, public Base
 {
     /**
      * Top-level coroutine of this goal. Saved in the constructor and
@@ -221,7 +483,7 @@ class GoalImpl final : public Goal<T>, public GoalScheduling
     void spawn() override
     {
         asio::co_spawn(
-            executor(),
+            this->executor(),
             /* Taking the top-level coroutine and the goal as arguments, so
                that they live in this coroutine's frame. (The goal itself
                is kept alive by the completion handler.) */
@@ -237,7 +499,7 @@ class GoalImpl final : public Goal<T>, public GoalScheduling
                 }
             }(std::move(topCoroutine), *this),
             asio::bind_cancellation_slot(
-                cancelSignal.slot(),
+                this->cancelSignal.slot(),
                 [self = std::static_pointer_cast<GoalImpl>(this->shared_from_this())](
                     std::exception_ptr ex, std::optional<T> result) {
                     if (!ex)
@@ -256,19 +518,19 @@ public:
     template<typename F>
         requires std::is_invocable_r_v<asio::awaitable<T>, F, GoalImpl &>
     GoalImpl(Worker & worker, F && makeTopCoroutine)
-        : GoalScheduling(worker)
+        : GoalContext(worker)
         , topCoroutine(std::forward<F>(makeTopCoroutine)(*this))
     {
     }
 
     bool finished() const override
     {
-        return hasFinished();
+        return this->hasFinished();
     }
 
     const BuildResult::Failure * getFailure() const override
     {
-        return failure();
+        return this->failure();
     }
 };
 

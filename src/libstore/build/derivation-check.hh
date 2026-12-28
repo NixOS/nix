@@ -20,6 +20,31 @@ void checkCAOutput(
     const std::string & outputName);
 
 /**
+ * Check that an output meets its requirements.
+ *
+ * @param outputs The outputs of the derivation produced so far, by
+ * name, including the one being checked. Reference specs may name
+ * any of them, so they are needed to resolve those names. They may
+ * not be valid yet (`registerOutputs` checks before registering
+ * them), hence they need to contain all information required to
+ * compute closure sizes. With `builder-rpc-v0`, they are instead the
+ * outputs submitted so far, already registered.
+ *
+ * @param outputName The name of the output being checked.
+ *
+ * @param info The output being checked.
+ */
+void checkOutput(
+    Store & store,
+    const StorePath & drvPath,
+    std::string_view drvName,
+    const DerivationOutput & outputSpec,
+    const derivation::OutputChecks<StorePath> & checks,
+    const std::map<std::string, ValidPathInfo> & outputs,
+    const std::string & outputName,
+    const ValidPathInfo & info);
+
+/**
  * Check that outputs meets the requirements specified by the
  * 'outputChecks' attribute (or the legacy
  * '{allowed,disallowed}{References,Requisites}' attributes).

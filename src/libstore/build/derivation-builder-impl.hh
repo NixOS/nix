@@ -116,7 +116,8 @@ public:
      */
     Sync<OutputPathMap> submittedOutputs;
 
-    SingleDrvOutputs checkSubmittedOutputs(LocalStore & localStore) override;
+    Realisation
+    checkSubmittedOutput(LocalStore & localStore, const OutputName & outputName, const StorePath & path) override;
 };
 
 } // namespace nix
