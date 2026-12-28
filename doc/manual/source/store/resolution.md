@@ -102,7 +102,9 @@ With this motivation, let's now formalize a [small-step](https://en.wikipedia.or
 >
 > There are other options too, like saying the whole reduction rule system is parameterized on the build trace, essentially [currying](https://en.wikipedia.org/wiki/Currying) the ternary \\(\rightsquigarrow\\) into a function from build traces to the binary relation written above.
 
-#### Core build trace lookup rule
+#### Output path resolution {#rule-output-path}
+
+This is the core rule, looking up a build result in the [build trace].
 
 \\[
 \\begin{prooftree}
@@ -115,7 +117,9 @@ With this motivation, let's now formalize a [small-step](https://en.wikipedia.or
 \\end{prooftree}
 \\]
 
-#### Inductive rules
+The remaining rules are inductive: they resolve a part of a term.
+
+#### Input resolution {#rule-input}
 
 \\[
 \\begin{prooftree}
@@ -125,12 +129,16 @@ With this motivation, let's now formalize a [small-step](https://en.wikipedia.or
 \\end{prooftree}
 \\]
 
+#### Derivation path resolution {#rule-derivation-path}
+
 \\[
 \\begin{prooftree}
 \\AxiomC{$d \\rightsquigarrow d'$}
 \\UnaryInfC{$(\\mathrm{path}(d), o) \\rightsquigarrow (\\mathrm{path}(d'), o)$}
 \\end{prooftree}
 \\]
+
+#### Deriving path resolution {#rule-deriving-path}
 
 \\[
 \\begin{prooftree}
@@ -168,6 +176,50 @@ This is useful when the input refers to a floating content addressed output we h
 Complete resolution is a *functional* relation, i.e. values on the left are uniquely related with values on the right.
 It is not however, a *total* relation (in general, assuming arbitrary build traces).
 This is discussed in the next section.
+
+## Big-step resolution {#big-step}
+
+Complete resolution can also be given directly, in [big-step](https://en.wikipedia.org/wiki/Operational_semantics#Big-step_semantics) style, as a relation \\(\\Downarrow\\) from a term to the resolved term it completely resolves to:
+\\(a \\Downarrow b\\) exactly when \\(a \\rightsquigarrow^* b\\) and \\(b\\) is resolved.
+Each rule below combines the small-step rules above, and an implementation can follow these rules directly, with one step for each.
+
+### Store path {#big-step-store-path}
+
+A store path is already resolved.
+
+\\[
+\\begin{prooftree}
+\\AxiomC{$s \\in \\text{store-path}$}
+\\UnaryInfC{$s \\Downarrow s$}
+\\end{prooftree}
+\\]
+
+### Derivation {#big-step-derivation}
+
+A derivation resolves by resolving each of its inputs (see [input resolution](#rule-input)).
+
+\\[
+\\begin{prooftree}
+\\AxiomC{$\\forall i \\in \\mathrm{inputs}(d).\\ i \\Downarrow s_i$}
+\\UnaryInfC{$d \\Downarrow d[i \\mapsto s_i]_{i \\in \\mathrm{inputs}(d)}$}
+\\end{prooftree}
+\\]
+
+### Output {#big-step-output}
+
+An output of a derivation resolves by resolving the path to the derivation (see [deriving path resolution](#rule-deriving-path)), then the derivation itself (see [derivation path resolution](#rule-derivation-path)), and then looking the output up in the build trace (see [output path resolution](#rule-output-path)).
+
+\\[
+\\begin{prooftree}
+\\AxiomC{$p \\Downarrow s$}
+\\AxiomC{${}^*s \\Downarrow d'$}
+\\AxiomC{$\\mathrm{build\\text{-}trace}[\\mathrm{path}(d')][o] = t$}
+\\TrinaryInfC{$(p, o) \\Downarrow t$}
+\\end{prooftree}
+\\]
+
+When the build trace is missing the entry for \\((\\mathrm{path}(d'), o)\\), complete resolution is stuck.
+Building \\(d'\\) adds that entry, after which the rule applies.
 
 ## Termination
 

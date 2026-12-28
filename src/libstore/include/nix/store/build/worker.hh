@@ -116,9 +116,8 @@ public:
 
 /* Forward definition. */
 struct WorkerSettings;
-struct DerivationResolutionResult;
-struct BuildTraceResult;
-struct DerivedBuildTraceEntryResult;
+struct Resolution;
+struct OutputResolution;
 
 #ifndef _WIN32 // TODO Enable building on Windows
 /* Forward definition. */
@@ -199,12 +198,19 @@ private:
 
     DerivedPathMap<std::map<OutputsSpec, std::weak_ptr<Goal<BuildResult>>>> derivationTrampolineGoals;
 
-    std::map<StorePath, std::map<OutputName, std::weak_ptr<Goal<BuildResult>>>> derivationGoals;
-    std::map<StorePath, std::weak_ptr<Goal<DerivationResolutionResult>>> derivationResolutionGoals;
+    DerivedPathMap<std::weak_ptr<Goal<BuildResult>>> outputRealisationGoals;
+    DerivedPathMap<std::weak_ptr<Goal<OutputResolution>>> outputResolutionGoals;
+    /**
+     * Unlike the other goals, kept once they have finished, for as long as
+     * the worker lives: resolving a derivation may build some of its
+     * inputs (impure ones, or ones not in the build trace), so it should
+     * happen once, both for looking up the derivation's outputs and for
+     * building it.
+     */
+    std::map<StorePath, std::shared_ptr<Goal<std::shared_ptr<const Resolution>>>> derivationResolutionGoals;
     std::map<StorePath, std::weak_ptr<Goal<BuildResult>>> derivationBuildingGoals;
     std::map<StorePath, std::weak_ptr<Goal<BuildResult>>> storeObjectSubstitutionGoals;
-    std::map<DrvOutput, std::weak_ptr<Goal<BuildTraceResult>>> buildTraceEntrySubstitutionGoals;
-    DerivedPathMap<std::weak_ptr<Goal<DerivedBuildTraceEntryResult>>> derivedBuildTraceEntryGoals;
+    std::map<DrvOutput, std::weak_ptr<Goal<std::optional<build_trace::Value>>>> buildTraceEntrySubstitutionGoals;
 
     /**
      * Cache for pathContentsGood().
@@ -271,6 +277,13 @@ public:
      */
     bool tryBuildHook = true;
 
+    /**
+     * Derivations we were given in memory, rather than in a store (as
+     * for building a derivation sent by a remote client), by their path.
+     * Obtaining a derivation (see `getDerivation`) finds them here first.
+     */
+    std::map<StorePath, ref<const Derivation>> knownDerivations;
+
     Worker(Store & store, Store & evalStore);
     ~Worker();
 
@@ -286,26 +299,26 @@ private:
         boost::compat::move_only_function<void(const GoalPtr &)> unregister,
         F && makeTopCoroutine);
 
+public:
     std::shared_ptr<Goal<BuildResult>> makeDerivationTrampolineGoal(
         ref<const SingleDerivedPath> drvReq, const OutputsSpec & wantedOutputs, BuildMode buildMode);
 
-public:
-    std::shared_ptr<Goal<BuildResult>> makeDerivationTrampolineGoal(
-        const StorePath & drvPath, const OutputsSpec & wantedOutputs, const Derivation & drv, BuildMode buildMode);
+    /**
+     * @ref realiseOutput "output realisation goal"
+     */
+    std::shared_ptr<Goal<BuildResult>>
+    makeOutputRealisationGoal(const SingleDerivedPath::Built & id, BuildMode buildMode);
 
-    std::shared_ptr<Goal<BuildResult>> makeDerivationGoal(
-        const StorePath & drvPath,
-        ref<const Derivation> drv,
-        const OutputName & wantedOutput,
-        BuildMode buildMode,
-        bool storeDerivation,
-        std::map<StorePath, SingleDerivedPath::Built> inputOrigins = {});
+    /**
+     * @ref resolveOutput "output resolution goal"
+     */
+    std::shared_ptr<Goal<OutputResolution>> makeOutputResolutionGoal(const SingleDerivedPath::Built & id);
 
     /**
      * @ref resolveDerivation "derivation resolution goal"
      */
-    std::shared_ptr<Goal<DerivationResolutionResult>>
-    makeDerivationResolutionGoal(const StorePath & drvPath, ref<const Derivation> drv, BuildMode buildMode);
+    std::shared_ptr<Goal<std::shared_ptr<const Resolution>>>
+    makeDerivationResolutionGoal(const StorePath & drvPath, ref<const Derivation> drv);
 
     /**
      * @ref buildBasicDerivation "derivation building goal"
@@ -318,19 +331,16 @@ public:
      */
     std::shared_ptr<Goal<BuildResult>> makeStoreObjectSubstitutionGoal(
         const StorePath & storePath, RepairFlag repair = NoRepair, std::optional<ContentAddress> ca = std::nullopt);
-    std::shared_ptr<Goal<BuildTraceResult>> makeBuildTraceEntrySubstitutionGoal(const DrvOutput & id);
-
     /**
-     * @ref deriveBuildTraceEntry "derived build trace entry goal"
+     * @ref substituteBuildTraceEntry "build trace entry substitution goal"
      */
-    std::shared_ptr<Goal<DerivedBuildTraceEntryResult>>
-    makeDerivedBuildTraceEntryGoal(const SingleDerivedPath::Built & id, BuildMode buildMode);
+    std::shared_ptr<Goal<std::optional<build_trace::Value>>> makeBuildTraceEntrySubstitutionGoal(const DrvOutput & id);
 
     /**
      * Make a goal corresponding to the `DerivedPath`.
      *
-     * It will be a `DerivationGoal` for a `DerivedPath::Built` or
-     * a `StoreObjectSubstitutionGoal` for a `DerivedPath::Opaque`.
+     * It will be a `derivationTrampoline` for a `DerivedPath::Built` or
+     * a `substituteStoreObject` for a `DerivedPath::Opaque`.
      */
     std::shared_ptr<Goal<BuildResult>> makeGoal(const DerivedPath & req, BuildMode buildMode = bmNormal);
 

@@ -12,13 +12,22 @@ namespace derivation {
 /**
  * Determine whether this derivation should be resolved before building.
  *
- * Resolution is needed when:
- * - Input-addressed derivations are deferred (depend on CA derivations)
- * - Content-addressed derivations have input drvs and are either:
- *   - Floating (non-fixed), which must always be resolved
- *   - Fixed, which can optionally be resolved when ca-derivations is enabled
- * - Impure derivations always need resolution
- * - Any input derivations have outputs from dynamic derivations
+ * Only a derivation with input derivations, rather than only input
+ * sources, is resolved (otherwise there is nothing to resolve), and then
+ * when:
+ * - it is input-addressed and deferred (depends on a content-addressing
+ *   derivation)
+ * - it is content-addressing, and either:
+ *   - floating, which must always be resolved
+ *   - fixed, when `ca-derivations` is enabled, which is good for avoiding
+ *     unnecessary rebuilds
+ * - it is impure
+ * - any of its inputs are outputs of dynamic derivations
+ *
+ * In an ideal world, every derivation with input derivations would be
+ * resolved, without having to handle those other cases.
+ *
+ * @see DerivationResolutionGoal
  */
 bool shouldResolve(const Full & drv);
 
