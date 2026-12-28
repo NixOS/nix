@@ -81,11 +81,43 @@ HashResult hashPath(
     const SourcePath & path, SerialisationMethod method, HashAlgorithm ha, PathFilter & filter = defaultPathFilter);
 
 /**
+ * An enumeration of the merkle formats we can ingest file system
+ * objects with.
+ *
+ * Unlike with `SerialisationMethod`, there is no single serialisation of the
+ * whole file system object which is hashed. Instead there are multiple rounds
+ * of serialisation (of part of the DAG) and hashing, with previous hashes used
+ * in subsequent serialisations.
+ *
+ * See `file-system-object/content-address.md#merkle` in the manual for a
+ * user-facing description of this concept.
+ */
+enum struct MerkleMethod : uint8_t {
+    /**
+     * Git hashing.
+     *
+     * Part of `ExperimentalFeature::GitHashing`.
+     *
+     * See `file-system-object/content-address.md#git` in the manual.
+     */
+    Git,
+};
+
+/**
  * An enumeration of the ways we can ingest file system
  * objects, producing a hash or digest.
  *
+ * This is the sum of `SerialisationMethod` and
+ * `MerkleMethod`: it has exactly the cases of both.
+ *
  * See `file-system-object/content-address.md` in the manual for a
- * user-facing description of this concept.
+ * user-facing description of this concept. It is divided the same way:
+ *
+ *  - `file-system-object/content-address.md#serial` for
+ *    `SerialisationMethod`
+ *
+ *  - `file-system-object/content-address.md#merkle` for
+ *    `MerkleMethod`
  */
 enum struct IngestionMethod : uint8_t {
     /**
@@ -99,8 +131,8 @@ enum struct IngestionMethod : uint8_t {
     /**
      * Hash `SerialisationMethod::NixArchive` serialisation.
      *
-     * See `file-system-object/content-address.md#serial-flat` in the
-     * manual.
+     * See `file-system-object/content-address.md#serial-nix-archive` in
+     * the manual.
      */
     NixArchive,
 
@@ -109,8 +141,7 @@ enum struct IngestionMethod : uint8_t {
      *
      * Part of `ExperimentalFeature::GitHashing`.
      *
-     * See `file-system-object/content-address.md#serial-git` in the
-     * manual.
+     * See `file-system-object/content-address.md#git` in the manual.
      */
     Git,
 };

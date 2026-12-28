@@ -48,7 +48,7 @@ which is carefully designed to avoid the problems described above.
 
 The exact specification of the Nix Archive format is in [specified here](../../protocols/nix-archive/index.md).
 
-## Content addressing File System Objects beyond a single serialisation pass
+## Content addressing File System Objects beyond a single serialisation pass { #merkle }
 
 Serialising the entire tree and then hashing that binary string is not the only option for content addressing, however.
 Another technique is that of a [Merkle graph](https://en.wikipedia.org/wiki/Merkle_tree), where previously computed hashes are included in subsequent byte strings to be hashed.
