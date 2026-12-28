@@ -392,7 +392,7 @@ VERSIONED_CHARACTERIZATION_TEST(
                 store,
                 "foo",
                 FixedOutputInfo{
-                    .method = FileIngestionMethod::NixArchive,
+                    .method = file::IngestionMethod::NixArchive,
                     .hash = hashString(HashAlgorithm::SHA256, "(...)"),
                     .references =
                         {

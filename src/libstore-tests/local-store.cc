@@ -144,7 +144,7 @@ TEST_P(LocalStoreCanonicalisationTest, flatFitsInMemory)
     auto sp = store->addToStoreFromDump(
         source,
         "flat",
-        FileSerialisationMethod::Flat,
+        file::SerialisationMethod::Flat,
         /* For the purposes of this test, it doesn't really matter to vary the hashing method. */
         ContentAddressMethod::Raw::NixArchive,
         getHashAlgo(),
@@ -157,7 +157,7 @@ TEST_P(LocalStoreCanonicalisationTest, flatFitsInMemory)
     auto sp2 = store->addToStoreFromDump(
         narSource,
         "nar",
-        FileSerialisationMethod::NixArchive,
+        file::SerialisationMethod::NixArchive,
         /* For the purposes of this test, it doesn't really matter to vary the hashing method. */
         ContentAddressMethod::Raw::NixArchive,
         getHashAlgo(),
@@ -181,7 +181,7 @@ TEST_P(LocalStoreCanonicalisationTest, simpleNar)
     auto sp = store->addToStoreFromDump(
         *source,
         "nar-from-dump",
-        FileSerialisationMethod::NixArchive,
+        file::SerialisationMethod::NixArchive,
         /* For the purposes of this test, it doesn't really matter to vary the hashing method. */
         ContentAddressMethod::Raw::NixArchive,
         getHashAlgo(),
@@ -206,7 +206,7 @@ TEST_P(LocalStoreCanonicalisationTest, simpleNar)
     auto sp3 = store->addToStoreFromDump(
         narSource,
         "nar-from-dump-spilled",
-        FileSerialisationMethod::NixArchive,
+        file::SerialisationMethod::NixArchive,
         /* For the purposes of this test, it doesn't really matter to vary the hashing method. */
         ContentAddressMethod::Raw::NixArchive,
         getHashAlgo(),

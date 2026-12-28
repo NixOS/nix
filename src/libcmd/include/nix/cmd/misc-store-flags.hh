@@ -22,7 +22,7 @@ static inline Args::Flag hashAlgoOpt(std::optional<HashAlgorithm> * oha)
     return hashAlgoOpt("hash-algo", oha);
 }
 
-Args::Flag fileIngestionMethod(FileIngestionMethod * method);
+Args::Flag fileIngestionMethod(file::IngestionMethod * method);
 Args::Flag contentAddressMethod(ContentAddressMethod * method);
 
 } // namespace nix::flag

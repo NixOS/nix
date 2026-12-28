@@ -133,7 +133,7 @@ StorePath Store::writeDerivation(const Derivation & drv, RepairFlag repair)
     auto path2 = addToStoreFromDump(
         s,
         suffix,
-        FileSerialisationMethod::Flat,
+        file::SerialisationMethod::Flat,
         ContentAddressMethod::Raw::Text,
         HashAlgorithm::SHA256,
         references,

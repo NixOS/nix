@@ -6,15 +6,15 @@
 
 namespace nix {
 
-std::string_view makeFileIngestionPrefix(FileIngestionMethod m)
+std::string_view makeFileIngestionPrefix(file::IngestionMethod m)
 {
     switch (m) {
-    case FileIngestionMethod::Flat:
+    case file::IngestionMethod::Flat:
         // Not prefixed for back compat
         return "";
-    case FileIngestionMethod::NixArchive:
+    case file::IngestionMethod::NixArchive:
         return "r:";
-    case FileIngestionMethod::Git:
+    case file::IngestionMethod::Git:
         experimentalFeatureSettings.require(Xp::GitHashing);
         return "git:";
     default:
@@ -30,7 +30,7 @@ std::string_view ContentAddressMethod::render() const
     case ContentAddressMethod::Raw::Flat:
     case ContentAddressMethod::Raw::NixArchive:
     case ContentAddressMethod::Raw::Git:
-        return renderFileIngestionMethod(getFileIngestionMethod());
+        return file::renderIngestionMethod(getFileIngestionMethod());
     default:
         unreachable();
     }
@@ -39,20 +39,20 @@ std::string_view ContentAddressMethod::render() const
 /**
  * **Not surjective**
  *
- * This is not exposed because `FileIngestionMethod::Flat` maps to
+ * This is not exposed because `file::IngestionMethod::Flat` maps to
  * `ContentAddressMethod::Raw::Flat` and
  * `ContentAddressMethod::Raw::Text` alike. We can thus only safely use
  * this when the latter is ruled out (e.g. because it is already
  * handled).
  */
-static ContentAddressMethod fileIngestionMethodToContentAddressMethod(FileIngestionMethod m)
+static ContentAddressMethod fileIngestionMethodToContentAddressMethod(file::IngestionMethod m)
 {
     switch (m) {
-    case FileIngestionMethod::Flat:
+    case file::IngestionMethod::Flat:
         return ContentAddressMethod::Raw::Flat;
-    case FileIngestionMethod::NixArchive:
+    case file::IngestionMethod::NixArchive:
         return ContentAddressMethod::Raw::NixArchive;
-    case FileIngestionMethod::Git:
+    case file::IngestionMethod::Git:
         return ContentAddressMethod::Raw::Git;
     default:
         unreachable();
@@ -64,7 +64,7 @@ ContentAddressMethod ContentAddressMethod::parse(std::string_view m)
     if (m == "text")
         return ContentAddressMethod::Raw::Text;
     else
-        return fileIngestionMethodToContentAddressMethod(parseFileIngestionMethod(m));
+        return fileIngestionMethodToContentAddressMethod(file::parseIngestionMethod(m));
 }
 
 std::string_view ContentAddressMethod::renderPrefix() const
@@ -118,31 +118,31 @@ std::string ContentAddressMethod::renderWithAlgo(HashAlgorithm ha) const
     return renderPrefixModern(*this) + printHashAlgo(ha);
 }
 
-FileIngestionMethod ContentAddressMethod::getFileIngestionMethod() const
+file::IngestionMethod ContentAddressMethod::getFileIngestionMethod() const
 {
     switch (raw) {
     case ContentAddressMethod::Raw::Flat:
-        return FileIngestionMethod::Flat;
+        return file::IngestionMethod::Flat;
     case ContentAddressMethod::Raw::NixArchive:
-        return FileIngestionMethod::NixArchive;
+        return file::IngestionMethod::NixArchive;
     case ContentAddressMethod::Raw::Git:
-        return FileIngestionMethod::Git;
+        return file::IngestionMethod::Git;
     case ContentAddressMethod::Raw::Text:
-        return FileIngestionMethod::Flat;
+        return file::IngestionMethod::Flat;
     default:
         unreachable();
     }
 }
 
-FileSerialisationMethod ContentAddressMethod::getFileSerialisationMethod() const
+file::SerialisationMethod ContentAddressMethod::getFileSerialisationMethod() const
 {
     switch (raw) {
     case ContentAddressMethod::Raw::Flat:
     case ContentAddressMethod::Raw::Text:
-        return FileSerialisationMethod::Flat;
+        return file::SerialisationMethod::Flat;
     case ContentAddressMethod::Raw::NixArchive:
     case ContentAddressMethod::Raw::Git:
-        return FileSerialisationMethod::NixArchive;
+        return file::SerialisationMethod::NixArchive;
     default:
         unreachable();
     }

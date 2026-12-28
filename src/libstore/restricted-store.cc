@@ -105,7 +105,7 @@ public:
     StorePath addToStoreFromDump(
         Source & dump,
         std::string_view name,
-        FileSerialisationMethod dumpMethod,
+        file::SerialisationMethod dumpMethod,
         ContentAddressMethod hashMethod,
         HashAlgorithm hashAlgo,
         const StorePathSet & references,
@@ -120,7 +120,7 @@ public:
     ref<const ValidPathInfo> addToStoreScanning(
         Source & dump,
         std::string_view name,
-        FileSerialisationMethod dumpMethod,
+        file::SerialisationMethod dumpMethod,
         ContentAddressMethod hashMethod,
         HashAlgorithm hashAlgo) override;
 
@@ -254,7 +254,7 @@ void RestrictedStore::addToStore(
 StorePath RestrictedStore::addToStoreFromDump(
     Source & dump,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo,
     const StorePathSet & references,
@@ -294,7 +294,7 @@ void RestrictedStore::submitOutput(const SingleDerivedPath & path, const OutputN
 ref<const ValidPathInfo> RestrictedStore::addToStoreScanning(
     Source & dump,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo)
 {

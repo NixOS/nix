@@ -385,7 +385,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
                     BuildResult::Failure::OutputRejected,
                     "output path %1% without valid stats info",
                     PathFmt(actualPath));
-            if (outputHash.method.getFileIngestionMethod() == FileIngestionMethod::Flat) {
+            if (outputHash.method.getFileIngestionMethod() == file::IngestionMethod::Flat) {
                 /* The output path should be a regular file without execute permission. */
                 if (!S_ISREG(st->st_mode) || (st->st_mode & S_IXUSR) != 0)
                     throw BuildError(
@@ -400,15 +400,15 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
             auto got = [&] {
                 auto fim = outputHash.method.getFileIngestionMethod();
                 switch (fim) {
-                case FileIngestionMethod::Flat:
-                case FileIngestionMethod::NixArchive: {
+                case file::IngestionMethod::Flat:
+                case file::IngestionMethod::NixArchive: {
                     MaskedHashSink caSink{outputHash.hashAlgo, oldHashPart};
                     auto fim = outputHash.method.getFileIngestionMethod();
                     dumpPath(
-                        {makeFSSourceAccessor(actualPath), CanonPath::root}, caSink, (FileSerialisationMethod) fim);
+                        {makeFSSourceAccessor(actualPath), CanonPath::root}, caSink, (file::SerialisationMethod) fim);
                     return caSink.finish().hash;
                 }
-                case FileIngestionMethod::Git: {
+                case file::IngestionMethod::Git: {
                     return git::dumpHash(outputHash.hashAlgo, {makeFSSourceAccessor(actualPath), CanonPath::root}).hash;
                 }
                 }
@@ -432,7 +432,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
             {
                 HashResult narHashAndSize = hashPath(
                     {makeFSSourceAccessor(actualPath), CanonPath::root},
-                    FileSerialisationMethod::NixArchive,
+                    file::SerialisationMethod::NixArchive,
                     HashAlgorithm::SHA256);
                 newInfo0.narHash = narHashAndSize.hash;
                 newInfo0.narSize = narHashAndSize.numBytesDigested;
@@ -474,7 +474,7 @@ SingleDrvOutputs DerivationBuilderImpl::registerOutputs(LocalStore & localStore)
                     rewriteOutput(outputRewrites);
                     HashResult narHashAndSize = hashPath(
                         {makeFSSourceAccessor(actualPath), CanonPath::root},
-                        FileSerialisationMethod::NixArchive,
+                        file::SerialisationMethod::NixArchive,
                         HashAlgorithm::SHA256);
                     ValidPathInfo newInfo0{requiredFinalPath, {*store, narHashAndSize.hash}};
                     newInfo0.narSize = narHashAndSize.numBytesDigested;

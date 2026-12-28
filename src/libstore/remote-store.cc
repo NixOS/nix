@@ -387,17 +387,17 @@ ref<const ValidPathInfo> RemoteStore::addCAToStore(
         default: {
             auto fim = caMethod.getFileIngestionMethod();
             conn->to << WorkerProto::Op::AddToStore << name
-                     << ((hashAlgo == HashAlgorithm::SHA256 && fim == FileIngestionMethod::NixArchive)
+                     << ((hashAlgo == HashAlgorithm::SHA256 && fim == file::IngestionMethod::NixArchive)
                              ? 0
                              : 1) /* backwards compatibility hack */
-                     << (fim == FileIngestionMethod::NixArchive ? 1 : 0) << printHashAlgo(hashAlgo);
+                     << (fim == file::IngestionMethod::NixArchive ? 1 : 0) << printHashAlgo(hashAlgo);
 
             try {
                 conn->to.written = 0;
                 connections->incCapacity();
                 {
                     Finally cleanup([&]() { connections->decCapacity(); });
-                    if (fim == FileIngestionMethod::NixArchive) {
+                    if (fim == file::IngestionMethod::NixArchive) {
                         dump.drainInto(conn->to);
                     } else {
                         std::string contents = dump.drain();
@@ -428,7 +428,7 @@ ref<const ValidPathInfo> RemoteStore::addCAToStore(
 StorePath RemoteStore::addToStoreFromDump(
     Source & dump,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo,
     const StorePathSet & references,
@@ -539,7 +539,7 @@ void RemoteStore::submitOutput(const SingleDerivedPath & path, const OutputName 
 ref<const ValidPathInfo> RemoteStore::addToStoreScanning(
     Source & dump,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo)
 {

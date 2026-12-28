@@ -115,7 +115,7 @@ bool createUserEnv(
         state.store->addToStoreFromDump(
             source,
             "env-manifest.nix",
-            FileSerialisationMethod::Flat,
+            file::SerialisationMethod::Flat,
             ContentAddressMethod::Raw::Text,
             HashAlgorithm::SHA256,
             references);

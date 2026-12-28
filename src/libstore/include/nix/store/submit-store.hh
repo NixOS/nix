@@ -27,7 +27,7 @@ public:
     virtual ref<const ValidPathInfo> addToStoreScanning(
         Source & dump,
         std::string_view name,
-        FileSerialisationMethod dumpMethod = FileSerialisationMethod::NixArchive,
+        file::SerialisationMethod dumpMethod = file::SerialisationMethod::NixArchive,
         ContentAddressMethod hashMethod = ContentAddressMethod::Raw::NixArchive,
         HashAlgorithm hashAlgo = HashAlgorithm::SHA256) = 0;
 

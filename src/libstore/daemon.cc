@@ -468,17 +468,17 @@ static void performOp(
                 // data, since we haven't sent it the error yet.
                 auto [contentAddressMethod, hashAlgo] = ContentAddressMethod::parseWithAlgo(camStr);
                 FramedSource source(conn.from);
-                FileSerialisationMethod dumpMethod;
+                file::SerialisationMethod dumpMethod;
                 switch (contentAddressMethod.getFileIngestionMethod()) {
-                case FileIngestionMethod::Flat:
-                    dumpMethod = FileSerialisationMethod::Flat;
+                case file::IngestionMethod::Flat:
+                    dumpMethod = file::SerialisationMethod::Flat;
                     break;
-                case FileIngestionMethod::NixArchive:
-                    dumpMethod = FileSerialisationMethod::NixArchive;
+                case file::IngestionMethod::NixArchive:
+                    dumpMethod = file::SerialisationMethod::NixArchive;
                     break;
-                case FileIngestionMethod::Git:
+                case file::IngestionMethod::Git:
                     // Use NAR; Git is not a serialization method
-                    dumpMethod = FileSerialisationMethod::NixArchive;
+                    dumpMethod = file::SerialisationMethod::NixArchive;
                     break;
                 default:
                     unreachable();
@@ -502,7 +502,7 @@ static void performOp(
                 conn.from >> baseName >> fixed /* obsolete */ >> recursive >> hashAlgoRaw;
                 if (recursive > true)
                     throw Error(
-                        "unsupported FileIngestionMethod with value of %i; you may need to upgrade nix-daemon",
+                        "unsupported file::IngestionMethod with value of %i; you may need to upgrade nix-daemon",
                         recursive);
                 method = recursive ? ContentAddressMethod::Raw::NixArchive : ContentAddressMethod::Raw::Flat;
                 /* Compatibility hack. */
@@ -528,8 +528,8 @@ static void performOp(
                 parseDump(sink, savedNARSource);
             });
             logger->startWork();
-            auto path =
-                store->addToStoreFromDump(*dumpSource, baseName, FileSerialisationMethod::NixArchive, method, hashAlgo);
+            auto path = store->addToStoreFromDump(
+                *dumpSource, baseName, file::SerialisationMethod::NixArchive, method, hashAlgo);
             logger->stopWork();
 
             WorkerProto::write(*store, wconn, path);
@@ -578,7 +578,7 @@ static void performOp(
             store->addToStoreFromDump(
                 source,
                 suffix,
-                FileSerialisationMethod::Flat,
+                file::SerialisationMethod::Flat,
                 ContentAddressMethod::Raw::Text,
                 HashAlgorithm::SHA256,
                 refs,
@@ -1101,7 +1101,7 @@ static void performOp(
             // data, since we haven't sent it the error yet.
             auto [contentAddressMethod, hashAlgo] = ContentAddressMethod::parseWithAlgo(camStr);
             FramedSource source(conn.from);
-            FileSerialisationMethod dumpMethod = contentAddressMethod.getFileSerialisationMethod();
+            file::SerialisationMethod dumpMethod = contentAddressMethod.getFileSerialisationMethod();
             return submitStore.addToStoreScanning(source, name, dumpMethod, contentAddressMethod, hashAlgo);
         }();
         logger->stopWork();

@@ -193,17 +193,17 @@ StorePath Store::addToStore(
     PathFilter & filter,
     RepairFlag repair)
 {
-    FileSerialisationMethod fsm;
+    file::SerialisationMethod fsm;
     switch (method.getFileIngestionMethod()) {
-    case FileIngestionMethod::Flat:
-        fsm = FileSerialisationMethod::Flat;
+    case file::IngestionMethod::Flat:
+        fsm = file::SerialisationMethod::Flat;
         break;
-    case FileIngestionMethod::NixArchive:
-        fsm = FileSerialisationMethod::NixArchive;
+    case file::IngestionMethod::NixArchive:
+        fsm = file::SerialisationMethod::NixArchive;
         break;
-    case FileIngestionMethod::Git:
+    case file::IngestionMethod::Git:
         // Use NAR; Git is not a serialization method
-        fsm = FileSerialisationMethod::NixArchive;
+        fsm = file::SerialisationMethod::NixArchive;
         break;
     }
     std::optional<StorePath> storePath;
@@ -348,7 +348,7 @@ ValidPathInfo Store::addToStoreSlow(
     TeeSource tapped{*fileSource, narSink};
 
     NullFileSystemObjectSink blank;
-    auto & parseSink = method.getFileIngestionMethod() == FileIngestionMethod::Flat
+    auto & parseSink = method.getFileIngestionMethod() == file::IngestionMethod::Flat
                            ? (FileSystemObjectSink &) fileSink
                            : (FileSystemObjectSink &) blank; // for recursive or git we do recursive
 
@@ -392,7 +392,7 @@ void Store::narFromPath(const StorePath & path, Sink & sink)
 {
     auto accessor = requireStoreObjectAccessor(path);
     SourcePath sourcePath{accessor};
-    dumpPath(sourcePath, sink, FileSerialisationMethod::NixArchive);
+    dumpPath(sourcePath, sink, file::SerialisationMethod::NixArchive);
 }
 
 StringSet Store::Config::getDefaultSystemFeatures()

@@ -100,8 +100,8 @@ public:
     StorePath addToStoreFromDump(
         Source & dump,
         std::string_view name,
-        FileSerialisationMethod dumpMethod = FileSerialisationMethod::NixArchive,
-        ContentAddressMethod hashMethod = FileIngestionMethod::NixArchive,
+        file::SerialisationMethod dumpMethod = file::SerialisationMethod::NixArchive,
+        ContentAddressMethod hashMethod = file::IngestionMethod::NixArchive,
         HashAlgorithm hashAlgo = HashAlgorithm::SHA256,
         const StorePathSet & references = StorePathSet(),
         RepairFlag repair = NoRepair) override;
@@ -118,7 +118,7 @@ public:
     ref<const ValidPathInfo> addToStoreScanning(
         Source & dump,
         std::string_view name,
-        FileSerialisationMethod dumpMethod,
+        file::SerialisationMethod dumpMethod,
         ContentAddressMethod hashMethod,
         HashAlgorithm hashAlgo) override;
 

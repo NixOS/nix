@@ -2782,7 +2782,7 @@ static void prim_toFile(EvalState & state, CallSite callSite, Value * const * ar
                                                  state.store->addToStoreFromDump(
                                                      s,
                                                      name,
-                                                     FileSerialisationMethod::Flat,
+                                                     file::SerialisationMethod::Flat,
                                                      ContentAddressMethod::Raw::Text,
                                                      HashAlgorithm::SHA256,
                                                      refs,

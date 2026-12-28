@@ -18,14 +18,14 @@ namespace nix {
  */
 struct CmdHashBase : Command
 {
-    FileIngestionMethod mode;
+    file::IngestionMethod mode;
     HashFormat hashFormat = HashFormat::SRI;
     bool truncate = false;
     HashAlgorithm hashAlgo = HashAlgorithm::SHA256;
     std::vector<std::string> paths;
     std::optional<std::string> modulus;
 
-    explicit CmdHashBase(FileIngestionMethod mode)
+    explicit CmdHashBase(file::IngestionMethod mode)
         : mode(mode)
     {
         expectArgs({.label = "paths", .handler = {&paths}, .completer = completePath});
@@ -63,11 +63,11 @@ struct CmdHashBase : Command
     std::string description() override
     {
         switch (mode) {
-        case FileIngestionMethod::Flat:
+        case file::IngestionMethod::Flat:
             return "print cryptographic hash of a regular file";
-        case FileIngestionMethod::NixArchive:
+        case file::IngestionMethod::NixArchive:
             return "print cryptographic hash of the NAR serialisation of a path";
-        case FileIngestionMethod::Git:
+        case file::IngestionMethod::Git:
             return "print cryptographic hash of the Git serialisation of a path";
         default:
             assert(false);
@@ -88,7 +88,7 @@ struct CmdHashBase : Command
 
             Hash h{HashAlgorithm::SHA256}; // throwaway def to appease C++
             switch (mode) {
-            case FileIngestionMethod::Flat: {
+            case file::IngestionMethod::Flat: {
                 // While usually we could use the some code as for NixArchive,
                 // the Flat method needs to support FIFOs, such as those
                 // produced by bash process substitution, e.g.:
@@ -100,14 +100,14 @@ struct CmdHashBase : Command
                 h = hashSink->finish().hash;
                 break;
             }
-            case FileIngestionMethod::NixArchive: {
+            case file::IngestionMethod::NixArchive: {
                 auto sourcePath = makeSourcePath();
                 auto hashSink = makeSink();
-                dumpPath(sourcePath, *hashSink, (FileSerialisationMethod) mode);
+                dumpPath(sourcePath, *hashSink, (file::SerialisationMethod) mode);
                 h = hashSink->finish().hash;
                 break;
             }
-            case FileIngestionMethod::Git: {
+            case file::IngestionMethod::Git: {
                 auto sourcePath = makeSourcePath();
                 fun<git::DumpHook> hook = [&](const SourcePath & path) -> git::TreeEntry {
                     auto hashSink = makeSink();
@@ -136,7 +136,7 @@ struct CmdHashBase : Command
 struct CmdHashPath : CmdHashBase
 {
     CmdHashPath()
-        : CmdHashBase(FileIngestionMethod::NixArchive)
+        : CmdHashBase(file::IngestionMethod::NixArchive)
     {
         addFlag(flag::hashAlgo("algo", &hashAlgo));
         addFlag(flag::fileIngestionMethod(&mode));
@@ -160,7 +160,7 @@ struct CmdHashPath : CmdHashBase
 struct CmdHashFile : CmdHashBase
 {
     CmdHashFile()
-        : CmdHashBase(FileIngestionMethod::Flat)
+        : CmdHashBase(file::IngestionMethod::Flat)
     {
     }
 };
@@ -342,7 +342,7 @@ static int compatNixHash(int argc, char ** argv)
     });
 
     if (op == opHash) {
-        CmdHashBase cmd(flat ? FileIngestionMethod::Flat : FileIngestionMethod::NixArchive);
+        CmdHashBase cmd(flat ? file::IngestionMethod::Flat : file::IngestionMethod::NixArchive);
         if (!hashAlgo.has_value())
             hashAlgo = HashAlgorithm::MD5;
         cmd.hashAlgo = hashAlgo.value();

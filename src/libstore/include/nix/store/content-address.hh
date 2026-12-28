@@ -18,7 +18,7 @@ namespace nix {
  * Compute the prefix to the hash algorithm which indicates how the
  * files were ingested.
  */
-std::string_view makeFileIngestionPrefix(FileIngestionMethod m);
+std::string_view makeFileIngestionPrefix(file::IngestionMethod m);
 
 /**
  * An enumeration of all the ways we can content-address store objects.
@@ -32,7 +32,7 @@ struct ContentAddressMethod
 {
     enum struct Raw {
         /**
-         * Calculate a store path using the `FileIngestionMethod::Flat`
+         * Calculate a store path using the `file::IngestionMethod::Flat`
          * hash of the file system objects, and references.
          *
          * See `store-object/content-address.md#method-flat` in the
@@ -42,7 +42,7 @@ struct ContentAddressMethod
 
         /**
          * Calculate a store path using the
-         * `FileIngestionMethod::NixArchive` hash of the file system
+         * `file::IngestionMethod::NixArchive` hash of the file system
          * objects, and references.
          *
          * See `store-object/content-address.md#method-flat` in the
@@ -51,7 +51,7 @@ struct ContentAddressMethod
         NixArchive,
 
         /**
-         * Calculate a store path using the `FileIngestionMethod::Git`
+         * Calculate a store path using the `file::IngestionMethod::Git`
          * hash of the file system objects, and references.
          *
          * Part of `ExperimentalFeature::GitHashing`.
@@ -62,7 +62,7 @@ struct ContentAddressMethod
         Git,
 
         /**
-         * Calculate a store path using the `FileIngestionMethod::Flat`
+         * Calculate a store path using the `file::IngestionMethod::Flat`
          * hash of the file system objects, and references, but in a
          * different way than `ContentAddressMethod::Raw::Flat`.
          *
@@ -130,16 +130,16 @@ struct ContentAddressMethod
      * Different ways of hashing store objects may use the same method
      * for hashing file systeme objects.
      */
-    FileIngestionMethod getFileIngestionMethod() const;
+    file::IngestionMethod getFileIngestionMethod() const;
 
     /**
-     * The FileSerialisationMethod that is recommended for this content addressing method.
+     * The file::SerialisationMethod that is recommended for this content addressing method.
      * In some circumstances, other methods are also valid.
      * Note that `Git` is mapped to `NixArchive`, even though it could represent a single file.
      * There is no support for flat serialisation of merkle objects; and even if there were,
      * it would be unable to represent executable files.
      */
-    FileSerialisationMethod getFileSerialisationMethod() const;
+    file::SerialisationMethod getFileSerialisationMethod() const;
 };
 
 /*
@@ -258,7 +258,7 @@ struct FixedOutputInfo
     /**
      * How the file system objects are serialized
      */
-    FileIngestionMethod method;
+    file::IngestionMethod method;
 
     /**
      * Hash of that serialization

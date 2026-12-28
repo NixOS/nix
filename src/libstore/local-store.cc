@@ -1150,17 +1150,17 @@ void LocalStore::addToStore(const ValidPathInfo & info, Source & source, RepairF
                         Hash h{HashAlgorithm::SHA256}; // throwaway def to appease C++
                         auto fim = specified.method.getFileIngestionMethod();
                         switch (fim) {
-                        case FileIngestionMethod::Flat:
-                        case FileIngestionMethod::NixArchive: {
+                        case file::IngestionMethod::Flat:
+                        case file::IngestionMethod::NixArchive: {
                             MaskedHashSink caSink{
                                 specified.hash.algo,
                                 std::string{info.path.hashPart()},
                             };
-                            dumpPath(sourcePath, caSink, (FileSerialisationMethod) fim);
+                            dumpPath(sourcePath, caSink, (file::SerialisationMethod) fim);
                             h = caSink.finish().hash;
                             break;
                         }
-                        case FileIngestionMethod::Git:
+                        case file::IngestionMethod::Git:
                             h = git::dumpHash(specified.hash.algo, sourcePath).hash;
                             break;
                         }
@@ -1227,7 +1227,7 @@ void LocalStore::addToStore(const ValidPathInfo & info, Source & source, RepairF
 StorePath LocalStore::addToStoreFromDump(
     Source & source0,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo,
     const StorePathSet & references,
@@ -1239,7 +1239,7 @@ StorePath LocalStore::addToStoreFromDump(
 StorePath LocalStore::addToStoreFromDump(
     Source & source0,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo,
     const StorePathSet & originalReferences,
@@ -1302,7 +1302,7 @@ StorePath LocalStore::addToStoreFromDump(
     std::filesystem::path tempDir;
     AutoCloseFD tempDirFd;
 
-    bool methodsMatch = static_cast<FileIngestionMethod>(dumpMethod) == hashMethod.getFileIngestionMethod();
+    bool methodsMatch = static_cast<file::IngestionMethod>(dumpMethod) == hashMethod.getFileIngestionMethod();
 
     /* If the methods don't match, our streaming hash of the dump is the
        wrong sort, and we need to rehash.
@@ -1376,14 +1376,14 @@ StorePath LocalStore::addToStoreFromDump(
                 /* Restore from the buffer in memory. */
                 auto fim = hashMethod.getFileIngestionMethod();
                 switch (fim) {
-                case FileIngestionMethod::Flat:
-                case FileIngestionMethod::NixArchive: {
+                case file::IngestionMethod::Flat:
+                case file::IngestionMethod::NixArchive: {
                     auto restoreSink =
                         RestoreSink::forPath(realPath, localSettings.fsyncStorePaths, canonicalisingRestoreHooks.get());
-                    restorePath(restoreSink, dumpSource, (FileSerialisationMethod) fim);
+                    restorePath(restoreSink, dumpSource, (file::SerialisationMethod) fim);
                     break;
                 }
-                case FileIngestionMethod::Git:
+                case file::IngestionMethod::Git:
                     // doesn't correspond to serialization method, so
                     // this should be unreachable
                     unreachable();
@@ -1412,7 +1412,7 @@ StorePath LocalStore::addToStoreFromDump(
             /* For computing the nar hash. In recursive SHA-256 mode, this
                is the same as the store hash, so no need to do it again. */
             HashResult narHash = {dumpHash, size};
-            if (dumpMethod != FileSerialisationMethod::NixArchive || hashAlgo != HashAlgorithm::SHA256) {
+            if (dumpMethod != file::SerialisationMethod::NixArchive || hashAlgo != HashAlgorithm::SHA256) {
                 HashSink narSink{HashAlgorithm::SHA256};
                 dumpPath(realPath, narSink);
                 narHash = narSink.finish();
@@ -1507,7 +1507,7 @@ bool LocalStore::verifyStore(bool checkContents, RepairFlag repair)
             auto name = link.path().filename();
             printMsg(lvlTalkative, "checking contents of %s", PathFmt(name));
             std::string hash =
-                hashPath(makeFSSourceAccessor(link.path()), FileIngestionMethod::NixArchive, HashAlgorithm::SHA256)
+                hashPath(makeFSSourceAccessor(link.path()), file::IngestionMethod::NixArchive, HashAlgorithm::SHA256)
                     .first.to_string(HashFormat::Nix32, false);
             if (hash != name.string()) {
                 printError(

@@ -275,7 +275,7 @@ bool Worker::pathContentsGood(const StorePath & path)
     auto info = store.queryPathInfo(path);
     bool res = false;
     if (auto accessor = store.getFSAccessor(path, /*requireValidPath=*/false)) {
-        auto current = hashPath({ref{accessor}}, FileIngestionMethod::NixArchive, info->narHash.algo).first;
+        auto current = hashPath({ref{accessor}}, file::IngestionMethod::NixArchive, info->narHash.algo).first;
         Hash nullHash(HashAlgorithm::SHA256);
         res = info->narHash == nullHash || info->narHash == current;
     }

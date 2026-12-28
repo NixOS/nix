@@ -6,16 +6,16 @@
 namespace nix {
 
 /* ----------------------------------------------------------------------------
- * parseFileSerialisationMethod, renderFileSerialisationMethod
+ * file::parseSerialisationMethod, file::renderSerialisationMethod
  * --------------------------------------------------------------------------*/
 
 TEST(FileSerialisationMethod, testRoundTripPrintParse_1)
 {
-    for (const FileSerialisationMethod fim : {
-             FileSerialisationMethod::Flat,
-             FileSerialisationMethod::NixArchive,
+    for (const file::SerialisationMethod fim : {
+             file::SerialisationMethod::Flat,
+             file::SerialisationMethod::NixArchive,
          }) {
-        EXPECT_EQ(parseFileSerialisationMethod(renderFileSerialisationMethod(fim)), fim);
+        EXPECT_EQ(file::parseSerialisationMethod(file::renderSerialisationMethod(fim)), fim);
     }
 }
 
@@ -25,29 +25,29 @@ TEST(FileSerialisationMethod, testRoundTripPrintParse_2)
              "flat",
              "nar",
          }) {
-        EXPECT_EQ(renderFileSerialisationMethod(parseFileSerialisationMethod(fimS)), fimS);
+        EXPECT_EQ(file::renderSerialisationMethod(file::parseSerialisationMethod(fimS)), fimS);
     }
 }
 
 TEST(FileSerialisationMethod, testParseFileSerialisationMethodOptException)
 {
     EXPECT_THAT(
-        []() { parseFileSerialisationMethod("narwhal"); },
+        []() { file::parseSerialisationMethod("narwhal"); },
         ::testing::ThrowsMessage<UsageError>(::testing::HasSubstr("narwhal")));
 }
 
 /* ----------------------------------------------------------------------------
- * parseFileIngestionMethod, renderFileIngestionMethod
+ * file::parseIngestionMethod, file::renderIngestionMethod
  * --------------------------------------------------------------------------*/
 
 TEST(FileIngestionMethod, testRoundTripPrintParse_1)
 {
-    for (const FileIngestionMethod fim : {
-             FileIngestionMethod::Flat,
-             FileIngestionMethod::NixArchive,
-             FileIngestionMethod::Git,
+    for (const file::IngestionMethod fim : {
+             file::IngestionMethod::Flat,
+             file::IngestionMethod::NixArchive,
+             file::IngestionMethod::Git,
          }) {
-        EXPECT_EQ(parseFileIngestionMethod(renderFileIngestionMethod(fim)), fim);
+        EXPECT_EQ(file::parseIngestionMethod(file::renderIngestionMethod(fim)), fim);
     }
 }
 
@@ -58,14 +58,14 @@ TEST(FileIngestionMethod, testRoundTripPrintParse_2)
              "nar",
              "git",
          }) {
-        EXPECT_EQ(renderFileIngestionMethod(parseFileIngestionMethod(fimS)), fimS);
+        EXPECT_EQ(file::renderIngestionMethod(file::parseIngestionMethod(fimS)), fimS);
     }
 }
 
 TEST(FileIngestionMethod, testParseFileIngestionMethodOptException)
 {
     EXPECT_THAT(
-        []() { parseFileIngestionMethod("narwhal"); },
+        []() { file::parseIngestionMethod("narwhal"); },
         ::testing::ThrowsMessage<UsageError>(::testing::HasSubstr("narwhal")));
 }
 

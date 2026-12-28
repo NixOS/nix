@@ -5,92 +5,92 @@
 #include "nix/util/fs-sink.hh"
 #include "nix/util/system-error.hh"
 
-namespace nix {
+namespace nix::file {
 
-static std::optional<FileSerialisationMethod> parseFileSerialisationMethodOpt(std::string_view input)
+static std::optional<SerialisationMethod> parseSerialisationMethodOpt(std::string_view input)
 {
     if (input == "flat") {
-        return FileSerialisationMethod::Flat;
+        return SerialisationMethod::Flat;
     } else if (input == "nar") {
-        return FileSerialisationMethod::NixArchive;
+        return SerialisationMethod::NixArchive;
     } else {
         return std::nullopt;
     }
 }
 
-FileSerialisationMethod parseFileSerialisationMethod(std::string_view input)
+SerialisationMethod parseSerialisationMethod(std::string_view input)
 {
-    auto ret = parseFileSerialisationMethodOpt(input);
+    auto ret = parseSerialisationMethodOpt(input);
     if (ret)
         return *ret;
     else
         throw UsageError("Unknown file serialiation method '%s', expect `flat` or `nar`", input);
 }
 
-FileIngestionMethod parseFileIngestionMethod(std::string_view input)
+IngestionMethod parseIngestionMethod(std::string_view input)
 {
     if (input == "git") {
-        return FileIngestionMethod::Git;
+        return IngestionMethod::Git;
     } else {
-        auto ret = parseFileSerialisationMethodOpt(input);
+        auto ret = parseSerialisationMethodOpt(input);
         if (ret)
-            return static_cast<FileIngestionMethod>(*ret);
+            return static_cast<IngestionMethod>(*ret);
         else
             throw UsageError("Unknown file ingestion method '%s', expect `flat`, `nar`, or `git`", input);
     }
 }
 
-std::string_view renderFileSerialisationMethod(FileSerialisationMethod method)
+std::string_view renderSerialisationMethod(SerialisationMethod method)
 {
     switch (method) {
-    case FileSerialisationMethod::Flat:
+    case SerialisationMethod::Flat:
         return "flat";
-    case FileSerialisationMethod::NixArchive:
+    case SerialisationMethod::NixArchive:
         return "nar";
     default:
         assert(false);
     }
 }
 
-std::string_view renderFileIngestionMethod(FileIngestionMethod method)
+std::string_view renderIngestionMethod(IngestionMethod method)
 {
     switch (method) {
-    case FileIngestionMethod::Flat:
-    case FileIngestionMethod::NixArchive:
-        return renderFileSerialisationMethod(static_cast<FileSerialisationMethod>(method));
-    case FileIngestionMethod::Git:
+    case IngestionMethod::Flat:
+    case IngestionMethod::NixArchive:
+        return renderSerialisationMethod(static_cast<SerialisationMethod>(method));
+    case IngestionMethod::Git:
         return "git";
     default:
         unreachable();
     }
 }
 
-void dumpPath(const SourcePath & path, Sink & sink, FileSerialisationMethod method, PathFilter & filter)
+void dumpPath(const SourcePath & path, Sink & sink, SerialisationMethod method, PathFilter & filter)
 {
     switch (method) {
-    case FileSerialisationMethod::Flat:
+    case SerialisationMethod::Flat:
         path.readFile(sink);
         break;
-    case FileSerialisationMethod::NixArchive:
+    case SerialisationMethod::NixArchive:
         path.dumpPath(sink, filter);
         break;
     }
 }
 
-void restorePath(FileSystemObjectSink & sink, Source & source, FileSerialisationMethod method)
+void restorePath(FileSystemObjectSink & sink, Source & source, SerialisationMethod method)
 {
     switch (method) {
-    case FileSerialisationMethod::Flat:
+    case SerialisationMethod::Flat:
         sink.createRegularFile(
             /*isExecutable=*/false, [&](FileSystemObjectSink::OnRegularFile & crf) { source.drainInto(crf); });
         break;
-    case FileSerialisationMethod::NixArchive:
+    case SerialisationMethod::NixArchive:
         parseDump(sink, source);
         break;
     }
 }
 
-HashResult hashPath(const SourcePath & path, FileSerialisationMethod method, HashAlgorithm ha, PathFilter & filter)
+HashResult hashPath(const SourcePath & path, SerialisationMethod method, HashAlgorithm ha, PathFilter & filter)
 {
     HashSink sink{ha};
     dumpPath(path, sink, method, filter);
@@ -98,18 +98,18 @@ HashResult hashPath(const SourcePath & path, FileSerialisationMethod method, Has
 }
 
 std::pair<Hash, std::optional<uint64_t>>
-hashPath(const SourcePath & path, FileIngestionMethod method, HashAlgorithm ht, PathFilter & filter)
+hashPath(const SourcePath & path, IngestionMethod method, HashAlgorithm ht, PathFilter & filter)
 {
     switch (method) {
-    case FileIngestionMethod::Flat:
-    case FileIngestionMethod::NixArchive: {
-        auto res = hashPath(path, (FileSerialisationMethod) method, ht, filter);
+    case IngestionMethod::Flat:
+    case IngestionMethod::NixArchive: {
+        auto res = hashPath(path, (SerialisationMethod) method, ht, filter);
         return {res.hash, res.numBytesDigested};
     }
-    case FileIngestionMethod::Git:
+    case IngestionMethod::Git:
         return {git::dumpHash(ht, path, filter).hash, std::nullopt};
     }
     assert(false);
 }
 
-} // namespace nix
+} // namespace nix::file

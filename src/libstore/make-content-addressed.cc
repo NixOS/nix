@@ -48,7 +48,7 @@ std::map<StorePath, StorePath> makeContentAddressed(Store & srcStore, Store & ds
             dstStore,
             path.name(),
             FixedOutputInfo{
-                .method = FileIngestionMethod::NixArchive,
+                .method = file::IngestionMethod::NixArchive,
                 .hash = narMaskedHash,
                 .references = std::move(refs),
             },
