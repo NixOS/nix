@@ -50,6 +50,7 @@ sources = files(
   'downstream-placeholder.cc',
   'dummy-store.cc',
   'filetransfer.cc',
+  'filetransfer-http-code.cc',
   'filetransfer-request.cc',
   'filetransfer-retry.cc',
   'http-binary-cache-store.cc',

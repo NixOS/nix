@@ -924,7 +924,7 @@ struct curlFileTransfer : public FileTransfer
                     return;
                 }
 
-                auto exc = httpStatus != 0
+                auto exc = (httpStatus != 0 && !successfulStatuses.count(httpStatus))
                                ? FileTransferError(
                                      err,
                                      std::move(response),
