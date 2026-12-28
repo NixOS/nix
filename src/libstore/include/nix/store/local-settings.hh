@@ -718,7 +718,7 @@ public:
           Any files created by the builder at the paths listed in `outputs` must then be present in the real Nix store.
 
           Output to stdout/stderr (the same pty) is interpreted as logging from build environment initalization, until a line starting with either `"\1"` or `"\2"`.
-          If a line starting with `"\1"` is outputted, it is reported as a fatal error in the build environment setup and the build is aborted.
+          If a line starting with `"\1"` is outputted, the next line is deserialized as an error using the nix-daemon wire protocol, and reported as a fatal error in the build environment setup.
           A line starting with `"\2"` should be outputted just before spawning the builder, since the remainder of the output is interpreted as the builder output.
         )",
         {},   // aliases
