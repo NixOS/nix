@@ -68,7 +68,7 @@ using LocalBuildOutcome = std::variant<Outcome, NeedsSlot>;
 namespace derivation_building_goal {
 
 static asio::awaitable<Outcome> tryToBuild(
-    GoalContext & goal,
+    BuildingGoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -87,7 +87,7 @@ static asio::awaitable<Outcome> buildWithHook(
     PathLocks outputLocks);
 
 static asio::awaitable<LocalBuildOutcome> buildLocally(
-    GoalContext & goal,
+    BuildingGoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -416,8 +416,8 @@ static asio::awaitable<void> runPostBuildHook(
     state->complete();
 }
 
-asio::awaitable<BuildResult> buildBasicDerivation(
-    GoalContext & goal,
+asio::awaitable<void> buildBasicDerivation(
+    BuildingGoalContext & goal,
     StorePath drvPath,
     ref<const BasicDerivation> drv,
     BuildMode buildMode,
@@ -455,11 +455,22 @@ asio::awaitable<BuildResult> buildBasicDerivation(
 
     worker.updateProgress();
 
-    /* Keep the statistics of the build (e.g. its start time and CPU time) that were recorded in `timings`. */
-    co_return BuildResult{
-        .inner = std::move(result),
-        .timings = std::move(timings),
-    };
+    /* Complete the goal of each output not completed already (as it was
+       submitted, see `buildLocally`), with the result of the build. */
+    for (auto & [outputName, _] : drv->outputs) {
+        /* Keep the statistics of the build (e.g. its start time and CPU
+           time) that were recorded in `timings`. */
+        BuildResult forOutput{
+            .inner = result,
+            .timings = timings,
+        };
+        /* The builder gives us info for this output, but also for other
+           outputs. Filter down to just this one so as not to leak info on
+           unrelated things. */
+        if (auto * success = forOutput.tryGetSuccess())
+            std::erase_if(success->builtOutputs, [&](auto & o) { return o.first != outputName; });
+        goal.complete(outputName, std::move(forOutput));
+    }
 }
 
 /**
@@ -594,7 +605,7 @@ static void assertInputsPresent(Worker & worker, const BasicDerivation & drv)
 /* At least one of the output paths could not be
    produced using a substitute.  So we have to build instead. */
 static asio::awaitable<Outcome> tryToBuild(
-    GoalContext & goal,
+    BuildingGoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -1155,7 +1166,7 @@ static asio::awaitable<Outcome> buildWithHook(
 }
 
 static asio::awaitable<LocalBuildOutcome> buildLocally(
-    GoalContext & goal,
+    BuildingGoalContext & goal,
     const StorePath & drvPath,
     const ref<const BasicDerivation> & drv,
     BuildMode buildMode,
@@ -1242,9 +1253,10 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
              * Local implementation of these virtual methods, consider
              * this just a record of lambdas.
              */
-            struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks
+            struct DerivationBuildingGoalCallbacks : DerivationBuilderCallbacks,
+                                                     std::enable_shared_from_this<DerivationBuildingGoalCallbacks>
             {
-                GoalContext & goal;
+                BuildingGoalContext & goal;
                 fun<void()> openLogFileFn;
                 fun<void()> closeLogFileFn;
 
@@ -1263,17 +1275,24 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
                  */
                 std::shared_ptr<Sync<OutputPathMap>> submitted;
 
+                /**
+                 * The worker's executor, where the goal lives.
+                 */
+                asio::any_io_executor ex;
+
                 DerivationBuildingGoalCallbacks(
-                    GoalContext & goal,
+                    BuildingGoalContext & goal,
                     fun<void()> openLogFileFn,
                     fun<void()> closeLogFileFn,
                     LocalStore & localStore,
-                    std::shared_ptr<Sync<OutputPathMap>> submitted)
+                    std::shared_ptr<Sync<OutputPathMap>> submitted,
+                    asio::any_io_executor ex)
                     : goal{goal}
                     , openLogFileFn{std::move(openLogFileFn)}
                     , closeLogFileFn{std::move(closeLogFileFn)}
                     , localStore{localStore}
                     , submitted{std::move(submitted)}
+                    , ex{std::move(ex)}
                 {
                 }
 
@@ -1293,6 +1312,22 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
                 {
                     builder->checkSubmittedOutput(localStore, outputName, path);
                     submitted->lock()->insert_or_assign(outputName, path);
+
+                    /* Whoever needs only this output can go on now, rather
+                       than waiting for the rest of the build. We are on a
+                       daemon connection thread, while the goal lives on the
+                       worker's executor. */
+                    asio::post(ex, [weak = weak_from_this(), outputName, path] {
+                        if (auto self = weak.lock())
+                            self->goal.complete(
+                                outputName,
+                                BuildResult{
+                                    .inner = BuildResult::Success{
+                                        .status = BuildResult::Success::Built,
+                                        .builtOutputs = {{outputName, {.outPath = path}}},
+                                    },
+                                });
+                    });
                 }
 
                 void processDaemonConnection(
@@ -1359,7 +1394,7 @@ static asio::awaitable<LocalBuildOutcome> buildLocally(
             };
 
             auto callbacks = std::make_shared<DerivationBuildingGoalCallbacks>(
-                goal, openLogFile, closeLogFile, localBuildCap.localStore, submitted);
+                goal, openLogFile, closeLogFile, localBuildCap.localStore, submitted, co_await asio::this_coro::executor);
 
             /* If we have to wait and retry (see below), then `builder` will
                already be created, so we don't need to create it again. */

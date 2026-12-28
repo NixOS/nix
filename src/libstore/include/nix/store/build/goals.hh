@@ -38,6 +38,12 @@ namespace nix {
  * ------------------------------------------------------------------------ */
 
 /**
+ * What the coroutine building a derivation (`buildBasicDerivation`) may
+ * do: complete the goal for each output with its result.
+ */
+using BuildingGoalContext = MultiGoalContext<OutputName, BuildResult>;
+
+/**
  * Make a store object present by substituting it (with its closure).
  *
  * @param storePath The store path that should be realised through a
@@ -77,6 +83,14 @@ asio::awaitable<std::optional<build_trace::Value>> substituteBuildTraceEntry(Goa
  * (or any other method of obtaining the outputs) will not be attempted
  * either.
  *
+ * Its goal is a multi-goal, with a goal per output (see `MultiGoalContext`),
+ * which it completes with the result of the build for that output. It
+ * does so as soon as it has that output: with `builder-rpc-v0`, the
+ * builder may submit an output long before it has finished the others,
+ * so that whoever needs only that one can go on (e.g. building a Rust
+ * crate that only needs the metadata of its dependency, which `rustc`
+ * emits long before it is done compiling it).
+ *
  * @param drvPath The path of the derivation.
  *
  * @param drv The derivation to build, with the outputs of its input
@@ -85,8 +99,8 @@ asio::awaitable<std::optional<build_trace::Value>> substituteBuildTraceEntry(Goa
  * @param mcExpectedBuilds Counts this build among the expected builds
  * until it finishes.
  */
-asio::awaitable<BuildResult> buildBasicDerivation(
-    GoalContext & goal,
+asio::awaitable<void> buildBasicDerivation(
+    BuildingGoalContext & goal,
     StorePath drvPath,
     ref<const BasicDerivation> drv,
     BuildMode buildMode,
