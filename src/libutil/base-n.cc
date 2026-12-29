@@ -3,6 +3,7 @@
 #include "nix/util/array-from-string-literal.hh"
 #include "nix/util/util.hh"
 #include "nix/util/base-n.hh"
+#include "nix/util/result.hh"
 
 namespace nix {
 
@@ -70,7 +71,16 @@ std::string base64::encode(std::span<const std::byte> s)
     return res;
 }
 
-std::string base64::decode(std::string_view s)
+namespace {
+
+struct InvalidBase64Char
+{
+    char c;
+};
+
+} // namespace
+
+static Result<std::string, InvalidBase64Char> decodeBase64(std::string_view s)
 {
     constexpr char npos = -1;
     constexpr std::array<char, 256> base64DecodeChars = [&] {
@@ -96,7 +106,7 @@ std::string base64::decode(std::string_view s)
 
         char digit = base64DecodeChars[(unsigned char) c];
         if (digit == npos)
-            throw FormatError("invalid character in Base64 string: '%c'", c);
+            return InvalidBase64Char{c};
 
         bits += 6;
         d = d << 6 | digit;
@@ -107,6 +117,20 @@ std::string base64::decode(std::string_view s)
     }
 
     return res;
+}
+
+std::string base64::decode(std::string_view s)
+{
+    return valueOr(decodeBase64(s), [](InvalidBase64Char e) {
+        throw FormatError("invalid character in Base64 string: '%c'", e.c);
+    });
+}
+
+std::optional<std::string> base64::maybeDecode(std::string_view s)
+{
+    if (auto res = decodeBase64(s))
+        return std::move(res).value();
+    return std::nullopt;
 }
 
 } // namespace nix

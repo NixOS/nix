@@ -113,6 +113,15 @@ struct Hash
     static Hash
     parseSRI(std::string_view original, const ExperimentalFeatureSettings & xpSettings = experimentalFeatureSettings);
 
+    /**
+     * Non-throwing variant of `parseSRI`.
+     *
+     * A hash whose algorithm needs an experimental feature that is not
+     * enabled is also `std::nullopt`.
+     */
+    static std::optional<Hash> maybeParseSRI(
+        std::string_view original, const ExperimentalFeatureSettings & xpSettings = experimentalFeatureSettings);
+
 public:
     /**
      * Check whether two hashes are equal.
