@@ -70,6 +70,21 @@ void ChrootDerivationBuilder::prepareSandbox()
         if (i.second.second)
             pathsInChroot.erase(store->printStorePath(*i.second.second));
     }
+
+    if (params.useUidRange) {
+        for (const auto & [target, chrootPath] : pathsInChroot) {
+            if (store->isInStore(target.native()) || (chrootPath.optional && !pathExists(chrootPath.source)))
+                continue;
+            auto dir = chrootRootDir;
+            for (const auto & component : ("/" / target).lexically_normal().parent_path().relative_path()) {
+                dir /= component;
+                if (!pathExists(dir)) {
+                    createDir(dir, 0755);
+                    chownToBuilder(dir);
+                }
+            }
+        }
+    }
 }
 
 Strings ChrootDerivationBuilder::getPreBuildHookArgs()

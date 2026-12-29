@@ -64,6 +64,10 @@
       # Auto-allocated UIDs, UID range, no sandbox.
       host.fail("nix build --auto-allocate-uids --no-sandbox -L --offline --impure --file ${./id-test.nix} --argstr name id-test-6 --arg uidRange true")
 
+      host.succeed("mkdir -p /var/cache/foo")
+      host.succeed("nix build --auto-allocate-uids --sandbox -L --offline --impure --file ${./sandbox-path-parents.nix} --extra-sandbox-paths '/var/cache/foo /missing/foo?'")
+      host.succeed("[[ $(cat ./result) = '0:0 0:0' ]]")
+
       # Run systemd-nspawn in a Nix build.
       host.succeed("nix build --auto-allocate-uids --sandbox -L --offline --impure --file ${./systemd-nspawn.nix} --argstr nixpkgs ${nixpkgs}")
       host.succeed("[[ $(cat ./result/msg) = 'Hello World' ]]")
