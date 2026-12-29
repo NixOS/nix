@@ -63,12 +63,6 @@ mkMesonExecutable (finalAttrs: {
       ./misc
       ../../misc
 
-      # Doc nix files for --help
-      ../../doc/manual/generate-manpage.nix
-      ../../doc/manual/utils.nix
-      ../../doc/manual/generate-settings.nix
-      ../../doc/manual/generate-store-info.nix
-
       # Other files to be included as string literals
       ./nix-channel/unpack-channel.nix
       ./nix-env/buildenv.nix

@@ -16,6 +16,7 @@ headers = files(
   'installable-value.hh',
   'installables.hh',
   'legacy.hh',
+  'manpage.hh',
   'markdown.hh',
   'misc-store-flags.hh',
   'network-proxy.hh',
