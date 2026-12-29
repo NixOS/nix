@@ -14,7 +14,6 @@ mkFuzzSeedCheck {
       })
       [
         "fuzz-parse-dump"
-        "fuzz-parse-dump-case-hacked"
       ]
     )
     ++ [

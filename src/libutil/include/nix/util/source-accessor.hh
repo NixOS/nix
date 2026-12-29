@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <variant>
 
+#include "nix/util/case-hack.hh"
 #include "nix/util/canon-path.hh"
 #include "nix/util/filename.hh"
 #include "nix/util/fmt.hh"
@@ -174,16 +175,9 @@ public:
     virtual std::string readLink(const CanonPath & path) = 0;
 
     /**
-     * Dump @p path as a NAR, using the `use-case-hack` setting.
+     * Dump @p path as a NAR.
      */
     void dumpPath(const CanonPath & path, Sink & sink, PathFilter & filter = defaultPathFilter);
-
-    /**
-     * Like the other `dumpPath`, but saying whether to undo the case
-     * hack, removing its suffixes from file names, rather than using the
-     * `use-case-hack` setting.
-     */
-    virtual void dumpPath(const CanonPath & path, Sink & sink, PathFilter & filter, bool useCaseHack);
 
     Hash
     hashPath(const CanonPath & path, PathFilter & filter = defaultPathFilter, HashAlgorithm ha = HashAlgorithm::SHA256);
@@ -375,6 +369,13 @@ struct MakeFSSourceAccessorParams
      * accessor is made.
      */
     bool requireAbsolute = true;
+
+    /**
+     * Whether to undo the case hack (see `case-hack.hh`) applied by
+     * `RestoreSink`, so that files have their real names. This does not
+     * apply to the root itself, whose name the accessor doesn't have.
+     */
+    bool useCaseHack = useCaseHackByDefault();
 };
 
 /**

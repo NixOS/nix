@@ -24,6 +24,7 @@ headers = [ config_pub_h ] + files(
   'bump-memory-resource.hh',
   'callback.hh',
   'canon-path.hh',
+  'case-hack.hh',
   'checked-arithmetic.hh',
   'chunked-vector.hh',
   'closure.hh',

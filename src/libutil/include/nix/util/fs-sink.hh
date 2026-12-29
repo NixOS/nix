@@ -1,6 +1,7 @@
 #pragma once
 ///@file
 
+#include "nix/util/case-hack.hh"
 #include "nix/util/file-descriptor.hh"
 #include "nix/util/filename.hh"
 #include "nix/util/serialise.hh"
@@ -206,6 +207,8 @@ private:
      */
     bool mustBeDirectory = false;
 
+    bool useCaseHack;
+
 public:
     /**
      * Implementation of `OnDirectory` for `RestoreSink`.
@@ -218,24 +221,46 @@ public:
         bool startFsync;
         RestoreSinkHooks * hooks;
 
+        /**
+         * Only if the case hack is enabled.
+         */
+        std::optional<CaseHacker> caseHacker;
+
         friend struct RestoreSink;
 
     public:
-        Directory(AutoCloseFD directory, bool startFsync = false, RestoreSinkHooks * hooks = nullptr)
+        Directory(
+            AutoCloseFD directory,
+            bool startFsync = false,
+            RestoreSinkHooks * hooks = nullptr,
+            bool useCaseHack = useCaseHackByDefault())
             : directory{std::move(directory)}
             , startFsync{startFsync}
             , hooks{hooks}
         {
+            if (useCaseHack)
+                caseHacker.emplace();
         }
 
         void createChild(FilenameView name, ChildCreatedCallback callback) override;
     };
 
-    RestoreSink(Descriptor parentDir, OsFilename name, bool startFsync = false, RestoreSinkHooks * hooks = nullptr)
+    /**
+     * @param useCaseHack Whether to apply the case hack (see
+     * `case-hack.hh`) to the names of the children of directories. It is
+     * never applied to @p name itself.
+     */
+    RestoreSink(
+        Descriptor parentDir,
+        OsFilename name,
+        bool startFsync = false,
+        RestoreSinkHooks * hooks = nullptr,
+        bool useCaseHack = useCaseHackByDefault())
         : hooks{hooks}
         , parentDir{parentDir}
         , name{std::move(name)}
         , startFsync{startFsync}
+        , useCaseHack{useCaseHack}
     {
     }
 
@@ -250,8 +275,11 @@ public:
      * @throws Error if @p dstPath is empty, or its last component is
      * not a valid file name (e.g. `.` or `..`).
      */
-    static RestoreSink
-    forPath(const std::filesystem::path & dstPath, bool startFsync, RestoreSinkHooks * hooks = nullptr);
+    static RestoreSink forPath(
+        const std::filesystem::path & dstPath,
+        bool startFsync,
+        RestoreSinkHooks * hooks = nullptr,
+        bool useCaseHack = useCaseHackByDefault());
 
     void createDirectory(DirectoryCreatedCallback callback) override;
 

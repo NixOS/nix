@@ -39,6 +39,7 @@ sources = files(
   'bump-memory-resource.cc',
   'canon-path-shared.cc',
   'canon-path.cc',
+  'case-hack.cc',
   'checked-arithmetic.cc',
   'chunked-vector.cc',
   'closure.cc',

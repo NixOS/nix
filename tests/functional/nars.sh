@@ -135,7 +135,7 @@ expectStderr 1 nix-store "${opts[@]}" --restore "$TEST_ROOT/case/." < case.nar |
 # collides with another entry (e.g. a directory containing 'Test',
 # 'Test~nix~case~hack~1' and 'test').
 rm -rf "$TEST_ROOT/case"
-expectStderr 1 nix-store "${opts[@]}" --restore "$TEST_ROOT/case" < case-collision.nar | grepQuiet "NAR contains file name 'test' that collides with case-hacked file name 'Test~nix~case~hack~1'"
+expectStderr 1 nix-store "${opts[@]}" --restore "$TEST_ROOT/case" < case-collision.nar | grepQuiet "file name 'test' collides with case-hacked file name 'Test~nix~case~hack~1'"
 
 # Deserializing a NAR that contains file names that Unicode-normalize to the
 # same name should fail on macOS and specific Linux setups (typically ZFS with
