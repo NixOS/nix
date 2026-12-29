@@ -4,15 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-#include "../signals-private.hh"
-
 namespace nix {
-
-void triggerInterrupt()
-{
-    _isInterrupted.store(true, std::memory_order_relaxed);
-    detail::triggerSignalCallbacks(SignalType::Int);
-}
 
 BOOL WINAPI controlEventHandler(DWORD fdwCtrlType)
 {

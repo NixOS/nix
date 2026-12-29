@@ -2,6 +2,8 @@
 #include "nix/util/sync.hh"
 #include "nix/util/util.hh"
 
+#include "signals-private.hh"
+
 namespace nix {
 
 void Interrupted::anchor() {}
@@ -95,6 +97,12 @@ void triggerSignalCallbacks(SignalType type)
 }
 
 } // namespace detail
+
+void triggerInterrupt()
+{
+    _isInterrupted.store(true, std::memory_order_relaxed);
+    detail::triggerSignalCallbacks(SignalType::Int);
+}
 
 namespace {
 
