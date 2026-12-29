@@ -432,11 +432,18 @@ Value & AttrCursor::getValue()
     return **_value;
 }
 
-void AttrCursor::fetchCachedValue()
+bool AttrCursor::isCachedFailure()
 {
+    if (!root->db)
+        return false;
     if (!cachedValue)
         cachedValue = root->db->getAttr(getKey());
-    if (cachedValue && std::get_if<failed_t>(&cachedValue->second) && parent)
+    return cachedValue && std::holds_alternative<failed_t>(cachedValue->second);
+}
+
+void AttrCursor::fetchCachedValue()
+{
+    if (isCachedFailure() && parent)
         throw CachedEvalError(parent->first, parent->second);
 }
 

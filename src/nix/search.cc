@@ -106,6 +106,9 @@ struct CmdSearch : InstallableValueCommand, MixJSON
                     }
                 };
 
+                if (attrPath.size() > 0 && attrPathS[0] == "legacyPackages" && cursor.isCachedFailure())
+                    return;
+
                 if (cursor.isDerivation()) {
                     DrvName name(cursor.getAttr(state->s.name)->getString());
 

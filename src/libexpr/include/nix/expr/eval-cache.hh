@@ -195,6 +195,14 @@ public:
 
     bool isDerivation();
 
+    /**
+     * Return true if this attribute is already recorded as having failed
+     * evaluation in the evaluation cache, without forcing evaluation or
+     * throwing `CachedEvalError`. (Returns true for a cached failure on
+     * the root cursor as well.)
+     */
+    bool isCachedFailure();
+
     Value & forceValue();
 
     /**
