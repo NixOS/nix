@@ -180,8 +180,15 @@ lookupInRegistries(const Settings & settings, Store & store, const Input & _inpu
     int n = 0;
     Input input(_input);
 
-    if (useRegistries == UseRegistries::No)
-        return {input, extraAttrs};
+    if (useRegistries == UseRegistries::No || !settings.useRegistries) {
+        if (input.isDirect())
+            return {input, extraAttrs};
+        if (!settings.useRegistries)
+            throw Error(
+                "'%s' is an indirect flake reference, but registry lookups are disabled by the 'use-registries' setting",
+                input.to_string());
+        throw Error("'%s' is an indirect flake reference, but registry lookups are not allowed", input.to_string());
+    }
 
 restart:
 

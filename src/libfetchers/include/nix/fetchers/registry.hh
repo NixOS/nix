@@ -63,8 +63,13 @@ enum class UseRegistries : int {
 };
 
 /**
- * Rewrite a flakeref using the registries. If `filter` is set, only
- * use the registries for which the filter function returns true.
+ * Rewrite an input using the registries.
+ *
+ * `useRegistries` can be used to restrict the use of registries
+ * beyond its setting. I.e. disabling registry access through
+ * the settings takes precedence over the value of the `useRegistries` argument.
+ *
+ * With the use of registries disabled, indirect inputs cause an error.
  */
 std::pair<Input, Attrs>
 lookupInRegistries(const Settings & settings, Store & store, const Input & input, UseRegistries useRegistries);
