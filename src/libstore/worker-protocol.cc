@@ -28,6 +28,7 @@ const WorkerProto::Version WorkerProto::latest = {
             std::string{WorkerProto::featureRealisationWithPath},
             std::string{WorkerProto::featureDeleteDeadSpecificReferrers},
             std::string{WorkerProto::featureAddTempRoots},
+            std::string{WorkerProto::featureJSONBuildResult},
         },
 };
 
@@ -300,6 +301,9 @@ void WorkerProto::Serialise<KeyedBuildResult>::write(
 
 BuildResult WorkerProto::Serialise<BuildResult>::read(const StoreDirConfig & store, WorkerProto::ReadConn conn)
 {
+    if (conn.version.features.contains(WorkerProto::featureJSONBuildResult))
+        return nlohmann::json::parse(readString(conn.from)).get<BuildResult>();
+
     BuildResult res;
     BuildResult::Success success;
 
@@ -354,6 +358,12 @@ BuildResult WorkerProto::Serialise<BuildResult>::read(const StoreDirConfig & sto
 void WorkerProto::Serialise<BuildResult>::write(
     const StoreDirConfig & store, WorkerProto::WriteConn conn, const BuildResult & res)
 {
+    if (conn.version.features.contains(WorkerProto::featureJSONBuildResult)) {
+        /* Error messages may contain invalid UTF-8, so replace it rather than throwing. */
+        conn.to << nlohmann::json(res).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        return;
+    }
+
     /* The protocol predates the use of sum types (std::variant) to
        separate the success or failure cases. As such, it transits some
        success- or failure-only fields in both cases. This helper
