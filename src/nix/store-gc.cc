@@ -44,8 +44,8 @@ struct CmdStoreGC : StoreCommand, MixDryRun
         options.action = dryRun ? GCOptions::gcReturnDead : GCOptions::gcDeleteDead;
         options.pathsToDelete = GCOptions::WholeStore{};
         GCResults results;
-        Finally printer([&] { printFreed(dryRun, results); });
         gcStore.collectGarbage(options, results);
+        printFreed(dryRun, results);
     }
 };
 

@@ -371,7 +371,7 @@ struct GCLimitReached
 {};
 
 void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
-{
+try {
     const auto & gcSettings = config->getLocalSettings().getGCSettings();
 
     bool shouldDelete = options.action == GCOptions::gcDeleteDead || options.action == GCOptions::gcDeleteSpecific;
@@ -587,11 +587,10 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
 
         printInfo("deleting '%1%'", path);
 
-        results.paths.insert(path);
-
         uint64_t bytesFreed = 0;
         deleteStorePath(realPath, bytesFreed, isKnownPath);
 
+        results.paths.insert(path);
         results.bytesFreed += bytesFreed;
 
         if (results.bytesFreed > options.maxFreed) {
@@ -920,6 +919,14 @@ void LocalStore::collectGarbage(const GCOptions & options, GCResults & results)
 
     /* While we're at it, vacuum the database. */
     // if (options.action == GCOptions::gcDeleteDead) vacuumDB();
+} catch (BaseError & e) {
+    if (options.action == GCOptions::gcDeleteDead || options.action == GCOptions::gcDeleteSpecific)
+        e.addTrace(
+            {},
+            "after deleting %d store paths (%s freed from completed deletions)",
+            results.paths.size(),
+            renderSize(results.bytesFreed));
+    throw;
 }
 
 void LocalStore::autoGC(bool sync)
