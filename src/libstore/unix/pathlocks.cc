@@ -136,6 +136,10 @@ void PathLocks::unlock()
         if (deletePaths)
             deleteLockFile(i.second, i.first);
 
+        if (flock(i.first, LOCK_UN) == -1) {
+            printError("error (ignored): cannot release lock on %1%", PathFmt(i.second));
+        }
+
         if (close(i.first) == -1)
             printError("error (ignored): cannot close lock file on %1%", PathFmt(i.second));
 
