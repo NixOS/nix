@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "nix/util/memory-source-accessor.hh"
+#include "nix/util/pos-table.hh"
 #include "nix/util/position.hh"
 
 namespace nix {
@@ -119,6 +121,23 @@ TEST(Position, example_1)
     Pos start(2, 5, o);
     Pos end(2, 22, o);
     ASSERT_EQ(start.getSnippetUpTo(end), "/** Very close */");
+}
+
+TEST(Position, getSource_throughSymlink)
+{
+    auto accessor = make_ref<MemorySourceAccessor>();
+    accessor->addSymlink(CanonPath("link"), "real");
+    accessor->addFile(CanonPath("real/t.nix"), "let\n  x = 1;\n  y = 2;\nin\nthrow \"boom\"\n");
+
+    Pos::Origin origin = SourcePath{accessor, CanonPath("link/t.nix")};
+    Pos pos(0, 25, origin);
+    ASSERT_EQ(pos.getSource(), "let\n  x = 1;\n  y = 2;\nin\nthrow \"boom\"\n");
+
+    PosTable positions;
+    auto o = positions.addOrigin(origin, 26);
+    auto p = positions.add(o, 25);
+    ASSERT_EQ(positions[p].line, 5);
+    ASSERT_EQ(positions[p].column, 1);
 }
 
 } // namespace nix

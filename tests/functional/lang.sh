@@ -52,6 +52,12 @@ HOME="$TEST_ROOT/home-import-test" nix-instantiate --eval --strict --impure -E '
 HOME="$TEST_ROOT/home-import-test" nix-instantiate --eval --strict --impure -E 'import ~/./.' | grepQuiet success
 HOME="$TEST_ROOT" nix-instantiate --eval --strict --impure -E 'import ~/home-import-test/.' | grepQuiet success
 
+# Error positions must be correct when the path has a symlinked component.
+mkdir -p "$TEST_ROOT/symlink-pos/real"
+printf 'let\n  x = 1;\n  y = 2;\nin\nthrow "boom"\n' > "$TEST_ROOT/symlink-pos/real/t.nix"
+ln -s "$TEST_ROOT/symlink-pos/real" "$TEST_ROOT/symlink-pos/link"
+expectStderr 1 nix-instantiate --eval --strict "$TEST_ROOT/symlink-pos/link/t.nix" | grepQuiet 't.nix:5:1'
+
 set +x
 
 badDiff=0
