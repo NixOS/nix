@@ -1,7 +1,13 @@
+#include <string>
+#include <vector>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "nix/expr/tests/libexpr.hh"
+#include "nix/util/finally.hh"
+#include "nix/util/logging.hh"
+#include "nix/util/terminal.hh"
 
 namespace nix {
 
@@ -52,6 +58,43 @@ TEST_F(ErrorTraceTest, NestedThrows)
             ASSERT_FALSE(&e.info() == &e2.info());
         }
     }
+}
+
+TEST_F(ErrorTraceTest, CallFunctionShowTrace)
+{
+    const auto prev = loggerSettings.showTrace.get();
+    Finally restore{[&] { loggerSettings.showTrace.assign(prev); }};
+
+    auto expectTraces = [&](const char * expr, const std::vector<std::string> & expected) {
+        SCOPED_TRACE(expr);
+        try {
+            eval(expr);
+            ADD_FAILURE() << "expected ThrownError";
+        } catch (const ThrownError & e) {
+            std::vector<std::string> actual;
+            for (const auto & t : e.info().traces)
+                actual.push_back(stripANSIEscapes(t.hint.str()));
+            EXPECT_EQ(actual, expected);
+        }
+    };
+
+    loggerSettings.showTrace.assign(false);
+    expectTraces("let f = x: y: g y; g = z: throw z; in f 1 \"boom\"", {"while calling the 'throw' builtin"});
+    expectTraces(
+        "builtins.all (x: throw x) [ \"boom\" ]",
+        {"while calling the 'all' builtin", "while calling the 'throw' builtin"});
+
+    loggerSettings.showTrace.assign(true);
+    expectTraces(
+        "let f = x: y: g y; g = z: throw z; in f 1 \"boom\"",
+        {"from call site",
+         "while calling 'f'",
+         "from call site",
+         "while calling 'g'",
+         "while calling the 'throw' builtin"});
+    expectTraces(
+        "builtins.all (x: throw x) [ \"boom\" ]",
+        {"while calling the 'all' builtin", "while calling anonymous lambda", "while calling the 'throw' builtin"});
 }
 
 } /* namespace nix */
