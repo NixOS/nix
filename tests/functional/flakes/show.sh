@@ -114,6 +114,35 @@ assert show_output.packages.${builtins.currentSystem}.default == { };
 true
 '
 
+# Test that `nixConfig` re-enables IFD only when trusted. The untrusted case
+# runs first because the eval cache keeps successes but not IFD errors.
+cat >flake.nix <<EOF
+{
+  nixConfig.allow-import-from-derivation = true;
+  outputs = { self }: with import ./config.nix; {
+    packages.$system.default = import (mkDerivation {
+      name = "ifd-derivation";
+      buildCommand = ''
+        echo '{ type = "derivation"; name = "from-ifd"; }' > \$out
+      '';
+    });
+  };
+}
+EOF
+
+nix flake show --json --no-accept-flake-config < /dev/null > /dev/null 2>"$TEST_ROOT"/stderr
+grepQuiet "ignoring untrusted flake configuration setting 'allow-import-from-derivation'" "$TEST_ROOT/stderr"
+grepQuiet "omitted due to use of import from derivation" "$TEST_ROOT/stderr"
+
+nix flake show --json --accept-flake-config > show-output.json
+# shellcheck disable=SC2016
+nix eval --impure --expr '
+let show_output = builtins.fromJSON (builtins.readFile ./show-output.json);
+in
+assert show_output.packages.${builtins.currentSystem}.default.name == "from-ifd";
+true
+'
+
 
 # Test that nix keeps going even when packages.$SYSTEM contains not derivations
 cat >flake.nix <<EOF
