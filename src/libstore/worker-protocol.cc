@@ -104,6 +104,28 @@ void WorkerProto::Serialise<BuildMode>::write(
     };
 }
 
+PrintBuildLogsFlag
+WorkerProto::Serialise<PrintBuildLogsFlag>::read(const StoreDirConfig & store, WorkerProto::ReadConn conn)
+{
+    /* A client sends 0 for true. For false, Nix 2.0 to 2.2 send 5, Nix 2.3
+       sends 6, and later versions send 7. */
+    return readNum<unsigned>(conn.from) == 0 ? PrintBuildLogsFlag::Print : PrintBuildLogsFlag::DontPrint;
+}
+
+void WorkerProto::Serialise<PrintBuildLogsFlag>::write(
+    const StoreDirConfig & store, WorkerProto::WriteConn conn, const PrintBuildLogsFlag & flag)
+{
+    /* Every daemon since Nix 2.0 takes any value but 0 as false. */
+    switch (flag) {
+    case PrintBuildLogsFlag::Print:
+        conn.to << unsigned{0};
+        break;
+    case PrintBuildLogsFlag::DontPrint:
+        conn.to << unsigned{7};
+        break;
+    }
+}
+
 GCAction WorkerProto::Serialise<GCAction>::read(const StoreDirConfig & store, WorkerProto::ReadConn conn)
 {
     auto temp = readNum<unsigned>(conn.from);
