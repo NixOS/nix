@@ -41,3 +41,13 @@ expect 1 nix eval --impure "$flakeDir#packages.$system.hello.out" 2>&1 | \
 # Test 4: Explicitly accessing legacyPackages.*.hello.out should succeed
 result=$(nix eval --impure --raw "$flakeDir#legacyPackages.$system.hello.out")
 [[ "$result" == "legacyPackages-hello-out" ]]
+errorFlakeDir=$TEST_ROOT/type-error-reported
+
+mkdir -p "$errorFlakeDir"
+cat > "$errorFlakeDir"/flake.nix <<'EOF'
+{ outputs = _: { foo = "${[ ]}"; }; }
+EOF
+
+output=$(expect 1 nix eval --impure "$errorFlakeDir#foo.bar" 2>&1)
+grepQuiet "cannot coerce a list to a string" <<< "$output"
+grepQuietInverse "does not provide attribute" <<< "$output"

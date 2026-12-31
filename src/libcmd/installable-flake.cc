@@ -9,6 +9,7 @@
 #include "nix/expr/eval-error.hh"
 #include "nix/flake/flake.hh"
 #include "nix/expr/eval-cache.hh"
+#include <exception>
 
 #include <nlohmann/json.hpp>
 
@@ -156,6 +157,7 @@ std::vector<ref<eval_cache::AttrCursor>> InstallableFlake::getCursors(EvalState 
 
     Suggestions suggestions;
     auto attrPaths = getActualAttrPaths();
+    std::exception_ptr firstTypeError;
 
     for (auto & attrPath : attrPaths) {
         debug("trying flake output attribute '%s'", attrPath);
@@ -169,12 +171,17 @@ std::vector<ref<eval_cache::AttrCursor>> InstallableFlake::getCursors(EvalState 
             }
         } catch (TypeError & e) {
             debug("error resolving attribute '%s': %s", attrPath, e.msg());
+            if (!firstTypeError)
+                firstTypeError = std::current_exception();
             // Continue to next attribute path
         }
     }
 
-    if (res.size() == 0)
+    if (res.size() == 0) {
+        if (firstTypeError)
+            std::rethrow_exception(firstTypeError);
         throw Error(suggestions, "flake '%s' does not provide attribute %s", flakeRef, showAttrPaths(attrPaths));
+    }
 
     return res;
 }
