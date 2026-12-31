@@ -351,7 +351,7 @@ public:
 
             [nspawn]: https://github.com/NixOS/nix/blob/67bcb99700a0da1395fa063d7c6586740b304598/tests/systemd-nspawn.nix
 
-            Included by default on Linux if the [`auto-allocate-uids`](#conf-auto-allocate-uids) setting is enabled.
+            Included by default on Linux. Builds that require this feature need the [`auto-allocate-uids`](#conf-auto-allocate-uids) setting to be enabled.
         )",
         {},
         // Don't document the machine-specific default value
