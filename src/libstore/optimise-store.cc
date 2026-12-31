@@ -244,38 +244,37 @@ void LocalStore::optimisePath_(
 
     std::filesystem::path tempLink = makeTempPath(config->realStoreDir.get(), ".tmp-link");
 
-    try {
-        std::filesystem::create_hard_link(linkPath, tempLink);
-        inodeHash.insert(st.st_ino);
-    } catch (std::filesystem::filesystem_error & e) {
-        if (e.code() == std::errc::too_many_links) {
+    std::error_code ec;
+    create_hard_link(linkPath, tempLink, ec);
+    if (ec) {
+        if (ec == std::errc::too_many_links) {
             /* Too many links to the same file (>= 32000 on most file
-               systems).  This is likely to happen with empty files.
+               systems).  This is likely to happen with empty/tiny files.
                Just shrug and ignore. */
-            if (st.st_size)
-                printInfo("%1% has maximum number of links", PathFmt(linkPath));
+            debug("%1% has maximum number of links", PathFmt(linkPath));
             return;
         }
-        if (e.code() == std::errc::no_such_file_or_directory) {
+
+        if (ec == std::errc::no_such_file_or_directory) {
             /* A concurrent garbage collection removed the link in the
                links directory. Skip optimising this path; a later pass
                will dedup it. */
             return;
         }
-        throw SystemError(e.code(), "creating hard link from %1% to %2%", PathFmt(linkPath), PathFmt(tempLink));
+
+        throw SystemError(ec, "creating hard link from %1% to %2%", PathFmt(linkPath), PathFmt(tempLink));
     }
 
+    inodeHash.insert(st.st_ino);
+
     /* Atomically replace the old file with the new hard link. */
-    try {
-        std::filesystem::rename(tempLink, path);
-    } catch (std::filesystem::filesystem_error & e) {
-        {
-            std::error_code ec;
-            remove(tempLink, ec); /* Clean up after ourselves. */
-            if (ec)
-                printError("unable to unlink %1%: %2%", PathFmt(tempLink), ec.message());
-        }
-        if (e.code() == std::errc::too_many_links) {
+    rename(tempLink, path, ec);
+    if (ec) {
+        std::error_code ec2;
+        remove(tempLink, ec2); /* Clean up after ourselves. */
+        if (ec2)
+            printError("unable to unlink %1%: %2%", PathFmt(tempLink), ec2.message());
+        if (ec == std::errc::too_many_links) {
             /* Some filesystems generate too many links on the rename,
                rather than on the original link.  (Probably it
                temporarily increases the st_nlink field before
@@ -283,7 +282,7 @@ void LocalStore::optimisePath_(
             debug("%s has reached maximum number of links", PathFmt(linkPath));
             return;
         }
-        throw SystemError(e.code(), "renaming %1% to %2%", PathFmt(tempLink), PathFmt(path));
+        throw SystemError(ec, "renaming %1% to %2%", PathFmt(tempLink), PathFmt(path));
     }
 
     stats.filesLinked++;

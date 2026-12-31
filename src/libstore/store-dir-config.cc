@@ -4,13 +4,25 @@
 #include "nix/store/derivations.hh"
 #include "nix/store/globals.hh"
 #include "nix/util/logging.hh"
+#include "nix/util/result.hh"
 
 namespace nix {
 
-StorePath StoreDirConfig::parseStorePath(std::string_view path) const
+namespace {
+
+enum class CanonStorePathError {
+    Empty,
+#ifndef _WIN32
+    NotAbsolute,
+#endif
+};
+
+} // namespace
+
+static Result<std::filesystem::path, CanonStorePathError> canonStorePath(std::string_view path)
 {
     if (path.empty())
-        throw BadStorePath("empty path is not a valid store path");
+        return CanonStorePathError::Empty;
     // On Windows, `/nix/store` is not a canonical path. More broadly it
     // is unclear whether this function should be using the native
     // notion of a canonical path at all. For example, it makes to
@@ -24,9 +36,29 @@ StorePath StoreDirConfig::parseStorePath(std::string_view path) const
        component), but `canonPath` drops it. */
     if (!p.has_filename())
         p = p.parent_path();
+    return p;
 #else
-    auto p = canonPath(path);
+    std::filesystem::path rawPath{path};
+    if (!rawPath.is_absolute())
+        return CanonStorePathError::NotAbsolute;
+    return canonPath(rawPath);
 #endif
+}
+
+StorePath StoreDirConfig::parseStorePath(std::string_view path) const
+{
+    auto p = valueOr(canonStorePath(path), [&](CanonStorePathError err) {
+        switch (err) {
+        case CanonStorePathError::Empty:
+            throw BadStorePath("empty path is not a valid store path");
+#ifndef _WIN32
+        case CanonStorePathError::NotAbsolute:
+            /* Delegate to canonPath() to throw its "not an absolute path" Error. */
+            (void) canonPath(path);
+            unreachable();
+#endif
+        }
+    });
     if (p.parent_path() != storeDir)
         throw BadStorePath("path %s is not in the Nix store", PathFmt(p));
     return StorePath(p.filename().string());
@@ -49,11 +81,10 @@ StorePath StoreDirConfig::parseStorePathCanonical(std::string_view path) const
 
 std::optional<StorePath> StoreDirConfig::maybeParseStorePath(std::string_view path) const
 {
-    try {
-        return parseStorePath(path);
-    } catch (Error &) {
-        return {};
-    }
+    auto p = canonStorePath(path);
+    if (!p || p.value().parent_path() != storeDir)
+        return std::nullopt;
+    return StorePath::maybeParse(p.value().filename().string());
 }
 
 bool StoreDirConfig::isStorePath(std::string_view path) const

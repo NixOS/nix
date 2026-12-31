@@ -15,6 +15,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size)
         }
     }();
 
+    /* Make sure both code paths behave the same. */
+    auto parsed2 = StorePath::maybeParse(view);
+    if (parsed != parsed2)
+        __builtin_trap();
+
     if (!parsed)
         /* Keep in the corpus. */
         return 0;

@@ -179,23 +179,16 @@ TEST(spawnProgram, nonexistent)
         ex = std::current_exception();
     }
 
-    /* Due to platform differences, we either fail with ExecError or actually successfully spawn
-       the process but fail later. */
-    if (ex) {
-        ASSERT_FALSE(pid);
-        try {
-            std::rethrow_exception(ex);
-        } catch (const ExecError & e) {
-            ASSERT_TRUE(WIFEXITED(e.status));
-            ASSERT_EQ(WEXITSTATUS(e.status), 127);
-        } catch (...) {
-            FAIL();
-        }
-    } else if (pid) {
-        ASSERT_FALSE(ex);
-        int status = pid.wait();
-        ASSERT_TRUE(WIFEXITED(status));
-        ASSERT_EQ(WEXITSTATUS(status), 127);
+    ASSERT_TRUE(ex);
+    ASSERT_FALSE(pid);
+
+    try {
+        std::rethrow_exception(ex);
+    } catch (const ExecError & e) {
+        ASSERT_TRUE(WIFEXITED(e.status));
+        ASSERT_EQ(WEXITSTATUS(e.status), 127);
+    } catch (...) {
+        FAIL();
     }
 }
 
@@ -256,6 +249,26 @@ TEST(RootSpawnProgram, setuidAndSetgid)
 
     ASSERT_TRUE(spawned);
     ASSERT_TRUE(statusOk(spawned.wait()));
+}
+
+TEST(spawnProgram, setSid)
+{
+    auto self = getSelfExe();
+    ASSERT_TRUE(self);
+
+    Pid spawned = spawnProgram(
+        {
+            .program = *self,
+            .args = {"__util_test_spawn_hang"},
+            .setSid = true,
+        },
+        {});
+
+    ASSERT_TRUE(spawned);
+    ASSERT_TRUE(spawned.isSeparatePG());
+    int status = spawned.kill();
+    ASSERT_TRUE(WIFSIGNALED(status));
+    ASSERT_EQ(WTERMSIG(status), SIGKILL);
 }
 
 #endif

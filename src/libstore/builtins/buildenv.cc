@@ -178,7 +178,7 @@ static void builtinBuildenv(const BuiltinBuilderContext & ctx)
         return i->second;
     };
 
-    auto out = ctx.outputs.at("out");
+    const std::filesystem::path out = ctx.outputs.at("out");
 
     /* Convert the stuff we get from the environment back into a
      * coherent data type. */
@@ -204,7 +204,7 @@ static void builtinBuildenv(const BuiltinBuilderContext & ctx)
     auto sink = RestoreSink::forPath(out, /*startFsync=*/false);
     copyRecursive(*profile, CanonPath::root, sink);
 
-    createSymlink(getAttr("manifest"), out + "/manifest.nix");
+    createSymlink(getAttr("manifest"), out / "manifest.nix");
 }
 
 static RegisterBuiltinBuilder registerBuildenv("buildenv", builtinBuildenv);

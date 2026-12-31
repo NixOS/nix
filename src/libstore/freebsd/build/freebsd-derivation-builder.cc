@@ -460,7 +460,7 @@ void ChrootFreeBSDDerivationBuilder::startChild(Descriptor builderOut)
     }
 
     pid = startProcess([&]() {
-        openSlave(builderOut);
+        openSlaveAsStderr(builderOut);
         runChild(args);
     });
 }

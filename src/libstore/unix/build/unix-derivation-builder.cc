@@ -477,11 +477,9 @@ void UnixDerivationBuilderImpl::prepareSandbox()
         throw Error("feature 'uid-range' is not supported on this platform");
 }
 
-void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
+AutoCloseFD UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
 {
-    std::string slaveName = getPtsName(builderOut);
-
-    AutoCloseFD slave = open(slaveName.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
+    AutoCloseFD slave = open(getPtsName(builderOut).c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (!slave)
         throw SysError("opening pseudoterminal slave");
 
@@ -495,6 +493,12 @@ void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
     if (tcsetattr(slave.get(), TCSANOW, &term))
         throw SysError("putting pseudoterminal into raw mode");
 
+    return slave;
+}
+
+void UnixDerivationBuilderImpl::openSlaveAsStderr(Descriptor builderOut)
+{
+    AutoCloseFD slave = openSlave(builderOut);
     if (dup2(slave.get(), STDERR_FILENO) == -1)
         throw SysError("cannot pipe standard error into log file");
 }
@@ -502,7 +506,7 @@ void UnixDerivationBuilderImpl::openSlave(Descriptor builderOut)
 #if NIX_WITH_AWS_AUTH
 std::optional<AwsCredentials> UnixDerivationBuilderImpl::preResolveAwsCredentials()
 {
-    if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
+    if (drv.builder == "builtin:fetchurl") {
         auto url = drv.env.find("url");
         if (url != drv.env.end()) {
             try {
@@ -534,7 +538,7 @@ void UnixDerivationBuilderImpl::startChild(Descriptor builderOut)
     };
 
     pid = startProcess([this, builderOut, args = std::move(args)]() {
-        openSlave(builderOut);
+        openSlaveAsStderr(builderOut);
         runChild(std::move(args));
     });
 }
@@ -856,7 +860,7 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
 #endif
         };
 
-        if (drv.isBuiltin() && drv.builder == "builtin:fetchurl") {
+        if (drv.builder == "builtin:fetchurl") {
             try {
                 ctx.netrcData = readFile(fileTransferSettings.netrcFile.get());
             } catch (SystemError &) {
@@ -892,6 +896,12 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
         /* Indicate that we managed to set up the build environment. */
         writeFull(STDERR_FILENO, std::string("\2\n"));
 
+        /* Wait until the ack is transmitted. On macOS this is pretty crucial,
+           since a quick child exit might drop buffered data and the parent never
+           sees the ack. See c536e00c9deeac58bc4b3299dbc702604c32adbe, which was
+           an incomplete solution at the time. */
+        tcdrain(STDERR_FILENO);
+
         sendException = false;
 
         /* If this is a builtin builder, call it now. This should not return. */
@@ -903,7 +913,6 @@ void UnixDerivationBuilderImpl::runChild(RunChildArgs args)
                     ctx.outputs.insert_or_assign(e.first, store->printStorePath(scratchOutputs.at(e.first)));
 
                 std::string builtinName = drv.builder.substr(8);
-                assert(RegisterBuiltinBuilder::builtinBuilders);
                 if (auto builtin = get(RegisterBuiltinBuilder::builtinBuilders(), builtinName))
                     (*builtin)(ctx);
                 else

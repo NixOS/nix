@@ -35,6 +35,8 @@ export out="\$(jq -r .env.out < "\$2")"
 [[ \$system = x68_46-xunil ]]
 
 printf "\2\n"
+# In a real implementation this needs tcdrain call to make sure that the parent has
+# read the ack.
 
 # In a real external builder, we would now call something like qemu to emulate the system.
 "\$builder" \$args

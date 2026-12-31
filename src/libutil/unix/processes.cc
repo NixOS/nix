@@ -6,7 +6,6 @@
 #include "nix/util/serialise.hh"
 #include "nix/util/signals.hh"
 #include "nix/util/processes.hh"
-#include "nix/util/finally.hh"
 #include "nix/util/config.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/logging.hh"
@@ -20,6 +19,7 @@
 
 #include <grp.h>
 #include <sys/types.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -30,7 +30,6 @@
 
 #ifdef __linux__
 #  include <sys/prctl.h>
-#  include <sys/mman.h>
 #endif
 
 #include "util-unix-config-private.hh"
@@ -259,6 +258,41 @@ static int childEntry(void * arg)
 }
 #endif
 
+void ProcessStack::Deleter::operator()(char * ptr) noexcept
+{
+    if (ptr)
+        ::munmap(ptr, size);
+}
+
+ProcessStack::ProcessStack(std::size_t size)
+    : stack([size] {
+        static const std::size_t pageSize = ::sysconf(_SC_PAGESIZE);
+        /* Align up. */
+        std::size_t pages = (size + pageSize - 1) / pageSize;
+        /* One more for a guard page at the bottom. */
+        std::size_t allocatedSize = (pages + 1) * pageSize;
+        int flags = MAP_PRIVATE;
+#ifdef MAP_STACK
+        /* On Linux, this is a no-op currently. */
+        flags |= MAP_STACK;
+#endif
+#ifdef MAP_ANON
+        flags |= MAP_ANON;
+#else
+        flags |= MAP_ANONYMOUS;
+#endif
+        void * stack_ = ::mmap(0, allocatedSize, PROT_WRITE | PROT_READ, flags, -1, 0);
+        if (stack_ == MAP_FAILED)
+            throw std::bad_alloc();
+        auto ptr = decltype(ProcessStack::stack)(static_cast<char *>(stack_), Deleter(allocatedSize));
+        /* Explicit guard page at the bottom. */
+        if (::mprotect(stack_, pageSize, PROT_NONE) == -1)
+            throw std::bad_alloc();
+        return ptr;
+    }())
+{
+}
+
 pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 {
     using namespace nix::unix;
@@ -308,24 +342,19 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 
     pid_t pid = INVALID_PID;
 
-    if (options.cloneFlags) {
 #ifdef __linux__
-        // Not supported, since then we don't know when to free the stack.
-        assert(!(options.cloneFlags & CLONE_VM));
-
-        size_t stackSize = 1 * 1024 * 1024;
-        auto stack = static_cast<char *>(
-            mmap(0, stackSize, PROT_WRITE | PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0));
-        if (stack == MAP_FAILED)
-            throw SysError("allocating stack");
-
-        Finally freeStack([&] { munmap(stack, stackSize); });
-
-        pid = clone(childEntry, stack + stackSize, options.cloneFlags | SIGCHLD, &wrapper);
-#else
-        throw Error("clone flags are only supported on Linux");
-#endif
+    if (options.cloneFlags) {
+        /* Sharing the address space with the parent is not possible, because:
+           - We modify global state (e.g. replacing the logger above). Same goes
+             for the file descriptor table.
+           - The caller must ensure that the stack lives for as long as the process does.
+             In practice it means only freeing it after waitpid().
+           */
+        assert(!(options.cloneFlags & CLONE_VM) && !(options.cloneFlags & CLONE_FILES));
+        ProcessStack stack(/*1 MiB=*/1 * 1024 * 1024);
+        pid = clone(childEntry, stack.top(), options.cloneFlags | SIGCHLD, &wrapper);
     } else
+#endif
         pid = doFork(wrapper);
 
     if (pid == INVALID_PID)
@@ -340,14 +369,34 @@ pid_t startProcess(fun<void()> processMain, const ProcessOptions & options)
 
 Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fdr)
 {
-    return startProcess(
+    /* Pipe that the child reports errors through. */
+    Pipe childErrorPipe;
+    childErrorPipe.create();
+
+    Pid pid = startProcess(
         [&] {
+            childErrorPipe.readSide.close();
+            /* At all times this fd refers to the pipe that errors should be reported through. */
+            Descriptor errorPipe = childErrorPipe.writeSide.get();
+
             try {
                 if (options.environment)
                     replaceEnv(*options.environment);
 
+                Descriptor maxTo = STDERR_FILENO;
                 std::vector<Descriptor> keepExtraFDs;
+
                 for (const auto & [from, to] : fdr) {
+                    /* Move the pipe into an unoccupied slot if needed. We are the thread
+                       group leader in this process so racy dup() is perfectly fine. */
+                    if (to == errorPipe) {
+                        AutoCloseFD newPipe = ::dup(errorPipe);
+                        if (!newPipe)
+                            throw SysError("moving the error pipe fd");
+                        ::close(errorPipe);
+                        errorPipe = newPipe.release();
+                    }
+
                     /* dup2 does nothing when from == to, but we still need to clear the CLOEXEC flag. */
                     if (from == to) {
                         if (int prev = ::fcntl(from, F_GETFD);
@@ -356,6 +405,7 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
                     } else if (::dup2(from, to) == -1)
                         throw SysError("dupping fd %d -> %d", from, to);
                     keepExtraFDs.push_back(to);
+                    maxTo = std::max(maxTo, to);
                 }
                 if (options.chdir && chdir((*options.chdir).c_str()) == -1)
                     throw SysError("chdir failed");
@@ -374,6 +424,20 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
 
                 restoreProcessContext(options.restoreMounts);
 
+                /* Move the error pipe as low as we can so close_range can do its thing
+                   with least manual close() calls. */
+                Descriptor relocatedErrorPipeFD = maxTo + 1;
+                if (errorPipe != relocatedErrorPipeFD) {
+                    if (::dup2(errorPipe, relocatedErrorPipeFD) == -1)
+                        throw SysError("dupping error pipe");
+                    errorPipe = relocatedErrorPipeFD;
+                }
+
+                /* Mark as CLOEXEC so that it's closed when exec completes, but don't
+                   close it in the initial pass. */
+                closeOnExec(errorPipe);
+                keepExtraFDs.push_back(errorPipe);
+
                 /* Unlike the Linux case, it doesn't matter much that we are closing
                    the FDs before or after restoreProcessContext(), but on Linux
                    it's crucial that it happens *after* restoreProcessContext() call
@@ -383,23 +447,59 @@ Pid spawnProgram(const SpawnOptions & options, std::span<const FdRedirection> fd
                 if (options.setSid && ::setsid() == -1)
                     throw SysError("creating a new session");
 
-                if (options.lookupPath)
-                    execvp(options.program.c_str(), stringsToCharPtrs(args_).data());
                 // This allows you to refer to a program with a pathname relative
                 // to the PATH variable.
+                if (options.lookupPath)
+                    execvp(options.program.c_str(), stringsToCharPtrs(args_).data());
                 else
                     execv(options.program.c_str(), stringsToCharPtrs(args_).data());
 
                 throw SysError("executing %s", PathFmt(options.program));
-            } catch (Error & e) {
-                e.withExitStatus(127); /* Like posix_spawn. */
-                throw;
+            }
+            /* TODO: Under error conditions, we should probably avoid allocations and failable operations and
+               always write at least something to the error pipe. This will have to do for now. */
+            catch (Error & e) {
+                /* If this write fails, everything is FUBAR, so terminating is fine. */
+                FdSink errorSink(errorPipe);
+                errorSink << e;
+                errorSink.flush();
+                _exit(127);
+            } catch (...) {
+                FdSink errorSink(errorPipe);
+                errorSink << Error("unexpected error in child house-keeping");
+                errorSink.flush();
+                _exit(127);
             }
         },
         {
             /* TODO: This isn't really implemented on non-Linux. */
             .dieWithParent = options.dieWithParent,
         });
+
+    childErrorPipe.writeSide.close();
+    StringSink childErrorSink;
+    drainFD(childErrorPipe.readSide.get(), childErrorSink);
+
+    /* We don't write anything to the pipe on success. */
+    if (const auto & errorContent = childErrorSink.s; errorContent.size()) {
+        int status = pid.wait();
+        auto execErr = ExecError(status, "could not start program %1%", PathFmt(options.program));
+
+        try {
+            StringSource errorSource(childErrorSink.s);
+            auto error = readError(errorSource);
+            execErr.addTrace({}, HintFmt("spawn helper process failed: %1%", error.message()));
+        } catch (const SerialisationError & e) {
+            /* Ignore garbage. */
+        }
+
+        throw std::move(execErr);
+    }
+
+    /* If setSid is true, now we should be pretty sure that the child successfully called setsid(). */
+    pid.setSeparatePG(options.setSid);
+
+    return pid;
 }
 
 #endif

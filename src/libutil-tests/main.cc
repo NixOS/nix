@@ -3,11 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <iostream>
 #include <filesystem>
 #include <ranges>
 #include <cstdlib>
 #include <cerrno>
+#include <chrono>
+#include <thread>
 
 #ifndef _WIN32
 #  include <signal.h>
@@ -27,6 +30,12 @@ static int spawnWriteToStdoutAndStderr()
     std::cout << "hi" << std::endl;
     std::cerr << "there" << std::endl;
     return EXIT_SUCCESS;
+}
+
+static int spawnHang()
+{
+    std::this_thread::sleep_for(std::chrono::seconds(std::numeric_limits<unsigned>::max()));
+    abort();
 }
 
 #ifndef _WIN32
@@ -109,6 +118,8 @@ int main(int argc, char ** argv)
             return spawnTrivialMain();
         } else if (argv1 == "__util_test_spawn_write_to_stdout_and_stderr") {
             return spawnWriteToStdoutAndStderr();
+        } else if (argv1 == "__util_test_spawn_hang") {
+            return spawnHang();
         }
 
 #ifndef _WIN32
