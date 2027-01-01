@@ -157,6 +157,11 @@ struct WorkerProto
     static constexpr std::string_view featureAddTempRoots = "addTempRoots";
 
     /**
+     * Feature for appending the exit status to structured STDERR_ERROR replies.
+     */
+    static constexpr std::string_view featureErrorExitStatus = "error-exit-status";
+
+    /**
      * A unidirectional read connection, to be used by the read half of the
      * canonical serializers below.
      */
