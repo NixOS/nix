@@ -166,10 +166,16 @@ public:
     }
 };
 
+/**
+ * Mutex-protected synchronized wrapper; see @ref nix::SyncBase.
+ */
 template<class T>
 using Sync =
     SyncBase<T, std::mutex, std::unique_lock<std::mutex>, std::unique_lock<std::mutex>, std::condition_variable>;
 
+/**
+ * Reader-writer (`std::shared_mutex`) synchronized wrapper; see @ref nix::SyncBase.
+ */
 template<class T>
 using SharedSync = SyncBase<
     T,
