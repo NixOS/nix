@@ -61,6 +61,19 @@ struct CmdCopy : virtual CopyCommand, virtual BuiltPathsCommand, MixProfile, Mix
             stuffToCopy.insert(theseRealisations.begin(), theseRealisations.end());
         }
 
+        if (isRecursive()) {
+            StorePathSet extraRoots;
+            for (const auto & path : stuffToCopy)
+                if (std::holds_alternative<Realisation>(path.raw) && !stuffToCopy.contains(path.path()))
+                    extraRoots.insert(path.path());
+
+            if (!extraRoots.empty()) {
+                StorePathSet closure;
+                srcStore->computeFSClosure(extraRoots, closure);
+                stuffToCopy.insert(closure.begin(), closure.end());
+            }
+        }
+
         copyPaths(*srcStore, *dstStore, stuffToCopy, NoRepair, checkSigs, substitute);
 
         updateProfile(*dstStore, rootPaths);
