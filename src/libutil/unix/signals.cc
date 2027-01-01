@@ -47,12 +47,6 @@ static void signalHandlerThread(sigset_t set)
     }
 }
 
-void triggerInterrupt()
-{
-    _isInterrupted.store(true, std::memory_order_relaxed);
-    detail::triggerSignalCallbacks(SignalType::Int);
-}
-
 sigset_t unix::savedSignalMask;
 bool unix::savedSignalMaskIsSet = false;
 

@@ -719,6 +719,7 @@ struct CompareValues
 
     bool operator()(Value * v1, Value * v2, std::string_view errorCtx) const
     {
+        checkInterrupt();
         try {
             if (v1->type() == nFloat && v2->type() == nInt)
                 return v1->fpoint() < v2->integer().value;
@@ -3377,6 +3378,7 @@ static void prim_listToAttrs(EvalState & state, CallSite callSite, Value * const
     using ElemPtr = decltype(&bindings[0].value);
 
     for (const auto & [n, v2] : enumerate(listView)) {
+        checkInterrupt();
         state.forceAttrs(*v2, noPos, "while evaluating an element of the list passed to builtins.listToAttrs");
 
         auto j = state.getAttr(state.s.name, v2->attrs(), "in a {name=...; value=...;} pair");
@@ -3500,12 +3502,14 @@ static void prim_intersectAttrs(EvalState & state, CallSite callSite, Value * co
 
     if (left.size() < right.size()) {
         for (auto & l : left) {
+            checkInterrupt();
             auto r = right.get(l.name);
             if (r)
                 attrs.insert(*r);
         }
     } else {
         for (auto & r : right) {
+            checkInterrupt();
             auto l = left.get(r.name);
             if (l)
                 attrs.insert(r);
@@ -3537,6 +3541,7 @@ static void prim_catAttrs(EvalState & state, CallSite callSite, Value * const * 
     size_t found = 0;
 
     for (auto v2 : args[1]->listView()) {
+        checkInterrupt();
         state.forceAttrs(
             *v2, noPos, "while evaluating an element in the list passed as second argument to builtins.catAttrs");
         if (auto i = v2->attrs()->get(attrName))
@@ -3621,6 +3626,7 @@ static void prim_mapAttrs(EvalState & state, CallSite callSite, Value * const * 
     auto attrs = state.buildBindings(args[1]->attrs()->size());
 
     for (auto & i : *args[1]->attrs()) {
+        checkInterrupt();
         Value * vName = Value::toPtr(state.symbols[i.name]);
         Value * vFun2 = state.allocValue();
         vFun2->mkApp(args[0], vName);
@@ -3672,6 +3678,7 @@ static void prim_zipAttrsWith(EvalState & state, CallSite callSite, Value * cons
     const auto listItems = args[1]->listView();
 
     for (auto & vElem : listItems) {
+        checkInterrupt();
         state.forceAttrs(
             *vElem, noPos, "while evaluating a value of the list passed as second argument to builtins.zipAttrsWith");
         for (auto & attr : *vElem->attrs())
@@ -3850,8 +3857,10 @@ static void prim_map(EvalState & state, CallSite callSite, Value * const * args,
     state.forceFunction(*args[0], noPos, "while evaluating the first argument passed to builtins.map");
 
     auto list = state.buildList(args[1]->listSize());
-    for (const auto & [n, v] : enumerate(list))
+    for (const auto & [n, v] : enumerate(list)) {
+        checkInterrupt();
         (v = state.allocValue())->mkApp(args[0], args[1]->listView()[n]);
+    }
     v.mkList(list);
 }
 
@@ -4124,6 +4133,7 @@ static void prim_genList(EvalState & state, CallSite callSite, Value * const * a
 
     auto list = state.buildList(len);
     for (const auto & [n, v] : enumerate(list)) {
+        checkInterrupt();
         auto arg = state.allocValue();
         arg->mkInt(n);
         (v = state.allocValue())->mkApp(args[0], arg);
@@ -4941,6 +4951,7 @@ static void prim_replaceStrings(EvalState & state, CallSite callSite, Value * co
     std::string res;
     // Loops one past last character to handle the case where 'from' contains an empty string.
     for (size_t p = 0; p <= s.size();) {
+        checkInterrupt();
         bool found = false;
         auto i = from.begin();
         auto j = to.begin();

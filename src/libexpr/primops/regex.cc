@@ -150,6 +150,7 @@ void prim_split(EvalState & state, CallSite callSite, Value * const * args, Valu
         }
 
         for (auto i = begin; i != end; ++i) {
+            checkInterrupt();
             assert(idx <= 2 * len + 1 - 3);
             const auto & match = *i;
 

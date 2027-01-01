@@ -1,6 +1,7 @@
 #include "nix/expr/json-to-value.hh"
 #include "nix/expr/value.hh"
 #include "nix/expr/eval.hh"
+#include "nix/util/signals.hh"
 
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -66,6 +67,7 @@ class JSONSax : nlohmann::json_sax<json>
 
         void add() override
         {
+            checkInterrupt();
             v = nullptr;
         }
     public:
@@ -91,6 +93,7 @@ class JSONSax : nlohmann::json_sax<json>
 
         void add() override
         {
+            checkInterrupt();
             values.push_back(*v);
             v = nullptr;
         }

@@ -2193,6 +2193,7 @@ void EvalState::concatLists(Value & v, std::span<Value * const> lists, const Pos
     Value * nonEmpty = nullptr;
     size_t len = 0;
     for (auto * list : lists) {
+        checkInterrupt();
         forceList(*list, pos, errorCtx);
         auto l = list->listSize();
         len += l;

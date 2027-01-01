@@ -52,4 +52,52 @@ TEST(SignalCallbacks, deregistrationWaitsForRunningCallback)
     releaser.join();
 }
 
+TEST(InterruptState, flagAndScopedChecksAreIndependent)
+{
+    ClearInterrupt clearInterrupt;
+    setInterrupted(false);
+
+    EXPECT_FALSE(getInterrupted());
+    EXPECT_FALSE(isInterrupted());
+    EXPECT_NO_THROW(checkInterrupt());
+
+    bool cancelOuter = false;
+    bool cancelInner = false;
+    {
+        ScopedInterruptCheck outer([&]() { return cancelOuter; });
+        EXPECT_FALSE(getInterrupted());
+        EXPECT_FALSE(isInterrupted());
+
+        {
+            ScopedInterruptCheck inner([&]() { return cancelInner; });
+            cancelInner = true;
+            EXPECT_FALSE(getInterrupted());
+            EXPECT_TRUE(isInterrupted());
+            EXPECT_THROW(checkInterrupt(), Interrupted);
+
+            /* Toggling the global interrupt flag must not clobber live
+               ScopedInterruptCheck counts. */
+            setInterrupted(true);
+            EXPECT_TRUE(getInterrupted());
+            EXPECT_TRUE(isInterrupted());
+            setInterrupted(false);
+            EXPECT_FALSE(getInterrupted());
+            EXPECT_TRUE(isInterrupted());
+        }
+
+        /* Inner guard destroyed; outer guard is still false. */
+        EXPECT_FALSE(isInterrupted());
+        EXPECT_NO_THROW(checkInterrupt());
+
+        cancelOuter = true;
+        EXPECT_TRUE(isInterrupted());
+        EXPECT_THROW(checkInterrupt(), Interrupted);
+    }
+
+    EXPECT_FALSE(getInterrupted());
+    EXPECT_FALSE(isInterrupted());
+    EXPECT_NO_THROW(checkInterrupt());
+    EXPECT_EQ(detail::interruptState.load(std::memory_order_relaxed), 0u);
+}
+
 } // namespace nix
