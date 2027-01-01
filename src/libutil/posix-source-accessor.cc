@@ -1,3 +1,4 @@
+#include "nix/util/case-hack.hh"
 #include "nix/util/source-accessor.hh"
 #include "nix/util/file-system-at.hh"
 #include "nix/util/lru-cache.hh"
@@ -14,6 +15,7 @@
 
 #ifndef _WIN32
 #  include <sys/resource.h>
+#  include <unistd.h> // for `fpathconf` and `_PC_CASE_SENSITIVE`
 
 #  include "unix/unix-modes.hh"
 #endif
@@ -297,6 +299,56 @@ private:
         }
     }
 
+    /**
+     * Whether to undo the case hack; see `case-hack.hh`.
+     *
+     * If so, every path we are given has the real names. So does every
+     * key of `dirFdCache`. Only `fsPath`, and what we pass to the OS,
+     * has the names on the host file system.
+     */
+    const bool useCaseHack;
+
+    /**
+     * The name on the host file system of the entry @p name of the
+     * directory @p dir.
+     *
+     * @param dirPath The path of @p dir, for error messages.
+     */
+    OsFilename hostNameOf(Descriptor dir, const CanonPath & dirPath, FilenameView name);
+
+    /**
+     * Like the other overload, for the last component of @p path.
+     */
+    OsFilename hostNameOf(Descriptor parentDir, const CanonPath & path);
+
+    /**
+     * @p path with the names on the host file system. Components that do
+     * not exist are left alone.
+     */
+    OsCanonPath hostPathOf(const CanonPath & path);
+
+    /**
+     * Read all entries of a directory, with their names on the host file
+     * system.
+     *
+     * @param dirFdOwning Must have its own read position.
+     * @param path For error messages.
+     */
+    DirEntries readHostDirectory(AutoCloseFD dirFdOwning, const CanonPath & path);
+
+    /**
+     * Open the directory @p relPath beneath @p startFd, which is at
+     * @p anchor, looking up the host name of every component.
+     *
+     * @param cb Given ownership of each intermediate directory, with its
+     * path relative to @p startFd. May be null.
+     */
+    Result<AutoCloseFD, NativeError> openTraversableCaseHacked(
+        Descriptor startFd,
+        const OsCanonPath & anchor,
+        const OsCanonPath & relPath,
+        const std::function<void(AutoCloseFD, OsCanonPath)> & cb);
+
     void insertIntoDirFdCache(const OsCanonPath & key, ref<AutoCloseFD> fd)
     {
         assert(dirFdCache);
@@ -355,12 +407,14 @@ public:
         AutoCloseFD fd,
         OsString path,
         bool trackLastModified,
+        bool useCaseHack,
         unsigned dirFdCacheSize,
         const PosixDirectorySourceAccessor * parent = nullptr)
         : PosixSourceAccessorBase(trackLastModified)
         , dirFd(std::move(fd))
         , fsPath(std::move(path))
         , parent(parent)
+        , useCaseHack(useCaseHack)
     {
         displayPrefix.clear(); /* Isn't used. */
         if (dirFdCacheSize)
@@ -403,7 +457,7 @@ public:
         const std::filesystem::path absPath = getAbsPath();
         if (path.isRoot())
             return absPath;
-        return absPath / path.rel(); /* RHS *must* be a relative path. */
+        return absPath / hostPathOf(path).path(); /* RHS *must* be a relative path. */
     }
 
     std::string showPath(const CanonPath & path) override
@@ -443,6 +497,142 @@ static CanonPath portablePathOf(const SymlinkNotAllowed & e)
 static OsFilename osBaseNameOf(const CanonPath & path)
 {
     return OsFilename{*path.baseName()};
+}
+
+/**
+ * Whether @p dir has an entry that the OS finds under @p name.
+ */
+static bool hasEntry(Descriptor dir, const Filename & name)
+{
+    try {
+        return maybeFstatat(dir, OsFilename{name}).has_value();
+    } catch (SystemError & e) {
+        /* The case hack suffix can cause this. */
+        if (e.is(std::errc::filename_too_long))
+            return false;
+        throw;
+    }
+}
+
+/**
+ * Whether names in @p dir that differ only in case might be distinct.
+ *
+ * macOS can tell us, with `_PC_CASE_SENSITIVE`. If we cannot find out, we
+ * have to assume so.
+ */
+static bool mayBeCaseSensitive([[maybe_unused]] Descriptor dir)
+{
+#ifdef _PC_CASE_SENSITIVE
+    return ::fpathconf(dir, _PC_CASE_SENSITIVE) != 0;
+#else
+    return true;
+#endif
+}
+
+OsFilename PosixDirectorySourceAccessor::hostNameOf(Descriptor dir, const CanonPath & dirPath, FilenameView name)
+{
+    /* No real name has the suffix, so this is somebody using the name on
+       the host file system. */
+    if (!useCaseHack || name.str().find(caseHackSuffix) != std::string_view::npos)
+        return OsFilename{name};
+
+    /* Only reading the whole directory tells us for sure what the name
+       is, so first try to rule out that we need to.
+
+       If the OS ignores case, any name like this one having a suffix
+       means that there is one with the number 1. Then even if @p name
+       seems to exist, it might really be e.g. `Foo` rather than `foo`.
+
+       If the OS doesn't ignore case, `foo` might have number 2, and
+       `Foo` number 1. But then `foo` doesn't seem to exist. */
+    auto first = Filename::fromStringUnchecked(std::string{name.str()} + std::string{caseHackSuffix} + "1");
+    if (!hasEntry(dir, first) && (!mayBeCaseSensitive(dir) || hasEntry(dir, name)))
+        return OsFilename{name};
+
+    auto readable = reopenDirectory(dir);
+    if (!readable) {
+        /* We may be allowed to traverse the directory but not read it. */
+        if (NativeSysError::toErrorCode(readable.error()) == std::errc::permission_denied)
+            return OsFilename{name};
+        throw NativeSysError(readable.error(), "opening directory '%s'", showPath(dirPath));
+    }
+    auto entries = readHostDirectory(std::move(readable).value(), dirPath);
+    if (!entries.contains(name)) {
+        /* Names with the suffix sort after the name itself. */
+        auto prefix = std::string{name.str()} + std::string{caseHackSuffix};
+        auto i = entries.lower_bound(FilenameView::fromStringUnchecked(prefix));
+        if (i != entries.end() && i->first.str().starts_with(prefix))
+            return OsFilename{i->first};
+    }
+    return OsFilename{name};
+}
+
+OsFilename PosixDirectorySourceAccessor::hostNameOf(Descriptor parentDir, const CanonPath & path)
+{
+    if (!useCaseHack)
+        return osBaseNameOf(path);
+    return hostNameOf(parentDir, *path.parent(), *path.baseName());
+}
+
+OsCanonPath PosixDirectorySourceAccessor::hostPathOf(const CanonPath & path)
+{
+    if (!useCaseHack || path.isRoot())
+        return path;
+    auto res = hostPathOf(*path.parent());
+    try {
+        if (auto opened = openParent(path)) {
+            res = res / hostNameOf(opened.value().fd, path);
+            return res;
+        }
+    } catch (SymlinkNotAllowed &) {
+        /* We don't follow symlinks, so there is nothing to look up. */
+    }
+    res = res / osBaseNameOf(path);
+    return res;
+}
+
+Result<AutoCloseFD, NativeError> PosixDirectorySourceAccessor::openTraversableCaseHacked(
+    Descriptor startFd,
+    const OsCanonPath & anchor,
+    const OsCanonPath & relPath,
+    const std::function<void(AutoCloseFD, OsCanonPath)> & cb)
+{
+    AutoCloseFD current;
+    /* The path of `current`, relative to `startFd`. */
+    OsCanonPath currentPath;
+
+    for (const OsFilename & component : relPath) {
+        auto currentFd = current ? current.get() : startFd;
+        auto name = component.toPortable();
+        auto dirPath = (anchor / currentPath).toPortable();
+        try {
+            auto next = openFileEnsureBeneathNoSymlinks(
+                currentFd,
+                OsCanonPath{hostNameOf(currentFd, dirPath, name)},
+#ifdef _WIN32
+                FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                FILE_DIRECTORY_FILE,
+                FILE_OPEN
+#else
+                /* As to not require read permissions on the directory. */
+                unix::traversableDirAccessMode | O_DIRECTORY | O_CLOEXEC,
+                0
+#endif
+            );
+            if (!next)
+                return outcome::failure(next.error());
+            /* Only now are we done with it. */
+            if (current && cb)
+                cb(std::move(current), currentPath);
+            current = std::move(next).value();
+        } catch (SymlinkNotAllowed &) {
+            auto p = dirPath / name;
+            throw SymlinkNotAllowed(p, "path '%s' (or its ancestor) is a symlink", showPath(p));
+        }
+        currentPath = currentPath / component;
+    }
+
+    return outcome::success(std::move(current));
 }
 
 std::function<void(AutoCloseFD, OsCanonPath)> PosixDirectorySourceAccessor::makeDirFdCallback()
@@ -509,6 +699,15 @@ PosixDirectorySourceAccessor::openParent(const CanonPath & path)
         }
     }
 
+    if (useCaseHack) {
+        auto parentFdOwning = openTraversableCaseHacked(startFd, anchor, relPath, cb);
+        if (!parentFdOwning)
+            return outcome::failure(parentFdOwning.error());
+        auto fd = parentFdOwning.value().get();
+        return outcome::success(
+            OpenedParent{fd, make_ref<AutoCloseFD>(std::move(parentFdOwning).value()), std::move(parent)});
+    }
+
     try {
         auto parentFdOwning = openFileEnsureBeneathNoSymlinks(
             startFd,
@@ -573,7 +772,7 @@ std::optional<SourceAccessor::Stat> PosixDirectorySourceAccessor::maybeLstat(con
         if (parentFd == INVALID_DESCRIPTOR)
             return std::nullopt;
 
-        auto maybeSt = maybeFstatat(parentFd, osBaseNameOf(path));
+        auto maybeSt = maybeFstatat(parentFd, hostNameOf(parentFd, path));
         if (!maybeSt)
             return std::nullopt;
         st = std::move(*maybeSt);
@@ -596,7 +795,7 @@ void PosixDirectorySourceAccessor::readFile(const CanonPath & path, Sink & sink,
         fileFd = valueOr(
             openFileEnsureBeneathNoSymlinks(
                 parentFd,
-                osBaseNameOf(path),
+                hostNameOf(parentFd, path),
 #ifdef _WIN32
                 /* No `FILE_NON_DIRECTORY_FILE`, so that a directory is
                    reported as `NotARegularFile` below, like on Unix.
@@ -614,9 +813,7 @@ void PosixDirectorySourceAccessor::readFile(const CanonPath & path, Sink & sink,
                 throw NativeSysError(err, "opening '%s'", showPath(path));
             });
     } catch (SymlinkNotAllowed & e) {
-        auto parent = path.parent().value();
-        auto p = parent / portablePathOf(e);
-        throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
+        throw SymlinkNotAllowed(path, "path '%s' is a symlink", showPath(path));
     }
 
     auto st = nix::fstat(fileFd.get());
@@ -644,7 +841,7 @@ AutoCloseFD PosixDirectorySourceAccessor::openSubdirectory(const CanonPath & pat
             dirFdOwning = valueOr(
                 openFileEnsureBeneathNoSymlinks(
                     parentFd,
-                    osBaseNameOf(path),
+                    hostNameOf(parentFd, path),
 #ifdef _WIN32
                     FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
                     FILE_DIRECTORY_FILE
@@ -658,9 +855,7 @@ AutoCloseFD PosixDirectorySourceAccessor::openSubdirectory(const CanonPath & pat
                     throw NativeSysError(err, "opening directory '%s'", showPath(path));
                 });
         } catch (SymlinkNotAllowed & e) {
-            auto parent = path.parent().value();
-            auto p = parent / portablePathOf(e);
-            throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
+            throw SymlinkNotAllowed(path, "path '%s' is a symlink", showPath(path));
         }
     }
 
@@ -669,7 +864,29 @@ AutoCloseFD PosixDirectorySourceAccessor::openSubdirectory(const CanonPath & pat
 
 SourceAccessor::DirEntries PosixDirectorySourceAccessor::readDirectory(const CanonPath & path)
 try {
-    AutoCloseFD dirFdOwning = openSubdirectory(path);
+    auto hostEntries = readHostDirectory(openSubdirectory(path), path);
+    if (!useCaseHack)
+        return hostEntries;
+
+    DirEntries entries;
+    /* What the real names were on the host, for error messages. */
+    std::map<Filename, Filename> hostNames;
+    for (auto & [hostName, type] : hostEntries) {
+        auto name = removeCaseHack(hostName);
+        if (auto [i, isNew] = hostNames.emplace(name, hostName); !isNew)
+            throw Error(
+                "file name collision between '%s' and '%s'", showPath(path / i->second), showPath(path / hostName));
+        entries.emplace(std::move(name), type);
+    }
+    return entries;
+} catch (SymlinkNotAllowed & e) {
+    auto p = portablePathOf(e);
+    throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
+}
+
+SourceAccessor::DirEntries
+PosixDirectorySourceAccessor::readHostDirectory(AutoCloseFD dirFdOwning, const CanonPath & path)
+{
     DirEntries entries;
 
     // TODO: Make DirectoryIterator work from descriptors so we can
@@ -753,9 +970,6 @@ try {
 #endif
 
     return entries;
-} catch (SymlinkNotAllowed & e) {
-    auto p = portablePathOf(e);
-    throw SymlinkNotAllowed(p, "path '%s' is a symlink", showPath(p));
 }
 
 void PosixDirectorySourceAccessor::readDirectory(
@@ -764,7 +978,12 @@ void PosixDirectorySourceAccessor::readDirectory(
 {
     auto fd = openSubdirectory(dirPath);
     PosixDirectorySourceAccessor accessor{
-        std::move(fd), string_to_os_string(dirPath.rel()), trackLastModified, /*dirFdCacheSize=*/0, this};
+        std::move(fd),
+        useCaseHack ? hostPathOf(dirPath).path().native() : string_to_os_string(dirPath.rel()),
+        trackLastModified,
+        useCaseHack,
+        /*dirFdCacheSize=*/0,
+        this};
     callback(accessor, CanonPath::root);
     PosixSourceAccessorBase::maybeUpdateMtime(accessor.mtime);
 }
@@ -777,7 +996,7 @@ try {
     auto [parentFd, parentFdOwning] = openParentAndUpsert(path, /*ignoreMissing=*/false);
 
     try {
-        return os_string_to_string(readLinkAt(parentFd, osBaseNameOf(path)));
+        return os_string_to_string(readLinkAt(parentFd, hostNameOf(parentFd, path)));
     } catch (NativeSysError & e) {
 #ifdef _WIN32
         if (e.lastError == ERROR_NOT_A_REPARSE_POINT || e.lastError == ERROR_REPARSE_TAG_INVALID)
@@ -997,6 +1216,7 @@ ref<SourceAccessor> makeFSSourceAccessor(std::filesystem::path root, MakeFSSourc
             std::move(fd).value(),
             std::move(root),
             params.trackLastModified,
+            params.useCaseHack,
             PosixDirectorySourceAccessor::getGlobalFdLimit() / 8);
         PosixDirectorySourceAccessor::registerAccessor(res);
         return res;

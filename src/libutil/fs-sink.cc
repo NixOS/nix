@@ -83,7 +83,8 @@ static GlobalConfig::Register r1(&restoreSinkSettings);
 
 } // namespace
 
-RestoreSink RestoreSink::forPath(const std::filesystem::path & dstPath_, bool startFsync, RestoreSinkHooks * hooks)
+RestoreSink RestoreSink::forPath(
+    const std::filesystem::path & dstPath_, bool startFsync, RestoreSinkHooks * hooks, bool useCaseHack)
 {
     if (dstPath_.empty())
         throw Error("restore destination path is empty");
@@ -110,7 +111,7 @@ RestoreSink RestoreSink::forPath(const std::filesystem::path & dstPath_, bool st
     auto parentFd = valueOr(
         openDirectory(parentPath, FinalSymlink::Follow),
         NIX_THROW_NATIVE_SYS_ERROR_HANDLER("opening parent directory of %s", PathFmt(dstPath)));
-    RestoreSink sink{parentFd.get(), std::move(name), startFsync, hooks};
+    RestoreSink sink{parentFd.get(), std::move(name), startFsync, hooks, useCaseHack};
     sink.ownedParentDir = std::move(parentFd);
     sink.mustBeDirectory = mustBeDirectory;
     return sink;
@@ -120,7 +121,8 @@ void RestoreSink::Directory::createChild(FilenameView name, ChildCreatedCallback
 {
     /* Checked, not asserted: a `Filename` may contain `\` or a drive
        prefix, which on Windows is not a single filename. */
-    RestoreSink childSink{directory.get(), OsFilename::fromPathThrowing(name.str()), startFsync, hooks};
+    auto hostName = OsFilename::fromPortableThrowing(caseHacker ? caseHacker->apply(name) : Filename{name});
+    RestoreSink childSink{directory.get(), std::move(hostName), startFsync, hooks, caseHacker.has_value()};
     callback(childSink);
 }
 
@@ -152,7 +154,7 @@ void RestoreSink::createDirectory(DirectoryCreatedCallback callback)
                 "opening directory %s", PathFmt(descriptorToPath(parentDir) / name.path())));
     }
 
-    Directory dir{std::move(dirFd), startFsync, hooks};
+    Directory dir{std::move(dirFd), startFsync, hooks, useCaseHack};
     callback(dir);
     if (hooks)
         hooks->directoryDone(dir.directory.get());

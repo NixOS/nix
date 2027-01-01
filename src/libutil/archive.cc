@@ -1,5 +1,4 @@
 #include "nix/util/archive.hh"
-#include "nix/util/config-global.hh"
 #include "nix/util/source-accessor.hh"
 #include "nix/util/source-path.hh"
 #include "nix/util/file-system.hh"
@@ -7,43 +6,14 @@
 #include "nix/util/signals.hh"
 #include "nix/util/logging.hh"
 
-#include <strings.h> // for strcasecmp
-
 #include <algorithm>
 #include <limits>
-#include <map>
 
 namespace nix {
-
-struct ArchiveSettings : Config
-{
-private:
-    void anchor() override;
-public:
-
-    Setting<bool> useCaseHack{
-        this,
-#ifdef __APPLE__
-        true,
-#else
-        false,
-#endif
-        "use-case-hack",
-        "Whether to enable a macOS-specific hack for dealing with file name case collisions."};
-};
-
-static ArchiveSettings archiveSettings;
-
-static GlobalConfig::Register rArchiveSettings(&archiveSettings);
 
 PathFilter defaultPathFilter = [](const std::string &) { return true; };
 
 void SourceAccessor::dumpPath(const CanonPath & path, Sink & sink, PathFilter & filter)
-{
-    dumpPath(path, sink, filter, archiveSettings.useCaseHack);
-}
-
-void SourceAccessor::dumpPath(const CanonPath & path, Sink & sink, PathFilter & filter, bool useCaseHack)
 {
     auto dumpContents = [&sink](SourceAccessor & accessor, const CanonPath & path) {
         sink << "contents";
@@ -58,7 +28,7 @@ void SourceAccessor::dumpPath(const CanonPath & path, Sink & sink, PathFilter & 
 
     sink << narVersionMagic1;
 
-    [&sink, &filter, &dumpContents, useCaseHack](
+    [&sink, &filter, &dumpContents](
         this const auto & dump,
         SourceAccessor & accessor,
         const CanonPath & path,
@@ -83,30 +53,13 @@ void SourceAccessor::dumpPath(const CanonPath & path, Sink & sink, PathFilter & 
         else if (st.type == tDirectory) {
             sink << "type" << "directory";
 
-            /* If we're on a case-insensitive system like macOS, undo
-               the case hack applied by restorePath(). */
-            /* Original names, by name with any case hack undone. */
-            std::map<Filename, Filename> unhacked;
-            for (auto & i : accessor.readDirectory(path))
-                if (useCaseHack) {
-                    Filename name = i.first;
-                    if (auto pos = i.first.str().find(caseHackSuffix); pos != std::string::npos) {
-                        debug("removing case hack suffix from '%s'", path / i.first);
-                        /* Only removing the suffix can make the name invalid:
-                           empty, `.` or `..`. */
-                        name = Filename::fromStringThrowing(i.first.str().substr(0, pos));
-                    }
-                    if (!unhacked.emplace(name, i.first).second)
-                        throw Error(
-                            "file name collision between '%s' and '%s'", (path / unhacked.at(name)), (path / i.first));
-                } else
-                    unhacked.emplace(i.first, i.first);
+            auto entries = accessor.readDirectory(path);
 
             accessor.readDirectory(path, [&](SourceAccessor & subdirAccessor, const CanonPath & subdirRelPath) {
-                for (auto & i : unhacked)
-                    if (filter((filterPath / i.first).abs())) {
-                        sink << "entry" << "(" << "name" << i.first.str() << "node";
-                        dump(subdirAccessor, subdirRelPath / i.second, filterPath / i.second, depth + 1);
+                for (auto & [name, _] : entries)
+                    if (filter((filterPath / name).abs())) {
+                        sink << "entry" << "(" << "name" << name.str() << "node";
+                        dump(subdirAccessor, subdirRelPath / name, filterPath / name, depth + 1);
                         sink << ")";
                     }
             });
@@ -121,8 +74,6 @@ void SourceAccessor::dumpPath(const CanonPath & path, Sink & sink, PathFilter & 
         sink << ")";
     }(*this, path, path, 0);
 }
-
-void ArchiveSettings::anchor() {}
 
 time_t dumpPathAndGetMtime(const std::filesystem::path & path, Sink & sink, PathFilter & filter)
 {
@@ -170,15 +121,7 @@ static void parseContents(FileSystemObjectSink::OnRegularFile & sink, Source & s
     readPadding(size, source);
 }
 
-struct CaseInsensitiveCompare
-{
-    bool operator()(const std::string & a, const std::string & b) const
-    {
-        return strcasecmp(a.c_str(), b.c_str()) < 0;
-    }
-};
-
-static void parse(FileSystemObjectSink & sink, Source & source, size_t depth, bool useCaseHack)
+static void parse(FileSystemObjectSink & sink, Source & source, size_t depth)
 {
     if (depth >= narMaxDepth)
         throw badArchive("NAR directory nesting exceeds maximum depth of %d", narMaxDepth);
@@ -231,8 +174,6 @@ static void parse(FileSystemObjectSink & sink, Source & source, size_t depth, bo
 
     else if (type == "directory") {
         sink.createDirectory([&](FileSystemObjectSink::OnDirectory & dirSink) {
-            std::map<std::string, int, CaseInsensitiveCompare> names;
-
             std::string prevName;
 
             while (1) {
@@ -257,27 +198,12 @@ static void parse(FileSystemObjectSink & sink, Source & source, size_t depth, bo
                 if (name <= prevName)
                     throw badArchive("NAR directory is not sorted");
                 prevName = name;
-                if (useCaseHack) {
-                    auto i = names.find(name);
-                    if (i != names.end()) {
-                        debug("case collision between '%1%' and '%2%'", i->first, name);
-                        name += caseHackSuffix;
-                        name += std::to_string(++i->second);
-                        auto j = names.find(name);
-                        if (j != names.end())
-                            throw badArchive(
-                                "NAR contains file name '%s' that collides with case-hacked file name '%s'",
-                                prevName,
-                                j->first);
-                    } else
-                        names[name] = 0;
-                }
 
                 expectTag("node");
 
-                /* Checked above, and the case hack only appends to it. */
+                /* Checked above. */
                 dirSink.createChild(FilenameView::fromStringAsserting(name), [&](FileSystemObjectSink & childSink) {
-                    parse(childSink, source, depth + 1, useCaseHack);
+                    parse(childSink, source, depth + 1);
                 });
 
                 expectTag(")");
@@ -302,11 +228,6 @@ static void parse(FileSystemObjectSink & sink, Source & source, size_t depth, bo
 
 void parseDump(FileSystemObjectSink & sink, Source & source)
 {
-    parseDump(sink, source, archiveSettings.useCaseHack);
-}
-
-void parseDump(FileSystemObjectSink & sink, Source & source, bool useCaseHack)
-{
     std::string version;
     try {
         version = readString(source, narVersionMagic1.size());
@@ -316,7 +237,7 @@ void parseDump(FileSystemObjectSink & sink, Source & source, bool useCaseHack)
     }
     if (version != narVersionMagic1)
         throw badArchive("input doesn't look like a Nix archive");
-    parse(sink, source, 0, useCaseHack);
+    parse(sink, source, 0);
 }
 
 void copyNAR(Source & source, Sink & sink)

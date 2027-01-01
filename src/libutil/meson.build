@@ -173,6 +173,7 @@ sources = [ config_priv_h ] + files(
   'bump-memory-resource.cc',
   'caching-source-accessor.cc',
   'canon-path.cc',
+  'case-hack.cc',
   'checked-arithmetic.cc',
   'compression-algo.cc',
   'compression-settings.cc',

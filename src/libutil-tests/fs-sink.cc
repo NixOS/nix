@@ -35,7 +35,7 @@ ref<MemorySourceAccessor> makeTree(bool withSymlink = true)
 std::string toNar(SourceAccessor & accessor, const CanonPath & path = CanonPath::root)
 {
     StringSink sink;
-    accessor.dumpPath(path, sink, defaultPathFilter, /*useCaseHack=*/false);
+    accessor.dumpPath(path, sink);
     return std::move(sink.s);
 }
 
