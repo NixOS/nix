@@ -65,7 +65,13 @@ endif
 if unit_tests
   subproject('libfetchers-tests')
   subproject('libexpr-test-support')
+endif
+
+if unit_tests or fuzzers
   subproject('libexpr-tests')
+endif
+
+if unit_tests
   subproject('libflake-tests')
 endif
 

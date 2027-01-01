@@ -18,14 +18,29 @@ subdir('nix-meson-build-support/deps-lists')
 
 deps_private_maybe_subproject = [
   dependency('nix-expr'),
-  dependency('nix-expr-c'),
-  dependency('nix-expr-test-support'),
 ]
+if get_option('unit-tests')
+  deps_private_maybe_subproject += [
+    dependency('nix-expr-c'),
+    dependency('nix-expr-test-support'),
+  ]
+endif
 deps_public_maybe_subproject = []
 subdir('nix-meson-build-support/subprojects')
 
 subdir('nix-meson-build-support/export-all-symbols')
 subdir('nix-meson-build-support/windows-version')
+
+subdir('nix-meson-build-support/common')
+
+if get_option('fuzzers')
+  fuzz_dependencies = deps_private + deps_private_no_pkgconfig
+  subdir('fuzz')
+endif
+
+if not get_option('unit-tests')
+  subdir_done()
+endif
 
 rapidcheck = dependency('rapidcheck')
 deps_private += rapidcheck
@@ -50,12 +65,11 @@ config_priv_h = configure_file(
   output : 'expr-tests-config.hh',
 )
 
-subdir('nix-meson-build-support/common')
-
 sources = files(
   'derived-path.cc',
   'error_traces.cc',
   'eval.cc',
+  'from-yaml.cc',
   'json.cc',
   'lazy-fetcher-attr.cc',
   'main.cc',

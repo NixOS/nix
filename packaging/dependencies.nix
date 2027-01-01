@@ -35,6 +35,42 @@ scope: {
     zlibSupport = true;
   };
 
+  # libfyaml 0.9.6 and 1.0.0-rc2 decode some folded and escaped scalars
+  # differently. Check the fromYAML regression tests when updating this pin.
+  libfyaml = stdenv.mkDerivation (
+    {
+      pname = "libfyaml";
+      version = "1.0.0-rc2";
+      src = pkgs.fetchFromGitHub {
+        owner = "pantoniou";
+        repo = "libfyaml";
+        rev = "096a91a6c7199ace63756c1a2c7e44b7f0c52432";
+        hash = "sha256-2avXYEVekrjX2bku+4yfgaBD4uvcmAvbrKl7C2mN1Lk=";
+      };
+      nativeBuildInputs = [ pkgs.buildPackages.cmake ];
+      cmakeFlags = [
+        (lib.cmakeBool "BUILD_SHARED_LIBS" (!stdenv.hostPlatform.isStatic))
+        (lib.cmakeBool "BUILD_TESTING" false)
+        (lib.cmakeBool "ENABLE_NETWORK" false)
+        (lib.cmakeBool "ENABLE_PORTABLE_TARGET" true)
+        (lib.cmakeBool "ENABLE_GENERIC" false)
+        (lib.cmakeBool "ENABLE_REFLECTION" false)
+        (lib.cmakeBool "ENABLE_PYTHON_BINDINGS" false)
+      ];
+    }
+    // lib.optionalAttrs (stdenv.hostPlatform.isUnix && !stdenv.hostPlatform.isStatic) {
+      outputs = [
+        "out"
+        "dev"
+        "bin"
+        "man"
+      ];
+      postInstall = ''
+        moveToOutput "lib/libfyaml.a" "$dev"
+      '';
+    }
+  );
+
   libblake3 = pkgs.libblake3.override {
     useTBB =
       !(
