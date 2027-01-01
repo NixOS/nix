@@ -89,3 +89,17 @@ path10=$(nix-build --no-out-link ./impure-derivations.nix -A impure)
 [[ $(< "$path10"/n) = 0 ]]
 nix-build --out-link "$TEST_ROOT"/impure-result ./impure-derivations.nix -A impure.stuff
 [[ $(< "$TEST_ROOT"/impure-result-stuff/bla) = 1 ]]
+
+if isDaemonNewer "2.37.0pre20261210"; then
+    # The same goes for derivations that are not impure, but depend on one that is.
+    path11=$(nix-build --no-out-link ./impure-derivations.nix -A inputAddressed)
+    [[ $(< "$path11") = 2 ]]
+fi
+
+# A failed impure build is not a permanent failure, so the exit status is 1.
+expectStderr 1 nix-build --no-out-link ./impure-derivations.nix -A impureFailing | grepQuiet "Cannot build '.*-impure-failing.drv'"
+
+# All failures are reported, and the permanent one determines the exit status.
+expectStderr 100 nix-build --no-out-link --keep-going ./impure-derivations.nix -A impureFailing -A failing > "$TEST_ROOT"/log
+grepQuiet "build of .*-impure-failing.drv^out.* failed" "$TEST_ROOT"/log
+grepQuiet "build of .*[a-z0-9]\{32\}-failing.drv^out.* failed" "$TEST_ROOT"/log

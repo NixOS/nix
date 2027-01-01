@@ -33,6 +33,17 @@ rec {
     __impure = true;
   };
 
+  impureFailing = mkDerivation {
+    name = "impure-failing";
+    buildCommand = "exit 1";
+    __impure = true;
+  };
+
+  failing = mkDerivation {
+    name = "failing";
+    buildCommand = "exit 1";
+  };
+
   # This is not allowed.
   inputAddressed = mkDerivation {
     name = "input-addressed";

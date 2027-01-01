@@ -89,6 +89,14 @@ struct BuiltPathWithResult
 BuiltPaths toBuiltPaths(const std::vector<BuiltPathWithResult> & builtPathsWithResult);
 
 /**
+ * Throw an error with the given exit status if any of the builds
+ * failed. A single failure is thrown as is; several are each logged,
+ * and the error thrown names all of them.
+ */
+void throwBuildErrors(
+    const std::vector<KeyedBuildResult> & buildResults, const Store & store, unsigned int exitStatus = 1);
+
+/**
  * Shorthand, for less typing and helping us keep the choice of
  * collection in sync.
  */
