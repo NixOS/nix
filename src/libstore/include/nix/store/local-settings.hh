@@ -668,7 +668,10 @@ public:
           [ {"systems": ["aarch64-linux"], "program": "/path/to/helper", "args": ["bla"]} ]
           ```
 
-          Whenever Nix needs to build a derivation for a system contained in *systems*, it will invoke *program* with the command line arguments *args*, and an additional argument containing the path of a JSON document that describes the build environment.
+          Whenever Nix needs to build a derivation for a system contained in *systems*,
+          it will invoke *program*, as the Nix build user, in the build's temporary directory,
+          with the command line arguments *args*,
+          and an additional argument containing the path of a JSON document that describes the build environment.
           The JSON document looks like this:
 
           ```json
@@ -703,6 +706,20 @@ public:
             "version": 1
           }
           ```
+
+          The program must execute `builder`:
+
+          * With the arguments listed in `args`,
+          * With only the environment variables in `env`,
+          * With `tmpDirInSandbox` as the current directory, and `tmpDir` appearing at the path `tmpDirInSandbox`,
+          * In a filesystem with all store paths listed in `inputPaths` available,
+          * With the environment otherwise conforming the [expected builder process environment](@docroot@/store/building.html#environment-of-the-builder-process).
+
+          Any files created by the builder at the paths listed in `outputs` must then be present in the real Nix store.
+
+          Output to stdout/stderr (the same pty) is interpreted as logging from build environment initalization, until a line starting with either `"\1"` or `"\2"`.
+          If a line starting with `"\1"` is outputted, the next line is deserialized as an error using the nix-daemon wire protocol, and reported as a fatal error in the build environment setup.
+          A line starting with `"\2"` should be outputted just before spawning the builder, since the remainder of the output is interpreted as the builder output.
         )",
         {},   // aliases
         true, // document default
