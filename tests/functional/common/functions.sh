@@ -171,6 +171,15 @@ requireDaemonNewerThan () {
     isDaemonNewer "$1" || skipTest "Daemon is too old"
 }
 
+# Daemons without the error-exit-status protocol feature report status 1.
+buildFailureExitCode() {
+    if [[ ${NIX_REMOTE:-} == daemon ]] && ! isDaemonNewer "2.37.0pre20270101"; then
+        echo 1
+    else
+        echo "$1"
+    fi
+}
+
 canUseSandbox() {
     [[ ${_canUseSandbox-} ]]
 }

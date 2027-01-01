@@ -2,9 +2,6 @@
 
 source common.sh
 
-# XXX: This shouldn’t be, but #4813 cause this test to fail
-buggyNeedLocalStore "see #4813"
-
 checkBuildTempDirRemoved ()
 {
     buildDir=$(sed -n 's/CHECK_TMPDIR=//p' "$1" | head -1)
@@ -31,14 +28,12 @@ nix-build multiple-outputs.nix -A a.first --no-out-link --check
 # check for dangling temporary build directories
 # only retain if build fails and --keep-failed is specified, or...
 # ...build is non-deterministic and --check and --keep-failed are both specified
-nix-build check.nix -A failed --argstr checkBuildId "$checkBuildId" \
-    --no-out-link 2> "$TEST_ROOT/log" || status=$?
-[ "$status" = "100" ]
+expect "$(buildFailureExitCode 100)" nix-build check.nix -A failed --argstr checkBuildId "$checkBuildId" \
+    --no-out-link 2> "$TEST_ROOT/log"
 checkBuildTempDirRemoved "$TEST_ROOT/log"
 
-nix-build check.nix -A failed --argstr checkBuildId "$checkBuildId" \
-    --no-out-link --keep-failed 2> "$TEST_ROOT/log" || status=$?
-[ "$status" = "100" ]
+expect "$(buildFailureExitCode 100)" nix-build check.nix -A failed --argstr checkBuildId "$checkBuildId" \
+    --no-out-link --keep-failed 2> "$TEST_ROOT/log"
 if checkBuildTempDirRemoved "$TEST_ROOT/log"; then false; fi
 
 test_custom_build_dir() {
@@ -47,9 +42,8 @@ test_custom_build_dir() {
   # Nix does not create the parent directories, and perhaps it shouldn't try to
   # decide the permissions of build-dir.
   mkdir "$customBuildDir"
-  nix-build check.nix -A failed --argstr checkBuildId "$checkBuildId" \
-      --no-out-link --keep-failed --option build-dir "$TEST_ROOT/custom-build-dir" 2> "$TEST_ROOT/log" || status=$?
-  [ "$status" = "100" ]
+  expect "$(buildFailureExitCode 100)" nix-build check.nix -A failed --argstr checkBuildId "$checkBuildId" \
+      --no-out-link --keep-failed --option build-dir "$TEST_ROOT/custom-build-dir" 2> "$TEST_ROOT/log"
   [[ 1 == "$(count "$customBuildDir/nix-"*)" ]]
   local buildDir=("$customBuildDir/nix-"*)
   if [[ "${#buildDir[@]}" -ne 1 ]]; then
@@ -76,16 +70,14 @@ nix-build check.nix -A nondeterministic --argstr checkBuildId "$checkBuildId" \
     --no-out-link 2> "$TEST_ROOT/log"
 checkBuildTempDirRemoved "$TEST_ROOT/log"
 
-nix-build check.nix -A nondeterministic --argstr checkBuildId "$checkBuildId" \
-    --no-out-link --check 2> "$TEST_ROOT/log" || status=$?
+expect "$(buildFailureExitCode 104)" nix-build check.nix -A nondeterministic --argstr checkBuildId "$checkBuildId" \
+    --no-out-link --check 2> "$TEST_ROOT/log"
 grep 'may not be deterministic' "$TEST_ROOT/log"
-[ "$status" = "104" ]
 checkBuildTempDirRemoved "$TEST_ROOT/log"
 
-nix-build check.nix -A nondeterministic --argstr checkBuildId "$checkBuildId" \
-    --no-out-link --check --keep-failed 2> "$TEST_ROOT/log" || status=$?
+expect "$(buildFailureExitCode 104)" nix-build check.nix -A nondeterministic --argstr checkBuildId "$checkBuildId" \
+    --no-out-link --check --keep-failed 2> "$TEST_ROOT/log"
 grep 'may not be deterministic' "$TEST_ROOT/log"
-[ "$status" = "104" ]
 if checkBuildTempDirRemoved "$TEST_ROOT/log"; then false; fi
 
 TODO_NixOS
@@ -106,17 +98,20 @@ nix-build check.nix -A fetchurl --no-out-link --repair
 [[ $(cat "$path") != foo ]]
 
 echo 'Hello World' > "$TEST_ROOT/dummy"
-nix-build check.nix -A hashmismatch --no-out-link || status=$?
-[ "$status" = "102" ]
+expect "$(buildFailureExitCode 102)" nix-build check.nix -A hashmismatch --no-out-link
 
 echo -n > "$TEST_ROOT/dummy"
 nix-build check.nix -A hashmismatch --no-out-link
 echo 'Hello World' > "$TEST_ROOT/dummy"
 
-nix-build check.nix -A hashmismatch --no-out-link --check || status=$?
-[ "$status" = "102" ]
+expect "$(buildFailureExitCode 102)" nix-build check.nix -A hashmismatch --no-out-link --check
 
 # Multiple failures with --keep-going
 nix-build check.nix -A nondeterministic --no-out-link
-nix-build check.nix -A nondeterministic -A hashmismatch --no-out-link --check --keep-going || status=$?
-[ "$status" = "110" ]
+expect "$(buildFailureExitCode 110)" nix-build check.nix -A nondeterministic -A hashmismatch --no-out-link --check --keep-going
+
+# Check that build failure exit codes survive the daemon connection.
+startDaemon
+expectStderr "$(buildFailureExitCode 104)" nix-build check.nix -A nondeterministic --no-out-link --check \
+    | grep 'may not be deterministic'
+expect "$(buildFailureExitCode 110)" nix-build check.nix -A nondeterministic -A hashmismatch --no-out-link --check --keep-going
