@@ -1145,36 +1145,39 @@ void LocalStore::addToStore(const ValidPathInfo & info, Source & source, RepairF
 
                 if (info.ca) {
                     auto & specified = *info.ca;
-                    auto actualHash = ({
+                    auto actual = [&]() -> ContentAddress {
                         SourcePath sourcePath = {makeFSSourceAccessor(tempPath)};
-                        Hash h{HashAlgorithm::SHA256}; // throwaway def to appease C++
-                        auto fim = specified.method.getFileIngestionMethod();
+                        auto method = specified.method.withoutFileType();
+                        auto fim = method.getFileIngestionMethod();
                         switch (fim) {
-                        case FileIngestionMethod::Flat:
-                        case FileIngestionMethod::NixArchive: {
+                        case file::IngestionMethod::Flat:
+                        case file::IngestionMethod::NixArchive: {
                             MaskedHashSink caSink{
                                 specified.hash.algo,
                                 std::string{info.path.hashPart()},
                             };
-                            dumpPath(sourcePath, caSink, (FileSerialisationMethod) fim);
-                            h = caSink.finish().hash;
-                            break;
+                            dumpPath(sourcePath, caSink, (file::SerialisationMethod) fim);
+                            return {
+                                .method = specified.method,
+                                .hash = caSink.finish().hash,
+                            };
                         }
-                        case FileIngestionMethod::Git:
-                            h = git::dumpHash(specified.hash.algo, sourcePath).hash;
-                            break;
+                        case file::IngestionMethod::Git: {
+                            auto root = git::dumpHash(specified.hash.algo, sourcePath);
+                            return {
+                                .method = ContentAddressMethodWithTypeAsNeeded::make(method, root.mode),
+                                .hash = root.hash,
+                            };
                         }
-                        ContentAddress{
-                            .method = specified.method,
-                            .hash = std::move(h),
-                        };
-                    });
-                    if (specified.hash != actualHash.hash) {
+                        }
+                        unreachable();
+                    }();
+                    if (specified != actual) {
                         throw Error(
                             "ca hash mismatch importing path '%s';\n  specified: %s\n  got:       %s",
                             printStorePath(info.path),
-                            specified.hash.to_string(HashFormat::Nix32, true),
-                            actualHash.hash.to_string(HashFormat::Nix32, true));
+                            specified.renderHash(HashFormat::Nix32),
+                            actual.renderHash(HashFormat::Nix32));
                     }
                 }
 
@@ -1227,7 +1230,7 @@ void LocalStore::addToStore(const ValidPathInfo & info, Source & source, RepairF
 StorePath LocalStore::addToStoreFromDump(
     Source & source0,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo,
     const StorePathSet & references,
@@ -1239,7 +1242,7 @@ StorePath LocalStore::addToStoreFromDump(
 StorePath LocalStore::addToStoreFromDump(
     Source & source0,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo,
     const StorePathSet & originalReferences,
@@ -1302,7 +1305,7 @@ StorePath LocalStore::addToStoreFromDump(
     std::filesystem::path tempDir;
     AutoCloseFD tempDirFd;
 
-    bool methodsMatch = static_cast<FileIngestionMethod>(dumpMethod) == hashMethod.getFileIngestionMethod();
+    bool methodsMatch = static_cast<file::IngestionMethod>(dumpMethod) == hashMethod.getFileIngestionMethod();
 
     /* If the methods don't match, our streaming hash of the dump is the
        wrong sort, and we need to rehash.
@@ -1341,10 +1344,23 @@ StorePath LocalStore::addToStoreFromDump(
         references = originalReferences;
     }
 
+    auto ca = [&]() -> ContentAddress {
+        if (methodsMatch)
+            return {
+                /* No file type, since no dump method matches Git. */
+                .method = ContentAddressMethodWithTypeAsNeeded::make(hashMethod, std::nullopt),
+                .hash = dumpHash,
+            };
+        auto ingested = hashPath(makeFSSourceAccessor(tempPath), hashMethod.getFileIngestionMethod(), hashAlgo);
+        return {
+            .method = ContentAddressMethodWithTypeAsNeeded::forFile(hashMethod, ingested.fileType),
+            .hash = ingested.hash,
+        };
+    }();
+
     auto desc = ContentAddressWithReferences::fromParts(
-        hashMethod,
-        methodsMatch ? dumpHash
-                     : hashPath(makeFSSourceAccessor(tempPath), hashMethod.getFileIngestionMethod(), hashAlgo).first,
+        ca.method,
+        ca.hash,
         {
             .others = references,
             // caller is not capable of creating a self-reference, because this is content-addressed without modulus
@@ -1376,14 +1392,14 @@ StorePath LocalStore::addToStoreFromDump(
                 /* Restore from the buffer in memory. */
                 auto fim = hashMethod.getFileIngestionMethod();
                 switch (fim) {
-                case FileIngestionMethod::Flat:
-                case FileIngestionMethod::NixArchive: {
+                case file::IngestionMethod::Flat:
+                case file::IngestionMethod::NixArchive: {
                     auto restoreSink =
                         RestoreSink::forPath(realPath, localSettings.fsyncStorePaths, canonicalisingRestoreHooks.get());
-                    restorePath(restoreSink, dumpSource, (FileSerialisationMethod) fim);
+                    restorePath(restoreSink, dumpSource, (file::SerialisationMethod) fim);
                     break;
                 }
-                case FileIngestionMethod::Git:
+                case file::IngestionMethod::Git:
                     // doesn't correspond to serialization method, so
                     // this should be unreachable
                     unreachable();
@@ -1412,7 +1428,7 @@ StorePath LocalStore::addToStoreFromDump(
             /* For computing the nar hash. In recursive SHA-256 mode, this
                is the same as the store hash, so no need to do it again. */
             HashResult narHash = {dumpHash, size};
-            if (dumpMethod != FileSerialisationMethod::NixArchive || hashAlgo != HashAlgorithm::SHA256) {
+            if (dumpMethod != file::SerialisationMethod::NixArchive || hashAlgo != HashAlgorithm::SHA256) {
                 HashSink narSink{HashAlgorithm::SHA256};
                 dumpPath(realPath, narSink);
                 narHash = narSink.finish();
@@ -1507,8 +1523,9 @@ bool LocalStore::verifyStore(bool checkContents, RepairFlag repair)
             auto name = link.path().filename();
             printMsg(lvlTalkative, "checking contents of %s", PathFmt(name));
             std::string hash =
-                hashPath(makeFSSourceAccessor(link.path()), FileIngestionMethod::NixArchive, HashAlgorithm::SHA256)
-                    .first.to_string(HashFormat::Nix32, false);
+                hashPath(
+                    makeFSSourceAccessor(link.path()), file::SerialisationMethod::NixArchive, HashAlgorithm::SHA256)
+                    .hash.to_string(HashFormat::Nix32, false);
             if (hash != name.string()) {
                 printError(
                     "link %s was modified! expected hash %s, got '%s'", PathFmt(link.path()), name.string(), hash);

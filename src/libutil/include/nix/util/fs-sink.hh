@@ -279,7 +279,7 @@ public:
      * @brief Called when the callback passed to @ref nix::RestoreSink::createDirectory()
      * returns, i.e. once the directory has been populated.
      *
-     * Naturally, this means that recursive copying and @ref nix::restorePath()
+     * Naturally, this means that recursive copying and @ref nix::file::restorePath()
      * drives these in post-order when walking up the directory tree. This makes
      * it suitable for canonicalising permissions of directories.
      *

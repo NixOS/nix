@@ -54,7 +54,7 @@ static ValidPathInfo makeFullKeyed(const Store & store, bool includeImpureInfo)
         store,
         "foo",
         FixedOutputInfo{
-            .method = FileIngestionMethod::NixArchive,
+            .method = file::SerialisationMethod::NixArchive,
             .hash = hashString(HashAlgorithm::SHA256, "(...)"),
 
             .references =

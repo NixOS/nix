@@ -75,6 +75,17 @@ static std::set<std::string_view> outputKeys(const nlohmann::json::object_t & js
 }
 
 /**
+ * Whether these are the keys of a fixed content-addressing output.
+ * `fileType` is only for merkle methods; that it is there exactly when
+ * it should be is checked when parsing the `ContentAddress`.
+ */
+static bool isCAFixedKeys(const std::set<std::string_view> & keys)
+{
+    return keys == std::set<std::string_view>{"method", "hash"}
+           || keys == std::set<std::string_view>{"method", "hash", "fileType"};
+}
+
+/**
  * The `method` and `hashAlgo` fields, which the two content-addressing
  * alternatives that do not have a fixed content address share.
  */
@@ -107,12 +118,12 @@ nix::derivation::Output::CAFixed adl_serializer<nix::derivation::Output::CAFixed
 {
     using namespace nix;
     auto & json = getObject(_json);
-    if (outputKeys(json) != std::set<std::string_view>{"method", "hash"})
+    if (!isCAFixedKeys(outputKeys(json)))
         throw Error("invalid JSON for fixed content-addressing derivation output");
     derivation::Output::CAFixed dof{
         .ca = static_cast<ContentAddress>(_json),
     };
-    if (dof.ca.method == ContentAddressMethod::Raw::Text)
+    if (dof.ca.method == ContentAddressMethodWithTypeAsNeeded::Text)
         xpSettings.require(Xp::DynamicDerivations, "text-hashed derivation output in JSON");
     /* We no longer produce this (denormalized) field (for the
        reasons described above), so we don't need to check it. */
@@ -174,7 +185,7 @@ nix::DerivationOutput adl_serializer<nix::DerivationOutput>::from_json(
     if (keys == std::set<std::string_view>{"path"})
         return adl_serializer<Output::InputAddressed>::from_json(_json, xpSettings);
 
-    else if (keys == std::set<std::string_view>{"method", "hash"})
+    else if (isCAFixedKeys(keys))
         return adl_serializer<Output::CAFixed>::from_json(_json, xpSettings);
 
     else if (keys == std::set<std::string_view>{"method", "hashAlgo"})

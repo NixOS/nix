@@ -259,7 +259,7 @@ TEST_F(PureEvalTest, pathExists)
 
         StringSource s{contents};
         auto path = state.store->addToStoreFromDump(
-            s, "source", FileSerialisationMethod::Flat, ContentAddressMethod::Raw::Text, HashAlgorithm::SHA256);
+            s, "source", file::SerialisationMethod::Flat, ContentAddressMethod::Raw::Text, HashAlgorithm::SHA256);
         auto printed = store->printStorePath(path);
 
         ASSERT_THROW(eval(fmt("builtins.readFile %s", printed)), RestrictedPathError);

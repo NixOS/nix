@@ -148,13 +148,13 @@ static std::string makeType(const StoreDirConfig & store, std::string && type, c
 
 StorePath StoreDirConfig::makeFixedOutputPath(std::string_view name, const FixedOutputInfo & info) const
 {
-    if (info.method == FileIngestionMethod::Git
+    if (info.method.withoutFileType() == file::IngestionMethod::Git
         && !(info.hash.algo == HashAlgorithm::SHA1 || info.hash.algo == HashAlgorithm::SHA256)) {
         throw Error(
             "Git file ingestion must use SHA-1 or SHA-256 hash, but instead using: %s", printHashAlgo(info.hash.algo));
     }
 
-    if (info.hash.algo == HashAlgorithm::SHA256 && info.method == FileIngestionMethod::NixArchive) {
+    if (info.hash.algo == HashAlgorithm::SHA256 && info.method == file::SerialisationMethod::NixArchive) {
         return makeStorePath(makeType(*this, "source", info.references), info.hash, name);
     } else {
         if (!info.references.empty()) {
@@ -193,7 +193,7 @@ StoreDirConfig::makeFixedOutputPathFromCA(std::string_view name, const ContentAd
         ca.raw);
 }
 
-std::pair<StorePath, Hash> StoreDirConfig::computeStorePath(
+StoreDirConfig::ComputeStorePathResult StoreDirConfig::computeStorePath(
     std::string_view name,
     const SourcePath & path,
     ContentAddressMethod method,
@@ -201,20 +201,22 @@ std::pair<StorePath, Hash> StoreDirConfig::computeStorePath(
     const StorePathSet & references,
     PathFilter & filter) const
 {
-    auto [h, size] = hashPath(path, method.getFileIngestionMethod(), hashAlgo, filter);
+    auto res = hashPath(path, method.getFileIngestionMethod(), hashAlgo, filter);
+    auto & size = res.numBytesDigested;
     if (settings.warnLargePathThreshold && size && *size >= settings.warnLargePathThreshold)
         warn("hashed large path '%s' (%s)", path, renderSize(*size));
     return {
-        makeFixedOutputPathFromCA(
+        .storePath = makeFixedOutputPathFromCA(
             name,
             ContentAddressWithReferences::fromParts(
-                method,
-                h,
+                ContentAddressMethodWithTypeAsNeeded::forFile(method, res.fileType),
+                res.hash,
                 {
                     .others = references,
                     .self = false,
                 })),
-        h,
+        .fileType = res.fileType,
+        .hash = res.hash,
     };
 }
 

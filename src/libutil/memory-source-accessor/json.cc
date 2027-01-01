@@ -6,7 +6,7 @@
 
 namespace nlohmann {
 
-// fso::Regular<RegularContents>
+// file::Regular<RegularContents>
 template<>
 nix::MemorySourceAccessor::File::Regular
 adl_serializer<nix::MemorySourceAccessor::File::Regular>::from_json(const json & json)
@@ -58,7 +58,7 @@ void adl_serializer<nix::NarListing::Regular>::to_json(json & j, const nix::NarL
 }
 
 template<typename Child>
-void adl_serializer<nix::fso::DirectoryT<Child>>::to_json(json & j, const nix::fso::DirectoryT<Child> & d)
+void adl_serializer<nix::file::DirectoryT<Child>>::to_json(json & j, const nix::file::DirectoryT<Child> & d)
 {
     /* By hand, since a map with non-string keys would otherwise become
        an array of pairs. */
@@ -68,18 +68,18 @@ void adl_serializer<nix::fso::DirectoryT<Child>>::to_json(json & j, const nix::f
 }
 
 template<typename Child>
-nix::fso::DirectoryT<Child> adl_serializer<nix::fso::DirectoryT<Child>>::from_json(const json & json)
+nix::file::DirectoryT<Child> adl_serializer<nix::file::DirectoryT<Child>>::from_json(const json & json)
 {
     using namespace nix;
     auto & obj = getObject(json);
-    nix::fso::DirectoryT<Child> d;
+    nix::file::DirectoryT<Child> d;
     for (auto & [name, child] : getObject(valueAt(obj, "entries")))
         d.entries.emplace(Filename::fromStringThrowing(name), child.get<Child>());
     return d;
 }
 
-// fso::Symlink
-nix::fso::Symlink adl_serializer<nix::fso::Symlink>::from_json(const json & json)
+// file::Symlink
+nix::file::Symlink adl_serializer<nix::file::Symlink>::from_json(const json & json)
 {
     using namespace nix;
     auto & obj = getObject(json);
@@ -88,31 +88,31 @@ nix::fso::Symlink adl_serializer<nix::fso::Symlink>::from_json(const json & json
     };
 }
 
-void adl_serializer<nix::fso::Symlink>::to_json(json & json, const nix::fso::Symlink & s)
+void adl_serializer<nix::file::Symlink>::to_json(json & json, const nix::file::Symlink & s)
 {
     json = {
         {"target", s.target},
     };
 }
 
-// fso::Opaque
-nix::fso::Opaque adl_serializer<nix::fso::Opaque>::from_json(const json &)
+// file::Opaque
+nix::file::Opaque adl_serializer<nix::file::Opaque>::from_json(const json &)
 {
     return {};
 }
 
-void adl_serializer<nix::fso::Opaque>::to_json(json & j, const nix::fso::Opaque &)
+void adl_serializer<nix::file::Opaque>::to_json(json & j, const nix::file::Opaque &)
 {
     j = nlohmann::json::object();
 }
 
-// fso::VariantT<RegularContents, recur> - generic implementation
+// file::VariantT<RegularContents, recur> - generic implementation
 template<typename RegularContents, bool recur>
-void adl_serializer<nix::fso::VariantT<RegularContents, recur>>::to_json(
-    json & j, const nix::fso::VariantT<RegularContents, recur> & val)
+void adl_serializer<nix::file::VariantT<RegularContents, recur>>::to_json(
+    json & j, const nix::file::VariantT<RegularContents, recur> & val)
 {
     using namespace nix;
-    using Variant = fso::VariantT<RegularContents, recur>;
+    using Variant = file::VariantT<RegularContents, recur>;
     j = nlohmann::json::object();
     std::visit(
         overloaded{
@@ -133,11 +133,11 @@ void adl_serializer<nix::fso::VariantT<RegularContents, recur>>::to_json(
 }
 
 template<typename RegularContents, bool recur>
-nix::fso::VariantT<RegularContents, recur>
-adl_serializer<nix::fso::VariantT<RegularContents, recur>>::from_json(const json & json)
+nix::file::VariantT<RegularContents, recur>
+adl_serializer<nix::file::VariantT<RegularContents, recur>>::from_json(const json & json)
 {
     using namespace nix;
-    using Variant = fso::VariantT<RegularContents, recur>;
+    using Variant = file::VariantT<RegularContents, recur>;
     auto & obj = getObject(json);
     auto type = getString(valueAt(obj, "type"));
     if (type == "regular")

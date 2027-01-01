@@ -92,8 +92,10 @@ std::tuple<StorePath, Hash> prefetchFile(
        the store. */
     if (expectedHash) {
         hashAlgo = expectedHash->algo;
-        storePath =
-            store->makeFixedOutputPathFromCA(name, ContentAddressWithReferences::fromParts(method, *expectedHash, {}));
+        storePath = store->makeFixedOutputPathFromCA(
+            name,
+            ContentAddressWithReferences::fromParts(
+                ContentAddressMethodWithTypeAsNeeded::make(method, std::nullopt), *expectedHash, {}));
         if (store->isValidPath(*storePath))
             hash = expectedHash;
         else

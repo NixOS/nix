@@ -1,11 +1,18 @@
 #pragma once
 ///@file
 
+#include <variant>
+
+#include "nix/util/merkle-files.hh"
 #include "nix/util/source-accessor.hh"
+#include "nix/util/variant-wrapper.hh"
 
 namespace nix {
 
 struct SourcePath;
+struct FileSystemObjectSink;
+
+namespace file {
 
 /**
  * An enumeration of the ways we can serialize file system
@@ -17,7 +24,7 @@ struct SourcePath;
  * Note also that there are other content addressing methods that don't
  * correspond to a serialisation method.
  */
-enum struct FileSerialisationMethod : uint8_t {
+enum struct SerialisationMethod : uint8_t {
     /**
      * Flat-file. The contents of a single file exactly.
      *
@@ -37,34 +44,32 @@ enum struct FileSerialisationMethod : uint8_t {
 };
 
 /**
- * Parse a `FileSerialisationMethod` by name. Choice of:
+ * Parse a `SerialisationMethod` by name. Choice of:
  *
- *  - `flat`: `FileSerialisationMethod::Flat`
- *  - `nar`: `FileSerialisationMethod::NixArchive`
+ *  - `flat`: `SerialisationMethod::Flat`
+ *  - `nar`: `SerialisationMethod::NixArchive`
  *
- * Opposite of `renderFileSerialisationMethod`.
+ * Opposite of `renderSerialisationMethod`.
  */
-FileSerialisationMethod parseFileSerialisationMethod(std::string_view input);
+SerialisationMethod parseSerialisationMethod(std::string_view input);
 
 /**
- * Render a `FileSerialisationMethod` by name.
+ * Render a `SerialisationMethod` by name.
  *
- * Opposite of `parseFileSerialisationMethod`.
+ * Opposite of `parseSerialisationMethod`.
  */
-std::string_view renderFileSerialisationMethod(FileSerialisationMethod method);
+std::string_view renderSerialisationMethod(SerialisationMethod method);
 
 /**
  * Dump a serialization of the given file system object.
  */
 void dumpPath(
-    const SourcePath & path, Sink & sink, FileSerialisationMethod method, PathFilter & filter = defaultPathFilter);
-
-struct FileSystemObjectSink;
+    const SourcePath & path, Sink & sink, SerialisationMethod method, PathFilter & filter = defaultPathFilter);
 
 /**
  * Restore a serialisation of the given file system object into @p sink.
  */
-void restorePath(FileSystemObjectSink & sink, Source & source, FileSerialisationMethod method);
+void restorePath(FileSystemObjectSink & sink, Source & source, SerialisationMethod method);
 
 /**
  * Compute the hash of the given file system object according to the
@@ -77,18 +82,50 @@ void restorePath(FileSystemObjectSink & sink, Source & source, FileSerialisation
  * ```
  */
 HashResult hashPath(
-    const SourcePath & path, FileSerialisationMethod method, HashAlgorithm ha, PathFilter & filter = defaultPathFilter);
+    const SourcePath & path, SerialisationMethod method, HashAlgorithm ha, PathFilter & filter = defaultPathFilter);
+
+/**
+ * An enumeration of the merkle formats we can ingest file system
+ * objects with.
+ *
+ * Unlike with `SerialisationMethod`, there is no single serialisation of the
+ * whole file system object which is hashed. Instead there are multiple rounds
+ * of serialisation (of part of the DAG) and hashing, with previous hashes used
+ * in subsequent serialisations.
+ *
+ * See `file-system-object/content-address.md#merkle` in the manual for a
+ * user-facing description of this concept.
+ */
+enum struct MerkleMethod : uint8_t {
+    /**
+     * Git hashing.
+     *
+     * Part of `ExperimentalFeature::GitHashing`.
+     *
+     * See `file-system-object/content-address.md#git` in the manual.
+     */
+    Git,
+};
 
 /**
  * An enumeration of the ways we can ingest file system
  * objects, producing a hash or digest.
  *
+ * This is the sum of `SerialisationMethod` and
+ * `MerkleMethod`: it has exactly the cases of both.
+ *
  * See `file-system-object/content-address.md` in the manual for a
- * user-facing description of this concept.
+ * user-facing description of this concept. It is divided the same way:
+ *
+ *  - `file-system-object/content-address.md#serial` for
+ *    `SerialisationMethod`
+ *
+ *  - `file-system-object/content-address.md#merkle` for
+ *    `MerkleMethod`
  */
-enum struct FileIngestionMethod : uint8_t {
+enum struct IngestionMethod : uint8_t {
     /**
-     * Hash `FileSerialisationMethod::Flat` serialisation.
+     * Hash `SerialisationMethod::Flat` serialisation.
      *
      * See `file-system-object/content-address.md#serial-flat` in the
      * manual.
@@ -96,10 +133,10 @@ enum struct FileIngestionMethod : uint8_t {
     Flat,
 
     /**
-     * Hash `FileSerialisationMethod::NixArchive` serialisation.
+     * Hash `SerialisationMethod::NixArchive` serialisation.
      *
-     * See `file-system-object/content-address.md#serial-flat` in the
-     * manual.
+     * See `file-system-object/content-address.md#serial-nix-archive` in
+     * the manual.
      */
     NixArchive,
 
@@ -108,41 +145,104 @@ enum struct FileIngestionMethod : uint8_t {
      *
      * Part of `ExperimentalFeature::GitHashing`.
      *
-     * See `file-system-object/content-address.md#serial-git` in the
-     * manual.
+     * See `file-system-object/content-address.md#git` in the manual.
      */
     Git,
 };
 
 /**
- * Parse a `FileIngestionMethod` by name. Choice of:
+ * Parse a `IngestionMethod` by name. Choice of:
  *
- *  - `flat`: `FileIngestionMethod::Flat`
- *  - `nar`: `FileIngestionMethod::NixArchive`
- *  - `git`: `FileIngestionMethod::Git`
+ *  - `flat`: `IngestionMethod::Flat`
+ *  - `nar`: `IngestionMethod::NixArchive`
+ *  - `git`: `IngestionMethod::Git`
  *
- * Opposite of `renderFileIngestionMethod`.
+ * Opposite of `renderIngestionMethod`.
  */
-FileIngestionMethod parseFileIngestionMethod(std::string_view input);
+IngestionMethod parseIngestionMethod(std::string_view input);
 
 /**
- * Render a `FileIngestionMethod` by name.
+ * Render a `IngestionMethod` by name.
  *
- * Opposite of `parseFileIngestionMethod`.
+ * Opposite of `parseIngestionMethod`.
  */
-std::string_view renderFileIngestionMethod(FileIngestionMethod method);
+std::string_view renderIngestionMethod(IngestionMethod method);
 
 /**
- * Compute the hash of the given file system object according to the
- * given method, and for some ingestion methods, the size of the
- * serialisation.
+ * A merkle format, along with the type of the root file.
+ *
+ * A merkle format records the type of each file in its parent
+ * directory. The root has no parent, so its type must be kept alongside
+ * the hash. Without it e.g. an executable and a non-executable file with
+ * the same contents would be conflated.
+ */
+struct TypedMerkleMethod
+{
+    MerkleMethod method;
+    merkle::Mode fileType;
+
+    bool operator==(const TypedMerkleMethod &) const = default;
+    auto operator<=>(const TypedMerkleMethod &) const = default;
+};
+
+/**
+ * A `IngestionMethod`, along with whatever is needed besides the
+ * hash to identify a file system object ingested that way.
+ *
+ * For methods that hash a serialisation, that is nothing. For merkle
+ * methods, it is the type of the root file.
+ */
+struct IngestionMethodWithTypeAsNeeded
+{
+    using Raw = std::variant<SerialisationMethod, TypedMerkleMethod>;
+
+    Raw raw;
+
+    bool operator==(const IngestionMethodWithTypeAsNeeded &) const = default;
+    auto operator<=>(const IngestionMethodWithTypeAsNeeded &) const = default;
+
+    MAKE_WRAPPER_CONSTRUCTOR(IngestionMethodWithTypeAsNeeded);
+
+    /**
+     * Forget the file type (if any).
+     */
+    IngestionMethod withoutFileType() const;
+
+    /**
+     * The type of the root file, just for merkle methods.
+     */
+    std::optional<merkle::Mode> getFileType() const;
+};
+
+/**
+ * Return value of `hashPath` for an `IngestionMethod`.
+ */
+struct IngestionResult
+{
+    /**
+     * The type of the root file. This is always returned, even though
+     * only merkle methods need it to be kept alongside the hash.
+     */
+    merkle::Mode fileType;
+
+    Hash hash;
+
+    /**
+     * The size of the serialisation. Not returned for merkle methods, as
+     * this is not both simple and useful to define for them.
+     */
+    std::optional<uint64_t> numBytesDigested;
+};
+
+/**
+ * Hash the given file system object according to the given method.
  *
  * Unlike the other `hashPath`, this works on an arbitrary
- * `FileIngestionMethod` instead of `FileSerialisationMethod`, but
- * may not return the size as this is this is not a both simple and
- * useful defined for a merkle format.
+ * `IngestionMethod` instead of `SerialisationMethod`.
  */
-std::pair<Hash, std::optional<uint64_t>> hashPath(
-    const SourcePath & path, FileIngestionMethod method, HashAlgorithm ha, PathFilter & filter = defaultPathFilter);
+IngestionResult
+hashPath(const SourcePath & path, IngestionMethod method, HashAlgorithm ha, PathFilter & filter = defaultPathFilter);
+
+} // namespace file
 
 } // namespace nix

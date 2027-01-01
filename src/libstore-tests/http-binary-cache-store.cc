@@ -61,7 +61,7 @@ TEST_F(HttpsBinaryCacheStoreTest, queryPathInfo)
 {
     auto store = openStore(makeConfig());
     StringSource dump{std::string_view("test")};
-    auto path = localCacheStore->addToStoreFromDump(dump, "test-name", FileSerialisationMethod::Flat);
+    auto path = localCacheStore->addToStoreFromDump(dump, "test-name", file::SerialisationMethod::Flat);
     EXPECT_NO_THROW(store->queryPathInfo(path));
 }
 
@@ -78,7 +78,7 @@ TEST_F(HttpsBinaryCacheStoreMtlsTest, queryPathInfo)
     config->tlsKey = clientKey;
     auto store = openStore(config);
     StringSource dump{std::string_view("test")};
-    auto path = localCacheStore->addToStoreFromDump(dump, "test-name", FileSerialisationMethod::Flat);
+    auto path = localCacheStore->addToStoreFromDump(dump, "test-name", file::SerialisationMethod::Flat);
     EXPECT_NO_THROW(store->queryPathInfo(path));
 }
 
@@ -108,7 +108,7 @@ TEST_F(HttpsBinaryCacheStoreMtlsTest, rejectsWrongClientCert)
 TEST_F(HttpsBinaryCacheStoreMtlsTest, doesNotSendCertOnRedirectToDifferentAuthority)
 {
     StringSource dump{std::string_view("test")};
-    auto path = localCacheStore->addToStoreFromDump(dump, "test-name", FileSerialisationMethod::Flat);
+    auto path = localCacheStore->addToStoreFromDump(dump, "test-name", file::SerialisationMethod::Flat);
 
     for (auto & entry : DirectoryIterator{cacheDir})
         if (entry.path().extension() == ".narinfo") {

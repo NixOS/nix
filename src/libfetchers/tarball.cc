@@ -78,7 +78,7 @@ DownloadFileResult downloadFile(
             store,
             name,
             FixedOutputInfo{
-                .method = FileIngestionMethod::Flat,
+                .method = file::SerialisationMethod::Flat,
                 .hash = hash,
                 .references = {},
             },

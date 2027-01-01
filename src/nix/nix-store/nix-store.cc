@@ -229,11 +229,11 @@ static void opAddFixed(Strings opFlags, Strings opArgs)
 /* Hack to support caching in `nix-prefetch-url'. */
 static void opPrintFixedPath(Strings opFlags, Strings opArgs)
 {
-    auto method = FileIngestionMethod::Flat;
+    auto method = file::SerialisationMethod::Flat;
 
     for (const auto & i : opFlags)
         if (i == "--recursive")
-            method = FileIngestionMethod::NixArchive;
+            method = file::SerialisationMethod::NixArchive;
         else
             throw UsageError("unknown flag '%1%'", i);
 
@@ -598,7 +598,7 @@ static void registerValidity(bool reregister, bool hashGiven, bool canonicalise)
             if (!hashGiven) {
                 HashResult hash = hashPath(
                     {store->requireStoreObjectAccessor(info->path, /*requireValidPath=*/false)},
-                    FileSerialisationMethod::NixArchive,
+                    file::SerialisationMethod::NixArchive,
                     HashAlgorithm::SHA256);
                 info->narHash = hash.hash;
                 info->narSize = hash.numBytesDigested;

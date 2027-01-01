@@ -193,17 +193,17 @@ StorePath Store::addToStore(
     PathFilter & filter,
     RepairFlag repair)
 {
-    FileSerialisationMethod fsm;
+    file::SerialisationMethod fsm;
     switch (method.getFileIngestionMethod()) {
-    case FileIngestionMethod::Flat:
-        fsm = FileSerialisationMethod::Flat;
+    case file::IngestionMethod::Flat:
+        fsm = file::SerialisationMethod::Flat;
         break;
-    case FileIngestionMethod::NixArchive:
-        fsm = FileSerialisationMethod::NixArchive;
+    case file::IngestionMethod::NixArchive:
+        fsm = file::SerialisationMethod::NixArchive;
         break;
-    case FileIngestionMethod::Git:
+    case file::IngestionMethod::Git:
         // Use NAR; Git is not a serialization method
-        fsm = FileSerialisationMethod::NixArchive;
+        fsm = file::SerialisationMethod::NixArchive;
         break;
     }
     std::optional<StorePath> storePath;
@@ -348,7 +348,7 @@ ValidPathInfo Store::addToStoreSlow(
     TeeSource tapped{*fileSource, narSink};
 
     NullFileSystemObjectSink blank;
-    auto & parseSink = method.getFileIngestionMethod() == FileIngestionMethod::Flat
+    auto & parseSink = method.getFileIngestionMethod() == file::IngestionMethod::Flat
                            ? (FileSystemObjectSink &) fileSink
                            : (FileSystemObjectSink &) blank; // for recursive or git we do recursive
 
@@ -360,19 +360,31 @@ ValidPathInfo Store::addToStoreSlow(
        finish. */
     auto [narHash, narSize] = narHashSink.finish();
 
-    auto hash = method == ContentAddressMethod::Raw::NixArchive && hashAlgo == HashAlgorithm::SHA256 ? narHash
-                : method == ContentAddressMethod::Raw::Git ? git::dumpHash(hashAlgo, srcPath).hash
-                                                           : caHashSink.finish().hash;
+    auto ca = [&]() -> ContentAddress {
+        if (method == ContentAddressMethod::Raw::Git) {
+            auto root = git::dumpHash(hashAlgo, srcPath);
+            return {
+                .method = ContentAddressMethodWithTypeAsNeeded::make(method, root.mode),
+                .hash = root.hash,
+            };
+        }
+        return {
+            .method = ContentAddressMethodWithTypeAsNeeded::make(method, std::nullopt),
+            .hash = method == ContentAddressMethod::Raw::NixArchive && hashAlgo == HashAlgorithm::SHA256
+                        ? narHash
+                        : caHashSink.finish().hash,
+        };
+    }();
 
-    if (expectedCAHash && expectedCAHash != hash)
+    if (expectedCAHash && expectedCAHash != ca.hash)
         throw Error("hash mismatch for '%s'", srcPath);
 
     auto info = ValidPathInfo::makeFromCA(
         *this,
         name,
         ContentAddressWithReferences::fromParts(
-            method,
-            hash,
+            ca.method,
+            ca.hash,
             {
                 .others = references,
                 .self = false,
@@ -392,7 +404,7 @@ void Store::narFromPath(const StorePath & path, Sink & sink)
 {
     auto accessor = requireStoreObjectAccessor(path);
     SourcePath sourcePath{accessor};
-    dumpPath(sourcePath, sink, FileSerialisationMethod::NixArchive);
+    dumpPath(sourcePath, sink, file::SerialisationMethod::NixArchive);
 }
 
 StringSet Store::Config::getDefaultSystemFeatures()

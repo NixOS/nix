@@ -1533,6 +1533,7 @@ static void derivationStrictInternal(EvalState & state, std::string_view drvName
     std::optional<std::string> outputHash;
     std::optional<HashAlgorithm> outputHashAlgo;
     std::optional<ContentAddressMethod> ingestionMethod;
+    std::optional<merkle::Mode> outputHashFileType;
 
     StringSet outputs;
     outputs.insert("out");
@@ -1571,6 +1572,19 @@ static void derivationStrictInternal(EvalState & state, std::string_view drvName
                     Xp::DynamicDerivations, fmt("text-hashed derivation '%s', outputHashMode = \"text\"", drvName));
             if (ingestionMethod == ContentAddressMethod::Raw::Git)
                 experimentalFeatureSettings.require(Xp::GitHashing);
+        };
+
+        auto handleHashFileType = [&](const std::string_view s) {
+            try {
+                outputHashFileType = merkle::parseMode(s);
+            } catch (UsageError &) {
+                state
+                    .error<EvalError>(
+                        "invalid value '%s' for 'outputHashFileType' attribute, expected 'directory', 'regular', 'executable', or 'symlink'",
+                        s)
+                    .atPos(v)
+                    .debugThrow();
+            }
         };
 
         auto handleOutputs = [&](const Strings & ss) {
@@ -1654,6 +1668,13 @@ static void derivationStrictInternal(EvalState & state, std::string_view drvName
                     case EvalState::s.outputHashMode.getId():
                         handleHashMode(state.forceStringNoCtx(*i->value, pos, context_below));
                         break;
+                    case EvalState::s.outputHashFileType.getId():
+                        /* Without the experimental feature, this
+                           attribute has no special meaning, and so any
+                           value is allowed. */
+                        if (experimentalFeatureSettings.isEnabled(Xp::GitHashing))
+                            handleHashFileType(state.forceStringNoCtx(*i->value, pos, context_below));
+                        break;
                     case EvalState::s.outputs.getId(): {
                         /* Require 'outputs' to be a list of strings. */
                         state.forceList(*i->value, pos, context_below);
@@ -1730,6 +1751,13 @@ static void derivationStrictInternal(EvalState & state, std::string_view drvName
                             break;
                         case EvalState::s.outputHashMode.getId():
                             handleHashMode(s);
+                            break;
+                        case EvalState::s.outputHashFileType.getId():
+                            /* Without the experimental feature, this
+                               attribute has no special meaning, and so
+                               any value is allowed. */
+                            if (experimentalFeatureSettings.isEnabled(Xp::GitHashing))
+                                handleHashFileType(s);
                             break;
                         case EvalState::s.outputs.getId():
                             handleOutputs(forceStringList());
@@ -1846,10 +1874,22 @@ static void derivationStrictInternal(EvalState & state, std::string_view drvName
 
         auto method = ingestionMethod.value_or(ContentAddressMethod::Raw::Flat);
 
+        /* A Git hash alone does not say what type of file it is the hash
+           of. */
+        if (method == ContentAddressMethod::Raw::Git && !outputHashFileType)
+            state
+                .error<EvalError>(
+                    "derivation '%s' has 'outputHashMode = \"git\"' and an 'outputHash', and so must also have an 'outputHashFileType'",
+                    drvName)
+                .atPos(v)
+                .debugThrow();
+
         DerivationOutput::CAFixed dof{
             .ca =
                 ContentAddress{
-                    .method = std::move(method),
+                    /* `outputHashFileType` has no effect for other methods. */
+                    .method = ContentAddressMethodWithTypeAsNeeded::make(
+                        method, method == ContentAddressMethod::Raw::Git ? outputHashFileType : std::nullopt),
                     .hash = std::move(h),
                 },
         };
@@ -2782,7 +2822,7 @@ static void prim_toFile(EvalState & state, CallSite callSite, Value * const * ar
                                                  state.store->addToStoreFromDump(
                                                      s,
                                                      name,
-                                                     FileSerialisationMethod::Flat,
+                                                     file::SerialisationMethod::Flat,
                                                      ContentAddressMethod::Raw::Text,
                                                      HashAlgorithm::SHA256,
                                                      refs,
@@ -2925,7 +2965,12 @@ static void addPath(
         std::optional<StorePath> expectedStorePath;
         if (expectedHash)
             expectedStorePath = state.store->makeFixedOutputPathFromCA(
-                name, ContentAddressWithReferences::fromParts(method, *expectedHash, {refs}));
+                name,
+                ContentAddressWithReferences::fromParts(
+                    /* No file type, since `builtins.path` does not support Git. */
+                    ContentAddressMethodWithTypeAsNeeded::make(method, std::nullopt),
+                    *expectedHash,
+                    {refs}));
 
         if (!expectedHash || !state.store->isValidPath(*expectedStorePath)) {
             // FIXME: support refs in fetchToStore()?

@@ -112,9 +112,22 @@ where
           hashes of the for [Nix Archive (NAR)] (arbitrary file system object) serialization
 
         - ```ebnf
-          | "git:"
+          | "git:" file-type ":"
           ```
           hashes of the [Git blob/tree](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects) [Merkel tree](https://en.wikipedia.org/wiki/Merkle_tree) format
+
+      - ```ebnf
+        file-type = "dir" | "reg" | "exe" | "sym"
+        ```
+
+        is the type of the root [file system object](@docroot@/store/file-system-object.md): directory, regular (non-executable) file, executable file, or symlink.
+        [It is needed because the Git hash alone does not determine it](@docroot@/store/file-system-object/content-address.md#git).
+
+        > **Note**
+        >
+        > These are in the style of [Software Hash Identifiers (SWHIDs)](https://www.swhid.org/), which also makes the file type an explicit part of the content-address.
+        > `dir` is the same three-letter abbreviation that SWHIDs use, too.
+        > However, SWHIDs use `cnt` for the contents of all types of (non-directory) file, whereas we destinguish, so the others are different.
 
       - ```ebnf
         algo = "md5" | "sha1" | "sha256"

@@ -14,7 +14,7 @@ namespace nix {
  *
  * @see https://nix.dev/manual/nix/latest/store/file-system-object.html
  */
-namespace fso {
+namespace file {
 
 template<typename RegularContents>
 struct Regular
@@ -69,14 +69,14 @@ struct VariantT
     bool operator==(const VariantT &) const noexcept;
     std::strong_ordering operator<=>(const VariantT &) const noexcept;
 
-    using Regular = nix::fso::Regular<RegularContents>;
+    using Regular = nix::file::Regular<RegularContents>;
 
     /**
      * In the default case, we do want full file children for our directory.
      */
-    using Directory = nix::fso::DirectoryT<std::conditional_t<recur, VariantT, Opaque>>;
+    using Directory = nix::file::DirectoryT<std::conditional_t<recur, VariantT, Opaque>>;
 
-    using Symlink = nix::fso::Symlink;
+    using Symlink = nix::file::Symlink;
 
     using Raw = std::variant<Regular, Directory, Symlink>;
     Raw raw;
@@ -100,7 +100,7 @@ template<typename RegularContents, bool recur>
 inline std::strong_ordering
 VariantT<RegularContents, recur>::operator<=>(const VariantT<RegularContents, recur> &) const noexcept = default;
 
-} // namespace fso
+} // namespace file
 
 /**
  * An source accessor for an in-memory file system.
@@ -111,7 +111,7 @@ private:
     void anchor() override;
 
 public:
-    using File = fso::VariantT<std::string, true>;
+    using File = file::VariantT<std::string, true>;
 
     std::optional<File> root;
 
@@ -246,23 +246,23 @@ struct json_avoids_null<MemorySourceAccessor> : std::true_type
 
 namespace nlohmann {
 
-#define ARG nix::fso::Regular<RegularContents>
+#define ARG nix::file::Regular<RegularContents>
 template<typename RegularContents>
 JSON_IMPL_INNER(ARG);
 #undef ARG
 
-#define ARG nix::fso::DirectoryT<Child>
+#define ARG nix::file::DirectoryT<Child>
 template<typename Child>
 JSON_IMPL_INNER(ARG);
 #undef ARG
 
 template<>
-JSON_IMPL_INNER(nix::fso::Symlink);
+JSON_IMPL_INNER(nix::file::Symlink);
 
 template<>
-JSON_IMPL_INNER(nix::fso::Opaque);
+JSON_IMPL_INNER(nix::file::Opaque);
 
-#define ARG nix::fso::VariantT<RegularContents, recur>
+#define ARG nix::file::VariantT<RegularContents, recur>
 template<typename RegularContents, bool recur>
 JSON_IMPL_INNER(ARG);
 #undef ARG

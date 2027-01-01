@@ -64,7 +64,7 @@ Args::Flag hashAlgoOpt(std::string && longName, std::optional<HashAlgorithm> * o
     };
 }
 
-Args::Flag fileIngestionMethod(FileIngestionMethod * method)
+Args::Flag fileIngestionMethod(file::IngestionMethod * method)
 {
     return Args::Flag{
         .longName = "mode",
@@ -84,7 +84,7 @@ Args::Flag fileIngestionMethod(FileIngestionMethod * method)
       it to the hash function.
         )",
         .labels = {"file-ingestion-method"},
-        .handler = {[method](std::string s) { *method = parseFileIngestionMethod(s); }},
+        .handler = {[method](std::string s) { *method = file::parseIngestionMethod(s); }},
     };
 }
 

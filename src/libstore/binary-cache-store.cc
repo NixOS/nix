@@ -462,7 +462,7 @@ void BinaryCacheStore::addMultipleToStore(
 StorePath BinaryCacheStore::addToStoreFromDump(
     Source & dump,
     std::string_view name,
-    FileSerialisationMethod dumpMethod,
+    file::SerialisationMethod dumpMethod,
     ContentAddressMethod hashMethod,
     HashAlgorithm hashAlgo,
     const StorePathSet & references,
@@ -474,7 +474,7 @@ StorePath BinaryCacheStore::addToStoreFromDump(
     // Calculating Git hash from NAR stream not yet implemented. May not
     // be possible to implement in single-pass if the NAR is in an
     // inconvenient order. Could fetch after uploading, however.
-    if (hashMethod.getFileIngestionMethod() == FileIngestionMethod::Git)
+    if (hashMethod.getFileIngestionMethod() == file::IngestionMethod::Git)
         unsupported("addToStoreFromDump");
 
     if (auto * dump2p = dynamic_cast<StringSource *>(&dump)) {
@@ -483,14 +483,14 @@ StorePath BinaryCacheStore::addToStoreFromDump(
         // multiple hashes more easily.
         //
         // Only calculate if the dump is in the right format, however.
-        if (static_cast<FileIngestionMethod>(dumpMethod) == hashMethod.getFileIngestionMethod())
+        if (static_cast<file::IngestionMethod>(dumpMethod) == hashMethod.getFileIngestionMethod())
             caHash = hashString(HashAlgorithm::SHA256, dump2.s);
         switch (dumpMethod) {
-        case FileSerialisationMethod::NixArchive:
+        case file::SerialisationMethod::NixArchive:
             // The dump is already NAR in this case, just use it.
             nar = dump2.s;
             break;
-        case FileSerialisationMethod::Flat: {
+        case file::SerialisationMethod::Flat: {
             // The dump is Flat, so we need to convert it to NAR with a
             // single file.
             StringSink s;
@@ -502,7 +502,7 @@ StorePath BinaryCacheStore::addToStoreFromDump(
     } else {
         // Otherwise, we have to do th same hashing as NAR so our single
         // hash will suffice for both purposes.
-        if (dumpMethod != FileSerialisationMethod::NixArchive || hashAlgo != HashAlgorithm::SHA256)
+        if (dumpMethod != file::SerialisationMethod::NixArchive || hashAlgo != HashAlgorithm::SHA256)
             unsupported("addToStoreFromDump");
     }
     StringSource narDump{nar};
@@ -519,7 +519,8 @@ StorePath BinaryCacheStore::addToStoreFromDump(
                        *this,
                        name,
                        ContentAddressWithReferences::fromParts(
-                           hashMethod,
+                           /* No file type, since we ruled out Git above. */
+                           ContentAddressMethodWithTypeAsNeeded::make(hashMethod, std::nullopt),
                            caHash ? *caHash : nar.hash,
                            {
                                .others = references,
@@ -625,7 +626,7 @@ StorePath BinaryCacheStore::addToStore(
        non-recursive+sha256 so we can just use the default
        implementation of this method in terms of addToStoreFromDump. */
 
-    auto h = hashPath(path, method.getFileIngestionMethod(), hashAlgo, filter).first;
+    auto ingested = hashPath(path, method.getFileIngestionMethod(), hashAlgo, filter);
 
     auto source = sinkToSource([&](Sink & sink) { path.dumpPath(sink, filter); });
     return addToStoreCommon(
@@ -637,8 +638,8 @@ StorePath BinaryCacheStore::addToStore(
                        *this,
                        name,
                        ContentAddressWithReferences::fromParts(
-                           method,
-                           h,
+                           ContentAddressMethodWithTypeAsNeeded::forFile(method, ingested.fileType),
+                           ingested.hash,
                            {
                                .others = references,
                                // caller is not capable of creating a self-reference, because this is content-addressed

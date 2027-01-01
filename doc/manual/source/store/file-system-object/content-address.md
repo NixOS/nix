@@ -48,7 +48,7 @@ which is carefully designed to avoid the problems described above.
 
 The exact specification of the Nix Archive format is in [specified here](../../protocols/nix-archive/index.md).
 
-## Content addressing File System Objects beyond a single serialisation pass
+## Content addressing File System Objects beyond a single serialisation pass { #merkle }
 
 Serialising the entire tree and then hashing that binary string is not the only option for content addressing, however.
 Another technique is that of a [Merkle graph](https://en.wikipedia.org/wiki/Merkle_tree), where previously computed hashes are included in subsequent byte strings to be hashed.
@@ -71,15 +71,20 @@ However, one difference between Nix's and Git's file system model needs special 
 Plain files, executable files, and symlinks are not differentiated as distinctly addressable objects, but by their context: by the directory entry that refers to them.
 That means so long as the root object is a directory, there is no problem:
 every non-directory object is owned by a parent directory, and the entry that refers to it provides the missing information.
-However, if the root object is not a directory, then we have no way of knowing which one of an executable file, non-executable file, or symlink it is supposed to be.
+However, if the root object is not a directory, then the Git hash alone does not tell us which one of an executable file, non-executable file, or symlink it is supposed to be.
 
-In response to this, we have decided to treat a bare file as non-executable file.
-This is similar to do what we do with [flat serialisation](#serial-flat), which also lacks this information.
-To avoid an address collision, attempts to hash a bare executable file or symlink will result in an error (just as would happen for flat serialisation also).
-Thus, Git can encode some, but not all of Nix's "File System Objects", and this sort of content-addressing is likewise partial.
+For this reason, the content address of a file system object with this method is not just the Git hash, but a pair of:
 
-In the future, we may support a Git-like hash for such file system objects, or we may adopt another Merkle DAG format which is capable of representing all Nix file system objects.
+- the type of the root object, which is one of:
+  - `directory`
+  - `regular` (a non-executable file)
+  - `executable`
+  - `symlink`
 
+- the Git hash of the root object
+
+This is the same information that a Git directory entry has about the object it refers to, other than its name.
+It means that every Nix file system object can be content-addressed this way, and that distinct file system objects have distinct content addresses.
 
 [file system object]: ../file-system-object.md
 [store object]: ../store-object.md

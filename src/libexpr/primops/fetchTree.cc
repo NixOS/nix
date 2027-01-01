@@ -567,7 +567,7 @@ fetch(EvalState & state, Value * const * args, Value & v, const std::string & wh
         auto expectedPath = state.store->makeFixedOutputPath(
             name,
             FixedOutputInfo{
-                .method = unpack ? FileIngestionMethod::NixArchive : FileIngestionMethod::Flat,
+                .method = unpack ? file::SerialisationMethod::NixArchive : file::SerialisationMethod::Flat,
                 .hash = *expectedHash,
                 .references = {}});
 
@@ -604,7 +604,7 @@ fetch(EvalState & state, Value * const * args, Value & v, const std::string & wh
         if (expectedHash) {
             auto hash = hashPath(
                             {state.store->requireStoreObjectAccessor(storePath)},
-                            FileSerialisationMethod::Flat,
+                            file::SerialisationMethod::Flat,
                             HashAlgorithm::SHA256)
                             .hash;
             if (hash != *expectedHash)

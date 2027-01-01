@@ -35,10 +35,25 @@ properties:
       For all current methods, this is just a content address of the file system object of the store object, [as described in the store chapter](@docroot@/store/file-system-object/content-address.md), and not of the store object as a whole.
       In particular, the references of the store object are *not* taken into account with this hash (and currently-supported methods).
     "$ref": "./hash-v1.yaml"
+  fileType:
+    "$ref": "#/$defs/fileType"
 required:
 - method
 - hash
 additionalProperties: false
+# `fileType` is there exactly when the method is `git`
+oneOf:
+- properties:
+    method:
+      enum: [git]
+  required:
+  - fileType
+- properties:
+    method:
+      enum: [flat, nar, text]
+  not:
+    required:
+    - fileType
 "$defs":
   method:
     type: string
@@ -53,3 +68,12 @@ additionalProperties: false
       - [`nar`](@docroot@/store/store-object/content-address.md#method-nix-archive)
       - [`text`](@docroot@/store/store-object/content-address.md#method-text)
       - [`git`](@docroot@/store/store-object/content-address.md#method-git)
+  fileType:
+    type: string
+    enum: [directory, regular, executable, symlink]
+    title: File Type
+    description: |
+      The type of the root file system object.
+
+      Required for the `git` method, and not allowed for the others.
+      A Git hash alone [does not determine this](@docroot@/store/file-system-object/content-address.md#git).

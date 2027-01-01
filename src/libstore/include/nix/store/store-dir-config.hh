@@ -89,10 +89,31 @@ struct StoreDirConfig
     StorePath makeFixedOutputPathFromCA(std::string_view name, const ContentAddressWithReferences & ca) const;
 
     /**
+     * Return value of `computeStorePath`.
+     */
+    struct ComputeStorePathResult
+    {
+        StorePath storePath;
+
+        /**
+         * The type of the root file. This is always returned, even
+         * though only merkle methods need it to be kept alongside the
+         * hash.
+         */
+        merkle::Mode fileType;
+
+        /**
+         * Hash of the file system object, according to the method and
+         * algorithm that were asked for.
+         */
+        Hash hash;
+    };
+
+    /**
      * Read-only variant of addToStore(). It returns the store
      * path for the given file system object.
      */
-    std::pair<StorePath, Hash> computeStorePath(
+    ComputeStorePathResult computeStorePath(
         std::string_view name,
         const SourcePath & path,
         ContentAddressMethod method = ContentAddressMethod::Raw::NixArchive,

@@ -247,7 +247,7 @@ static StorePath getDerivationEnvironment(ref<Store> store, ref<Store> evalStore
         evalStore->addToStoreFromDump(
             source,
             "get-env.sh",
-            FileSerialisationMethod::Flat,
+            file::SerialisationMethod::Flat,
             ContentAddressMethod::Raw::Text,
             HashAlgorithm::SHA256,
             {});

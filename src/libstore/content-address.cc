@@ -6,20 +6,58 @@
 
 namespace nix {
 
-std::string_view makeFileIngestionPrefix(FileIngestionMethod m)
+std::string_view makeFileIngestionPrefix(file::IngestionMethod m)
 {
     switch (m) {
-    case FileIngestionMethod::Flat:
+    case file::IngestionMethod::Flat:
         // Not prefixed for back compat
         return "";
-    case FileIngestionMethod::NixArchive:
+    case file::IngestionMethod::NixArchive:
         return "r:";
-    case FileIngestionMethod::Git:
+    case file::IngestionMethod::Git:
         experimentalFeatureSettings.require(Xp::GitHashing);
         return "git:";
     default:
         unreachable();
     }
+}
+
+static std::string_view renderFileTypePrefix(merkle::Mode fileType)
+{
+    switch (fileType) {
+    case merkle::Mode::Directory:
+        return "dir:";
+    case merkle::Mode::Regular:
+        return "reg:";
+    case merkle::Mode::Executable:
+        return "exe:";
+    case merkle::Mode::Symlink:
+        return "sym:";
+    default:
+        unreachable();
+    }
+}
+
+std::string makeFileIngestionPrefix(const file::IngestionMethodWithTypeAsNeeded & m)
+{
+    std::string res{makeFileIngestionPrefix(m.withoutFileType())};
+    if (auto fileType = m.getFileType())
+        res += renderFileTypePrefix(*fileType);
+    return res;
+}
+
+std::optional<merkle::Mode> parseFileTypePrefix(std::string_view & s)
+{
+    if (splitPrefix(s, "dir:"))
+        return merkle::Mode::Directory;
+    else if (splitPrefix(s, "reg:"))
+        return merkle::Mode::Regular;
+    else if (splitPrefix(s, "exe:"))
+        return merkle::Mode::Executable;
+    else if (splitPrefix(s, "sym:"))
+        return merkle::Mode::Symlink;
+    else
+        return std::nullopt;
 }
 
 std::string_view ContentAddressMethod::render() const
@@ -30,7 +68,7 @@ std::string_view ContentAddressMethod::render() const
     case ContentAddressMethod::Raw::Flat:
     case ContentAddressMethod::Raw::NixArchive:
     case ContentAddressMethod::Raw::Git:
-        return renderFileIngestionMethod(getFileIngestionMethod());
+        return file::renderIngestionMethod(getFileIngestionMethod());
     default:
         unreachable();
     }
@@ -39,20 +77,20 @@ std::string_view ContentAddressMethod::render() const
 /**
  * **Not surjective**
  *
- * This is not exposed because `FileIngestionMethod::Flat` maps to
+ * This is not exposed because `file::IngestionMethod::Flat` maps to
  * `ContentAddressMethod::Raw::Flat` and
  * `ContentAddressMethod::Raw::Text` alike. We can thus only safely use
  * this when the latter is ruled out (e.g. because it is already
  * handled).
  */
-static ContentAddressMethod fileIngestionMethodToContentAddressMethod(FileIngestionMethod m)
+static ContentAddressMethod fileIngestionMethodToContentAddressMethod(file::IngestionMethod m)
 {
     switch (m) {
-    case FileIngestionMethod::Flat:
+    case file::IngestionMethod::Flat:
         return ContentAddressMethod::Raw::Flat;
-    case FileIngestionMethod::NixArchive:
+    case file::IngestionMethod::NixArchive:
         return ContentAddressMethod::Raw::NixArchive;
-    case FileIngestionMethod::Git:
+    case file::IngestionMethod::Git:
         return ContentAddressMethod::Raw::Git;
     default:
         unreachable();
@@ -64,7 +102,7 @@ ContentAddressMethod ContentAddressMethod::parse(std::string_view m)
     if (m == "text")
         return ContentAddressMethod::Raw::Text;
     else
-        return fileIngestionMethodToContentAddressMethod(parseFileIngestionMethod(m));
+        return fileIngestionMethodToContentAddressMethod(file::parseIngestionMethod(m));
 }
 
 std::string_view ContentAddressMethod::renderPrefix() const
@@ -118,45 +156,131 @@ std::string ContentAddressMethod::renderWithAlgo(HashAlgorithm ha) const
     return renderPrefixModern(*this) + printHashAlgo(ha);
 }
 
-FileIngestionMethod ContentAddressMethod::getFileIngestionMethod() const
+file::IngestionMethod ContentAddressMethod::getFileIngestionMethod() const
 {
     switch (raw) {
     case ContentAddressMethod::Raw::Flat:
-        return FileIngestionMethod::Flat;
+        return file::IngestionMethod::Flat;
     case ContentAddressMethod::Raw::NixArchive:
-        return FileIngestionMethod::NixArchive;
+        return file::IngestionMethod::NixArchive;
     case ContentAddressMethod::Raw::Git:
-        return FileIngestionMethod::Git;
+        return file::IngestionMethod::Git;
     case ContentAddressMethod::Raw::Text:
-        return FileIngestionMethod::Flat;
+        return file::IngestionMethod::Flat;
     default:
         unreachable();
     }
 }
 
-FileSerialisationMethod ContentAddressMethod::getFileSerialisationMethod() const
+file::SerialisationMethod ContentAddressMethod::getFileSerialisationMethod() const
 {
     switch (raw) {
     case ContentAddressMethod::Raw::Flat:
     case ContentAddressMethod::Raw::Text:
-        return FileSerialisationMethod::Flat;
+        return file::SerialisationMethod::Flat;
     case ContentAddressMethod::Raw::NixArchive:
     case ContentAddressMethod::Raw::Git:
-        return FileSerialisationMethod::NixArchive;
+        return file::SerialisationMethod::NixArchive;
     default:
         unreachable();
     }
+}
+
+ContentAddressMethodWithTypeAsNeeded
+ContentAddressMethodWithTypeAsNeeded::make(ContentAddressMethod method, std::optional<merkle::Mode> fileType)
+{
+    auto nonMerkle = [&](NonMerkle res) -> ContentAddressMethodWithTypeAsNeeded {
+        if (fileType)
+            throw UsageError("content-addressing method '%s' does not allow a file type", method.render());
+        return res;
+    };
+
+    switch (method.raw) {
+    case ContentAddressMethod::Raw::Flat:
+        return nonMerkle(Flat);
+    case ContentAddressMethod::Raw::NixArchive:
+        return nonMerkle(NixArchive);
+    case ContentAddressMethod::Raw::Text:
+        return nonMerkle(Text);
+    case ContentAddressMethod::Raw::Git:
+        /* Older versions of Nix did not include the file type in content
+           addresses. We cannot tell what it should have been, so we do
+           not accept those. */
+        if (!fileType)
+            throw UsageError("content-addressing method '%s' requires a file type", method.render());
+        return file::TypedMerkleMethod{
+            .method = file::MerkleMethod::Git,
+            .fileType = *fileType,
+        };
+    default:
+        unreachable();
+    }
+}
+
+ContentAddressMethodWithTypeAsNeeded
+ContentAddressMethodWithTypeAsNeeded::forFile(ContentAddressMethod method, merkle::Mode fileType)
+{
+    return make(method, method == ContentAddressMethod::Raw::Git ? std::optional{fileType} : std::nullopt);
+}
+
+ContentAddressMethod ContentAddressMethodWithTypeAsNeeded::withoutFileType() const
+{
+    if (*this == Text)
+        return ContentAddressMethod::Raw::Text;
+    return fileIngestionMethodToContentAddressMethod(getFileIngestionMethod().withoutFileType());
+}
+
+std::optional<merkle::Mode> ContentAddressMethodWithTypeAsNeeded::getFileType() const
+{
+    return getFileIngestionMethod().getFileType();
+}
+
+std::string ContentAddressMethodWithTypeAsNeeded::renderPrefix() const
+{
+    if (*this == Text)
+        return "text:";
+    return makeFileIngestionPrefix(getFileIngestionMethod());
+}
+
+file::IngestionMethodWithTypeAsNeeded ContentAddressMethodWithTypeAsNeeded::getFileIngestionMethod() const
+{
+    return std::visit(
+        overloaded{
+            [](NonMerkle method) -> file::IngestionMethodWithTypeAsNeeded {
+                switch (method) {
+                case Flat:
+                case Text:
+                    return file::SerialisationMethod::Flat;
+                case NixArchive:
+                    return file::SerialisationMethod::NixArchive;
+                }
+                unreachable();
+            },
+            [](const file::TypedMerkleMethod & typed) -> file::IngestionMethodWithTypeAsNeeded { return typed; },
+        },
+        raw);
 }
 
 std::string ContentAddress::render() const
 {
-    return renderPrefixModern(method) + this->hash.to_string(HashFormat::Nix32, true);
+    /* The same distinction as in `renderPrefixModern`. */
+    return (method == ContentAddressMethodWithTypeAsNeeded::Text ? "" : "fixed:") + method.renderPrefix()
+           + hash.to_string(HashFormat::Nix32, true);
+}
+
+std::string ContentAddress::renderHash(HashFormat hashFormat) const
+{
+    auto res = hash.to_string(hashFormat, true);
+    if (auto fileType = method.getFileType())
+        res += fmt(" (%s)", merkle::renderMode(*fileType));
+    return res;
 }
 
 /**
- * Parses content address strings up to the hash.
+ * Parses the method of a content address string, leaving what comes
+ * after it: the file type (for merkle methods), hash algorithm, and hash.
  */
-static std::pair<ContentAddressMethod, HashAlgorithm> parseContentAddressMethodPrefix(std::string_view & rest)
+static ContentAddressMethod parseContentAddressMethodPrefix(std::string_view & rest)
 {
     std::string_view wholeInput{rest};
 
@@ -168,22 +292,10 @@ static std::pair<ContentAddressMethod, HashAlgorithm> parseContentAddressMethodP
         prefix = *optPrefix;
     }
 
-    auto parseHashAlgorithm_ = [&]() {
-        auto hashAlgoRaw = splitPrefixTo(rest, ':');
-        if (!hashAlgoRaw)
-            throw UsageError("content address hash must be in form '<algo>:<hash>', but found: %s", wholeInput);
-        HashAlgorithm hashAlgo = parseHashAlgo(*hashAlgoRaw);
-        return hashAlgo;
-    };
-
     // Switch on prefix
     if (prefix == "text") {
         // No parsing of the ingestion method, "text" only support flat.
-        HashAlgorithm hashAlgo = parseHashAlgorithm_();
-        return {
-            ContentAddressMethod::Raw::Text,
-            std::move(hashAlgo),
-        };
+        return ContentAddressMethod::Raw::Text;
     } else if (prefix == "fixed") {
         // Parse method
         auto method = ContentAddressMethod::Raw::Flat;
@@ -193,24 +305,37 @@ static std::pair<ContentAddressMethod, HashAlgorithm> parseContentAddressMethodP
             experimentalFeatureSettings.require(Xp::GitHashing);
             method = ContentAddressMethod::Raw::Git;
         }
-        HashAlgorithm hashAlgo = parseHashAlgorithm_();
-        return {
-            std::move(method),
-            std::move(hashAlgo),
-        };
+        return method;
     } else
         throw UsageError(
             "content address prefix '%s' is unrecognized. Recogonized prefixes are 'text' or 'fixed'", prefix);
+}
+
+/**
+ * Parses the hash algorithm of a content address string, leaving the
+ * hash.
+ *
+ * @param wholeInput Just for the error message.
+ */
+static HashAlgorithm parseContentAddressHashAlgo(std::string_view & rest, std::string_view wholeInput)
+{
+    auto hashAlgoRaw = splitPrefixTo(rest, ':');
+    if (!hashAlgoRaw)
+        throw UsageError("content address hash must be in form '<algo>:<hash>', but found: %s", wholeInput);
+    return parseHashAlgo(*hashAlgoRaw);
 }
 
 ContentAddress ContentAddress::parse(std::string_view rawCa)
 {
     auto rest = rawCa;
 
-    auto [caMethod, hashAlgo] = parseContentAddressMethodPrefix(rest);
+    auto caMethod = parseContentAddressMethodPrefix(rest);
+    auto typedMethod = ContentAddressMethodWithTypeAsNeeded::make(
+        caMethod, caMethod == ContentAddressMethod::Raw::Git ? parseFileTypePrefix(rest) : std::nullopt);
+    auto hashAlgo = parseContentAddressHashAlgo(rest, rawCa);
 
     return ContentAddress{
-        .method = std::move(caMethod),
+        .method = std::move(typedMethod),
         .hash = Hash::parseNonSRIUnprefixed(rest, hashAlgo),
     };
 }
@@ -218,9 +343,11 @@ ContentAddress ContentAddress::parse(std::string_view rawCa)
 std::pair<ContentAddressMethod, HashAlgorithm> ContentAddressMethod::parseWithAlgo(std::string_view caMethod)
 {
     std::string asPrefix = std::string{caMethod} + ":";
-    // parseContentAddressMethodPrefix takes its argument by reference
+    // The parsers take their argument by reference
     std::string_view asPrefixView = asPrefix;
-    return parseContentAddressMethodPrefix(asPrefixView);
+    auto method = parseContentAddressMethodPrefix(asPrefixView);
+    auto hashAlgo = parseContentAddressHashAlgo(asPrefixView, asPrefix);
+    return {std::move(method), std::move(hashAlgo)};
 }
 
 std::optional<ContentAddress> ContentAddress::parseOpt(std::string_view rawCaOpt)
@@ -235,7 +362,7 @@ std::string renderContentAddress(std::optional<ContentAddress> ca)
 
 std::string ContentAddress::printMethodAlgo() const
 {
-    return std::string{method.renderPrefix()} + printHashAlgo(hash.algo);
+    return method.renderPrefix() + printHashAlgo(hash.algo);
 }
 
 bool StoreReferences::empty() const
@@ -250,56 +377,46 @@ size_t StoreReferences::size() const
 
 ContentAddressWithReferences ContentAddressWithReferences::withoutRefs(const ContentAddress & ca) noexcept
 {
-    switch (ca.method.raw) {
-    case ContentAddressMethod::Raw::Text:
+    if (ca.method == ContentAddressMethodWithTypeAsNeeded::Text)
         return TextInfo{
             .hash = ca.hash,
             .references = {},
         };
-    case ContentAddressMethod::Raw::Flat:
-    case ContentAddressMethod::Raw::NixArchive:
-    case ContentAddressMethod::Raw::Git:
-        return FixedOutputInfo{
-            .method = ca.method.getFileIngestionMethod(),
-            .hash = ca.hash,
-            .references = {},
-        };
-    default:
-        unreachable();
-    }
+    return FixedOutputInfo{
+        .method = ca.method.getFileIngestionMethod(),
+        .hash = ca.hash,
+        .references = {},
+    };
 }
 
 ContentAddressWithReferences
-ContentAddressWithReferences::fromParts(ContentAddressMethod method, Hash hash, StoreReferences refs)
+ContentAddressWithReferences::fromParts(ContentAddressMethodWithTypeAsNeeded method, Hash hash, StoreReferences refs)
 {
-    switch (method.raw) {
-    case ContentAddressMethod::Raw::Text:
+    if (method == ContentAddressMethodWithTypeAsNeeded::Text) {
         if (refs.self)
             throw Error("self-reference not allowed with text hashing");
         return TextInfo{
             .hash = std::move(hash),
             .references = std::move(refs.others),
         };
-    case ContentAddressMethod::Raw::Flat:
-    case ContentAddressMethod::Raw::NixArchive:
-    case ContentAddressMethod::Raw::Git:
-        return FixedOutputInfo{
-            .method = method.getFileIngestionMethod(),
-            .hash = std::move(hash),
-            .references = std::move(refs),
-        };
-    default:
-        unreachable();
     }
+    return FixedOutputInfo{
+        .method = method.getFileIngestionMethod(),
+        .hash = std::move(hash),
+        .references = std::move(refs),
+    };
 }
 
-ContentAddressMethod ContentAddressWithReferences::getMethod() const
+ContentAddressMethodWithTypeAsNeeded ContentAddressWithReferences::getMethod() const
 {
     return std::visit(
         overloaded{
-            [](const TextInfo & th) -> ContentAddressMethod { return ContentAddressMethod::Raw::Text; },
-            [](const FixedOutputInfo & fsh) -> ContentAddressMethod {
-                return fileIngestionMethodToContentAddressMethod(fsh.method);
+            [](const TextInfo & th) -> ContentAddressMethodWithTypeAsNeeded {
+                return ContentAddressMethodWithTypeAsNeeded::Text;
+            },
+            [](const FixedOutputInfo & fsh) {
+                return ContentAddressMethodWithTypeAsNeeded::make(
+                    fileIngestionMethodToContentAddressMethod(fsh.method.withoutFileType()), fsh.method.getFileType());
             },
         },
         raw);
@@ -333,8 +450,11 @@ nix::ContentAddress adl_serializer<nix::ContentAddress>::from_json(const json & 
 {
     using namespace nix;
     auto obj = getObject(json);
+    auto * fileType = optionalValueAt(obj, "fileType");
     return {
-        .method = adl_serializer<ContentAddressMethod>::from_json(valueAt(obj, "method")),
+        .method = ContentAddressMethodWithTypeAsNeeded::make(
+            adl_serializer<ContentAddressMethod>::from_json(valueAt(obj, "method")),
+            fileType ? std::optional{merkle::parseMode(getString(*fileType))} : std::nullopt),
         .hash = valueAt(obj, "hash"),
     };
 }
@@ -342,9 +462,11 @@ nix::ContentAddress adl_serializer<nix::ContentAddress>::from_json(const json & 
 void adl_serializer<nix::ContentAddress>::to_json(json & json, const nix::ContentAddress & ca)
 {
     json = {
-        {"method", ca.method},
+        {"method", ca.method.withoutFileType()},
         {"hash", ca.hash},
     };
+    if (auto fileType = ca.method.getFileType())
+        json["fileType"] = nix::merkle::renderMode(*fileType);
 }
 
 } // namespace nlohmann

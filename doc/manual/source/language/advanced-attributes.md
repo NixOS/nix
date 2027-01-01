@@ -192,6 +192,8 @@ The choice of the following attributes determines which kind of derivation we ar
 
 - [`outputHashMode`]
 
+- [`outputHashFileType`]
+
 The three types of derivations are chosen based on the following combinations of these attributes.
 All other combinations are invalid.
 
@@ -205,6 +207,7 @@ All other combinations are invalid.
 - [Fixed-output derivations][fixed-output derivation]
 
   All of [`outputHash`], [`outputHashAlgo`], and [`outputHashMode`].
+  Also [`outputHashFileType`], if and only if `outputHashMode = "git";`.
 
   <!--
 
@@ -283,6 +286,23 @@ Here is more information on the `output*` attributes, and what values they may b
     > The [`convertHash`](@docroot@/language/builtins.md#builtins-convertHash) function shows how to convert between different encodings.
     > The [`nix-hash` command](../command-ref/nix-hash.md) has information about obtaining the hash for some contents, as well as converting to and from encodings.
 
+  - [`outputHashFileType`]{#adv-attr-outputHashFileType}
+
+    > **Warning**
+    >
+    > This attribute is part of the [`git-hashing`][xp-feature-git-hashing] experimental feature.
+
+    The type of file that the single output of a [fixed-output derivation] is expected to be.
+    It is required when [`outputHashMode`](#adv-attr-outputHashMode) is `"git"` and [`outputHash`](#adv-attr-outputHash) is specified, and has no effect otherwise.
+    It must be one of the following values:
+
+      - `"directory"`
+      - `"regular"` (a non-executable file)
+      - `"executable"`
+      - `"symlink"`
+
+    This is needed because [a Git hash alone does not determine the type of file](@docroot@/store/file-system-object/content-address.md#git).
+
   - [`__contentAddressed`]{#adv-attr-__contentAddressed}
 
     > **Warning**
@@ -303,6 +323,7 @@ Here is more information on the `output*` attributes, and what values they may b
 [`__contentAddressed`]: #adv-attr-__contentAddressed
 [`outputHash`]: #adv-attr-outputHash
 [`outputHashAlgo`]: #adv-attr-outputHashAlgo
+[`outputHashFileType`]: #adv-attr-outputHashFileType
 [`outputHashMode`]: #adv-attr-outputHashMode
 
 [fixed-output derivation]: @docroot@/glossary.md#gloss-fixed-output-derivation

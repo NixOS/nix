@@ -219,7 +219,7 @@ TEST_F(FillInOutputPathsTest, skipsEnvVarsWithBuilderRpc)
                 DerivationOutput{DerivationOutput::CAFixed{
                     .ca =
                         ContentAddress{
-                            .method = ContentAddressMethod::Raw::NixArchive,
+                            .method = ContentAddressMethodWithTypeAsNeeded::NixArchive,
                             .hash = hashString(HashAlgorithm::SHA256, "foo"),
                         },
                 }},

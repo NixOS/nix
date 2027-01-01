@@ -18,7 +18,27 @@ namespace nix {
  * Compute the prefix to the hash algorithm which indicates how the
  * files were ingested.
  */
-std::string_view makeFileIngestionPrefix(FileIngestionMethod m);
+std::string_view makeFileIngestionPrefix(file::IngestionMethod m);
+
+/**
+ * Like the other `makeFileIngestionPrefix`, but for merkle methods also
+ * includes a tag for the type of the root file, e.g. `git:dir:`.
+ *
+ * The three-letter tags are in the style of [Software Hash
+ * Identifiers](https://www.swhid.org/) (SWHIDs), and `dir` is the same.
+ * SWHIDs use `cnt` for the contents of any sort of file, leaving out
+ * what distinguishes them, so we have `reg`, `exe`, and `sym` instead.
+ */
+std::string makeFileIngestionPrefix(const file::IngestionMethodWithTypeAsNeeded & m);
+
+/**
+ * Parse and remove a file type tag, as in the prefixes made by
+ * `makeFileIngestionPrefix`, and the `:` after it.
+ *
+ * @return `std::nullopt` if there was no such prefix, in which case `s`
+ * is unchanged.
+ */
+std::optional<merkle::Mode> parseFileTypePrefix(std::string_view & s);
 
 /**
  * An enumeration of all the ways we can content-address store objects.
@@ -32,7 +52,7 @@ struct ContentAddressMethod
 {
     enum struct Raw {
         /**
-         * Calculate a store path using the `FileIngestionMethod::Flat`
+         * Calculate a store path using the `file::IngestionMethod::Flat`
          * hash of the file system objects, and references.
          *
          * See `store-object/content-address.md#method-flat` in the
@@ -42,7 +62,7 @@ struct ContentAddressMethod
 
         /**
          * Calculate a store path using the
-         * `FileIngestionMethod::NixArchive` hash of the file system
+         * `file::IngestionMethod::NixArchive` hash of the file system
          * objects, and references.
          *
          * See `store-object/content-address.md#method-flat` in the
@@ -51,7 +71,7 @@ struct ContentAddressMethod
         NixArchive,
 
         /**
-         * Calculate a store path using the `FileIngestionMethod::Git`
+         * Calculate a store path using the `file::IngestionMethod::Git`
          * hash of the file system objects, and references.
          *
          * Part of `ExperimentalFeature::GitHashing`.
@@ -62,7 +82,7 @@ struct ContentAddressMethod
         Git,
 
         /**
-         * Calculate a store path using the `FileIngestionMethod::Flat`
+         * Calculate a store path using the `file::IngestionMethod::Flat`
          * hash of the file system objects, and references, but in a
          * different way than `ContentAddressMethod::Raw::Flat`.
          *
@@ -130,16 +150,85 @@ struct ContentAddressMethod
      * Different ways of hashing store objects may use the same method
      * for hashing file systeme objects.
      */
-    FileIngestionMethod getFileIngestionMethod() const;
+    file::IngestionMethod getFileIngestionMethod() const;
 
     /**
-     * The FileSerialisationMethod that is recommended for this content addressing method.
+     * The file::SerialisationMethod that is recommended for this content addressing method.
      * In some circumstances, other methods are also valid.
      * Note that `Git` is mapped to `NixArchive`, even though it could represent a single file.
      * There is no support for flat serialisation of merkle objects; and even if there were,
      * it would be unable to represent executable files.
      */
-    FileSerialisationMethod getFileSerialisationMethod() const;
+    file::SerialisationMethod getFileSerialisationMethod() const;
+};
+
+/**
+ * A `ContentAddressMethod`, along with whatever is needed besides the
+ * hash (and references) to identify a store object addressed that way.
+ *
+ * This is to `ContentAddressMethod` as `file::IngestionMethodWithTypeAsNeeded` is to
+ * `file::IngestionMethod`.
+ */
+struct ContentAddressMethodWithTypeAsNeeded
+{
+    /**
+     * The methods which need nothing else. See the cases of
+     * `ContentAddressMethod::Raw` with the same names.
+     */
+    enum struct NonMerkle {
+        Flat,
+        NixArchive,
+        Text,
+    };
+
+    using enum NonMerkle;
+
+    using Raw = std::variant<NonMerkle, file::TypedMerkleMethod>;
+
+    Raw raw;
+
+    bool operator==(const ContentAddressMethodWithTypeAsNeeded &) const = default;
+    auto operator<=>(const ContentAddressMethodWithTypeAsNeeded &) const = default;
+
+    MAKE_WRAPPER_CONSTRUCTOR(ContentAddressMethodWithTypeAsNeeded);
+
+    /**
+     * Combine a method and file type which come from somewhere that does
+     * not guarantee they go together, e.g. because they were just
+     * parsed.
+     *
+     * @throws UsageError if there is no file type but the method needs
+     * one, or vice versa.
+     */
+    static ContentAddressMethodWithTypeAsNeeded make(ContentAddressMethod method, std::optional<merkle::Mode> fileType);
+
+    /**
+     * Combine a method with the type of an actual file, e.g. one that was
+     * just hashed. The file type is dropped if the method does not need
+     * it.
+     */
+    static ContentAddressMethodWithTypeAsNeeded forFile(ContentAddressMethod method, merkle::Mode fileType);
+
+    /**
+     * Forget the file type (if any).
+     */
+    ContentAddressMethod withoutFileType() const;
+
+    /**
+     * The type of the root file, just for merkle methods.
+     */
+    std::optional<merkle::Mode> getFileType() const;
+
+    /**
+     * Like `ContentAddressMethod::renderPrefix`, but including the file
+     * type (if any).
+     */
+    std::string renderPrefix() const;
+
+    /**
+     * Like `ContentAddressMethod::getFileIngestionMethod`.
+     */
+    file::IngestionMethodWithTypeAsNeeded getFileIngestionMethod() const;
 };
 
 /*
@@ -157,13 +246,16 @@ struct ContentAddressMethod
  *
  * - `FixedIngestionMethod`:
  *   `fixed:<r?>:<hash algorithm>:<hash of file contents>`
+ *
+ * - `file::IngestionMethod::Git`:
+ *   `fixed:git:<dir|reg|exe|sym>:<hash algorithm>:<hash of Git object>`
  */
 struct ContentAddress
 {
     /**
      * How the file system objects are serialized
      */
-    ContentAddressMethod method;
+    ContentAddressMethodWithTypeAsNeeded method;
 
     /**
      * Hash of that serialization
@@ -179,6 +271,12 @@ struct ContentAddress
      * `Store::makeFixedOutputPath()` / `Store::addToStore()`.
      */
     std::string render() const;
+
+    /**
+     * Render the hash for humans, e.g. in error messages. The file type
+     * (if any) is put in parentheses after it.
+     */
+    std::string renderHash(HashFormat hashFormat) const;
 
     static ContentAddress parse(std::string_view rawCa);
 
@@ -258,7 +356,7 @@ struct FixedOutputInfo
     /**
      * How the file system objects are serialized
      */
-    FileIngestionMethod method;
+    file::IngestionMethodWithTypeAsNeeded method;
 
     /**
      * Hash of that serialization
@@ -311,9 +409,10 @@ struct ContentAddressWithReferences
      * *partial function* and exceptions will be thrown for invalid
      * combinations.
      */
-    static ContentAddressWithReferences fromParts(ContentAddressMethod method, Hash hash, StoreReferences refs);
+    static ContentAddressWithReferences
+    fromParts(ContentAddressMethodWithTypeAsNeeded method, Hash hash, StoreReferences refs);
 
-    ContentAddressMethod getMethod() const;
+    ContentAddressMethodWithTypeAsNeeded getMethod() const;
 
     Hash getHash() const;
 };

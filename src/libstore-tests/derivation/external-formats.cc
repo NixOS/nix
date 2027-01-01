@@ -337,7 +337,7 @@ INSTANTIATE_TEST_SUITE_P(
             DerivationOutput{DerivationOutput::CAFixed{
                 .ca =
                     {
-                        .method = ContentAddressMethod::Raw::Flat,
+                        .method = ContentAddressMethodWithTypeAsNeeded::Flat,
                         .hash = Hash::parseAnyPrefixed("sha256-iUUXyRY8iW7DGirb0zwGgf1fRbLA7wimTJKgP7l/OQ8="),
                     },
             }},
@@ -346,7 +346,17 @@ INSTANTIATE_TEST_SUITE_P(
             "caFixedNAR",
             DerivationOutput{DerivationOutput::CAFixed{
                 .ca{
-                    .method = ContentAddressMethod::Raw::NixArchive,
+                    .method = ContentAddressMethodWithTypeAsNeeded::NixArchive,
+                    .hash = Hash::parseAnyPrefixed("sha256-iUUXyRY8iW7DGirb0zwGgf1fRbLA7wimTJKgP7l/OQ8="),
+                },
+            }},
+        },
+        std::pair{
+            "caFixedGit",
+            DerivationOutput{DerivationOutput::CAFixed{
+                .ca{
+                    .method =
+                        file::TypedMerkleMethod{.method = file::MerkleMethod::Git, .fileType = merkle::Mode::Directory},
                     .hash = Hash::parseAnyPrefixed("sha256-iUUXyRY8iW7DGirb0zwGgf1fRbLA7wimTJKgP7l/OQ8="),
                 },
             }},
@@ -372,7 +382,7 @@ INSTANTIATE_TEST_SUITE_P(
             DerivationOutput{DerivationOutput::CAFixed{
                 .ca =
                     {
-                        .method = ContentAddressMethod::Raw::Text,
+                        .method = ContentAddressMethodWithTypeAsNeeded::Text,
                         .hash = Hash::parseAnyPrefixed("sha256-iUUXyRY8iW7DGirb0zwGgf1fRbLA7wimTJKgP7l/OQ8="),
                     },
             }},

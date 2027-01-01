@@ -166,11 +166,11 @@ public:
                 ref<MemorySourceAccessor> accessor = ref{std::move(accessor_)};
                 /* compute path info on demand */
                 auto narHash =
-                    hashPath({accessor, CanonPath::root}, FileSerialisationMethod::NixArchive, HashAlgorithm::SHA256);
+                    hashPath({accessor, CanonPath::root}, file::SerialisationMethod::NixArchive, HashAlgorithm::SHA256);
                 auto info = std::make_shared<ValidPathInfo>(path, UnkeyedValidPathInfo{*this, narHash.hash});
                 info->narSize = narHash.numBytesDigested;
                 info->ca = ContentAddress{
-                    .method = ContentAddressMethod::Raw::Text,
+                    .method = ContentAddressMethodWithTypeAsNeeded::Text,
                     .hash = hashString(
                         HashAlgorithm::SHA256,
                         std::get<MemorySourceAccessor::File::Regular>(accessor->root->raw).contents),
@@ -246,8 +246,8 @@ public:
     StorePath addToStoreFromDump(
         Source & source,
         std::string_view name,
-        FileSerialisationMethod dumpMethod = FileSerialisationMethod::NixArchive,
-        ContentAddressMethod hashMethod = FileIngestionMethod::NixArchive,
+        file::SerialisationMethod dumpMethod = file::SerialisationMethod::NixArchive,
+        ContentAddressMethod hashMethod = file::IngestionMethod::NixArchive,
         HashAlgorithm hashAlgo = HashAlgorithm::SHA256,
         const StorePathSet & references = StorePathSet(),
         RepairFlag repair = NoRepair) override
@@ -269,24 +269,24 @@ public:
             restorePath(tempSink, source, dumpMethod);
         }
 
-        auto hash = hashPath({temp, CanonPath::root}, hashMethod.getFileIngestionMethod(), hashAlgo).first;
-        auto narHash = hashPath({temp, CanonPath::root}, FileIngestionMethod::NixArchive, HashAlgorithm::SHA256);
+        auto ingested = hashPath({temp, CanonPath::root}, hashMethod.getFileIngestionMethod(), hashAlgo);
+        auto narHash = hashPath({temp, CanonPath::root}, file::SerialisationMethod::NixArchive, HashAlgorithm::SHA256);
 
         auto info = ValidPathInfo::makeFromCA(
             *this,
             name,
             ContentAddressWithReferences::fromParts(
-                hashMethod,
-                std::move(hash),
+                ContentAddressMethodWithTypeAsNeeded::forFile(hashMethod, ingested.fileType),
+                ingested.hash,
                 {
                     .others = references,
                     // caller is not capable of creating a self-reference, because
                     // this is content-addressed without modulus
                     .self = false,
                 }),
-            std::move(narHash.first));
+            std::move(narHash.hash));
 
-        info.narSize = narHash.second.value();
+        info.narSize = narHash.numBytesDigested;
 
         auto path = info.path;
         auto accessor = make_ref<MemorySourceAccessor>(std::move(*temp));

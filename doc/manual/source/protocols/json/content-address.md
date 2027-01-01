@@ -14,6 +14,12 @@
 {{#include schema/content-address-v1/nar.json}}
 ```
 
+### [Git](@docroot@/store/store-object/content-address.html#method-git) method
+
+```json
+{{#include schema/content-address-v1/git-directory.json}}
+```
+
 <!-- need to convert YAML to JSON first
 ## Raw Schema
 
