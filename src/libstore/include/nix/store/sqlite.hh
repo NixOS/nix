@@ -41,6 +41,10 @@ struct SQLiteSettings
 
 /**
  * RAII wrapper to close a SQLite database automatically.
+ *
+ * Connections are opened with `SQLITE_OPEN_NOMUTEX` and are not safe to
+ * share concurrently across threads without external synchronization
+ * (e.g. @ref nix::Sync).
  */
 struct SQLite
 {
