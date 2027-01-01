@@ -8,19 +8,19 @@
 #include "nix/main/shared.hh"
 #include "nix/expr/eval-cache.hh"
 #include "nix/expr/attr-path.hh"
+#include "nix/util/finally.hh"
 #include "nix/util/hilite.hh"
 #include "nix/util/strings-inline.hh"
 
+#include <algorithm>
 #include <boost/regex.hpp>
 #include <nlohmann/json.hpp>
-
-#include "nix/util/strings.hh"
 
 using json = nlohmann::json;
 
 namespace nix {
 
-std::string wrap(std::string prefix, std::string s)
+static std::string wrap(std::string_view prefix, std::string_view s)
 {
     return concatStrings(prefix, s, ANSI_NORMAL);
 }
@@ -76,7 +76,7 @@ struct CmdSearch : InstallableValueCommand, MixJSON
         excludeRegexes.reserve(excludeRes.size());
 
         for (auto & re : res)
-            regexes.push_back(boost::regex(re, boost::regex::extended | boost::regex::icase));
+            regexes.emplace_back(re, boost::regex::extended | boost::regex::icase);
 
         for (auto & re : excludeRes)
             excludeRegexes.emplace_back(re, boost::regex::extended | boost::regex::icase);
@@ -89,105 +89,106 @@ struct CmdSearch : InstallableValueCommand, MixJSON
 
         uint64_t results = 0;
 
-        std::function<void(eval_cache::AttrCursor & cursor, const AttrPath & attrPath, bool initialRecurse)> visit;
+        const Symbol sLegacyPackages = state->symbols.create("legacyPackages");
+        const Symbol sPackages = state->symbols.create("packages");
 
-        visit = [&](eval_cache::AttrCursor & cursor, const AttrPath & attrPath, bool initialRecurse) {
-            auto attrPathS = state->symbols.resolve({attrPath});
-            auto attrPathStr = attrPath.to_string(*state);
+        std::string attrPathStr;
+        auto pushAttr = [&](Symbol attr) {
+            const auto prevLen = attrPathStr.size();
+            if (!attrPathStr.empty())
+                attrPathStr += '.';
+            attrPathStr += state->symbols[attr];
+            return Finally([&attrPathStr, prevLen]() noexcept { attrPathStr.resize(prevLen); });
+        };
 
-            Activity act(*logger, lvlTalkative, actUnknown, fmt("evaluating '%s'", attrPathStr));
+        auto checkDerivation = [&](eval_cache::AttrCursor & cursor) {
+            DrvName name(cursor.getAttr(state->s.name)->getString());
+
+            auto aMeta = cursor.maybeGetAttr(state->s.meta);
+            auto aDescription = aMeta ? aMeta->maybeGetAttr(state->s.description) : nullptr;
+            auto description = aDescription ? aDescription->getString() : "";
+            std::replace(description.begin(), description.end(), '\n', ' ');
+
+            auto matches = [&](const boost::regex & regex) {
+                return boost::regex_search(attrPathStr, regex) || boost::regex_search(name.name, regex)
+                       || boost::regex_search(description, regex);
+            };
+            if (std::ranges::any_of(excludeRegexes, matches) || !std::ranges::all_of(regexes, matches))
+                return;
+
+            results++;
+            if (json) {
+                (*jsonOut)[attrPathStr] = {
+                    {"pname", name.name},
+                    {"version", name.version},
+                    {"description", description},
+                };
+                return;
+            }
+
+            std::vector<boost::smatch> attrPathMatches;
+            std::vector<boost::smatch> descriptionMatches;
+            auto addAll = [](boost::sregex_iterator it, std::vector<boost::smatch> & vec) {
+                const auto end = boost::sregex_iterator();
+                while (it != end)
+                    vec.push_back(*it++);
+            };
+            for (const auto & regex : regexes) {
+                addAll(boost::sregex_iterator(attrPathStr.begin(), attrPathStr.end(), regex), attrPathMatches);
+                if (!description.empty())
+                    addAll(boost::sregex_iterator(description.begin(), description.end(), regex), descriptionMatches);
+            }
+
+            if (results > 1)
+                logger->cout("");
+            logger->coutStyled(
+                "* %s%s",
+                wrap("\e[0;1m", hiliteMatches(attrPathStr, attrPathMatches, ANSI_GREEN, "\e[0;1m")),
+                optionalBracket(" (", name.version, ")"));
+            if (!description.empty())
+                logger->coutStyled("  %s", hiliteMatches(description, descriptionMatches, ANSI_GREEN, ANSI_NORMAL));
+        };
+
+        auto visit = [&](this auto & visit,
+                         eval_cache::AttrCursor & cursor,
+                         size_t depth,
+                         Symbol topAttr,
+                         bool initialRecurse) -> void {
+            Activity act(*logger, lvlTalkative, actUnknown, concatStrings("evaluating '", attrPathStr, "'"));
             try {
                 auto recurse = [&]() {
                     for (const auto & attr : cursor.getAttrs()) {
-                        auto cursor2 = cursor.getAttr(state->symbols[attr]);
-                        auto attrPath2(attrPath);
-                        attrPath2.push_back(attr);
-                        visit(*cursor2, attrPath2, false);
+                        auto cursor2 = cursor.getAttr(attr);
+                        auto guard = pushAttr(attr);
+                        visit(*cursor2, depth + 1, depth == 0 ? attr : topAttr, false);
                     }
                 };
 
-                if (cursor.isDerivation()) {
-                    DrvName name(cursor.getAttr(state->s.name)->getString());
-
-                    auto aMeta = cursor.maybeGetAttr(state->s.meta);
-                    auto aDescription = aMeta ? aMeta->maybeGetAttr(state->s.description) : nullptr;
-                    auto description = aDescription ? aDescription->getString() : "";
-                    std::replace(description.begin(), description.end(), '\n', ' ');
-
-                    std::vector<boost::smatch> attrPathMatches;
-                    std::vector<boost::smatch> descriptionMatches;
-                    std::vector<boost::smatch> nameMatches;
-                    bool found = false;
-
-                    for (auto & regex : excludeRegexes) {
-                        if (boost::regex_search(attrPathStr, regex) || boost::regex_search(name.name, regex)
-                            || boost::regex_search(description, regex))
-                            return;
-                    }
-
-                    for (auto & regex : regexes) {
-                        found = false;
-                        auto addAll = [&found](boost::sregex_iterator it, std::vector<boost::smatch> & vec) {
-                            const auto end = boost::sregex_iterator();
-                            while (it != end) {
-                                vec.push_back(*it++);
-                                found = true;
-                            }
-                        };
-
-                        addAll(boost::sregex_iterator(attrPathStr.begin(), attrPathStr.end(), regex), attrPathMatches);
-                        addAll(boost::sregex_iterator(name.name.begin(), name.name.end(), regex), nameMatches);
-                        addAll(
-                            boost::sregex_iterator(description.begin(), description.end(), regex), descriptionMatches);
-
-                        if (!found)
-                            break;
-                    }
-
-                    if (found) {
-                        results++;
-                        if (json) {
-                            (*jsonOut)[attrPathStr] = {
-                                {"pname", name.name},
-                                {"version", name.version},
-                                {"description", description},
-                            };
-                        } else {
-                            if (results > 1)
-                                logger->cout("");
-                            logger->coutStyled(
-                                "* %s%s",
-                                wrap("\e[0;1m", hiliteMatches(attrPathStr, attrPathMatches, ANSI_GREEN, "\e[0;1m")),
-                                optionalBracket(" (", name.version, ")"));
-                            if (description != "")
-                                logger->coutStyled(
-                                    "  %s", hiliteMatches(description, descriptionMatches, ANSI_GREEN, ANSI_NORMAL));
-                        }
-                    }
-                }
+                if (cursor.isDerivation())
+                    checkDerivation(cursor);
 
                 else if (
-                    attrPath.size() == 0 || (attrPathS[0] == "legacyPackages" && attrPath.size() <= 2)
-                    || (attrPathS[0] == "packages" && attrPath.size() <= 2))
+                    depth == 0 || (depth <= 2 && (topAttr == sLegacyPackages || topAttr == sPackages))
+                    || initialRecurse)
                     recurse();
 
-                else if (initialRecurse)
-                    recurse();
-
-                else if (attrPathS[0] == "legacyPackages" && attrPath.size() > 2) {
+                else if (depth > 2 && topAttr == sLegacyPackages) {
                     auto attr = cursor.maybeGetAttr(state->s.recurseForDerivations);
                     if (attr && attr->getBool())
                         recurse();
                 }
 
             } catch (EvalError & e) {
-                if (!(attrPath.size() > 0 && attrPathS[0] == "legacyPackages"))
+                if (depth == 0 || topAttr != sLegacyPackages)
                     throw;
             }
         };
 
-        for (auto & cursor : installable->getCursors(*state, AutoCall::Yes))
-            visit(*cursor, cursor->getAttrPath(), true);
+        for (auto & cursor : installable->getCursors(*state, AutoCall::Yes)) {
+            auto attrPath = cursor->getAttrPath();
+            attrPathStr = attrPath.to_string(*state);
+            visit(*cursor, attrPath.size(), attrPath.empty() ? Symbol{} : attrPath[0], true);
+        }
 
         if (json)
             printJSON(*jsonOut);
