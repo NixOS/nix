@@ -1,0 +1,40 @@
+let
+  id = x: x;
+  const = x: _: x;
+  f = const 1;
+  g = const 2;
+  partial = builtins.add (throw "not applied");
+  a = [ a 1 ];
+  b = [ b 1 ];
+  c = [ c 2 ];
+  x = { self = x; value = f; };
+  y = { self = y; value = id f; };
+  z = { self = z; value = g; };
+  bad = [ (throw "forced") ];
+  badSet = { value = throw "forced"; };
+  succeeds = value: (builtins.tryEval value).success;
+in
+assert f == f;
+assert f == id f;
+assert f != g;
+assert (a: a) != (a: a);
+assert [ f ] == [ (id f) ];
+assert builtins.elem f [ (id f) ];
+assert !(builtins.elem f [ g ]);
+assert builtins.head == id builtins.head;
+assert builtins.head != builtins.tail;
+assert partial == id partial;
+assert partial != builtins.add 1;
+assert a == b;
+assert a != c;
+assert x == y;
+assert x != z;
+assert [ a a ] != [ b c ];
+assert !(succeeds ([ bad ] == [ bad ]));
+assert !(succeeds ([ bad ] == [ (id bad) ]));
+assert !(succeeds (builtins.elem bad [ bad ]));
+assert !(succeeds ({ inherit badSet; } == { inherit badSet; }));
+assert !(succeeds ({ inherit badSet; } == { badSet = id badSet; }));
+assert [ bad ] != [ ];
+assert [ 1 bad ] != [ 2 bad ];
+true

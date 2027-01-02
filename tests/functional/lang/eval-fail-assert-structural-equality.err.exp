@@ -1,0 +1,23 @@
+error:
+       … while evaluating the condition of the assertion '([ (f) (a) ((abort "unreachable")) ] == [ ((id f)) (b) ((abort "unreachable")) ])'
+         at /pwd/lang/eval-fail-assert-structural-equality.nix:7:1:
+            6| in
+            7| assert [ f a (abort "unreachable") ] == [ (id f) b (abort "unreachable") ];
+             | ^
+            8| true
+
+       … while comparing list element 1
+         at /pwd/lang/eval-fail-assert-structural-equality.nix:7:38:
+            6| in
+            7| assert [ f a (abort "unreachable") ] == [ (id f) b (abort "unreachable") ];
+             |                                      ^
+            8| true
+
+       … while comparing list element 1
+         at /pwd/lang/eval-fail-assert-structural-equality.nix:7:38:
+            6| in
+            7| assert [ f a (abort "unreachable") ] == [ (id f) b (abort "unreachable") ];
+             |                                      ^
+            8| true
+
+       error: an integer with value '1' is not equal to an integer with value '2'
