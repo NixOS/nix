@@ -547,7 +547,7 @@ std::vector<BuiltPathWithResult> Installable::build(
     return res;
 }
 
-static void throwBuildErrors(std::vector<KeyedBuildResult> & buildResults, const Store & store)
+void throwBuildErrors(const std::vector<KeyedBuildResult> & buildResults, const Store & store, unsigned int exitStatus)
 {
     std::vector<std::pair<const KeyedBuildResult *, const KeyedBuildResult::Failure *>> failed;
     for (auto & buildResult : buildResults) {
@@ -559,7 +559,9 @@ static void throwBuildErrors(std::vector<KeyedBuildResult> & buildResults, const
     auto failedResult = failed.begin();
     if (failedResult != failed.end()) {
         if (failed.size() == 1) {
-            throw *failedResult->second;
+            auto failure = *failedResult->second;
+            failure.withExitStatus(exitStatus);
+            throw failure;
         } else {
             StringSet failedPaths;
             for (; failedResult != failed.end(); failedResult++) {
@@ -568,7 +570,7 @@ static void throwBuildErrors(std::vector<KeyedBuildResult> & buildResults, const
                 }
                 failedPaths.insert(failedResult->first->path.to_string(store));
             }
-            throw Error("build of %s failed", concatStringsSep(", ", quoteStrings(failedPaths)));
+            throw Error(exitStatus, "build of %s failed", concatStringsSep(", ", quoteStrings(failedPaths)));
         }
     }
 }
