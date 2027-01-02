@@ -52,6 +52,7 @@ struct SingleDerivedPath;
 enum RepairFlag : bool;
 struct MemorySourceAccessor;
 struct MountedSourceAccessor;
+struct AllowListSourceAccessor;
 
 namespace eval_cache {
 class EvalCache;
@@ -582,10 +583,24 @@ private:
         const ref<boost::concurrent_flat_map<CanonPath, std::optional<SourcePath>>> resolvedPaths;
     };
 
-    const ref<
-        boost::
-            concurrent_flat_map<std::string, std::shared_ptr<LookupPathResolvedState>, StringViewHash, std::equal_to<>>>
+    const ref<boost::concurrent_flat_map<
+        LookupPath::Path,
+        std::shared_ptr<LookupPathResolvedState>,
+        std::hash<LookupPath::Path>,
+        std::equal_to<LookupPath::Path>>>
         lookupPathResolved;
+
+    /**
+     * Restricted mode's allow-list, which `rootFS` is wrapped in, or
+     * `nullptr` if not in restricted mode.
+     */
+    AllowListSourceAccessor * restrictedRootFS() const;
+
+    /**
+     * Pure eval mode's allow-list, which `rootFS` is wrapped in, or
+     * `nullptr` if not in pure eval mode.
+     */
+    AllowListSourceAccessor * pureRootFS() const;
 
 public:
 
@@ -649,14 +664,6 @@ public:
      * probably want to do something different.
      */
     SourcePath storePath(const StorePath & path);
-
-    /**
-     * Allow access to a path.
-     *
-     * Only for restrict eval: pure eval just whitelist store paths,
-     * never arbitrary paths.
-     */
-    void allowPathLegacy(const std::string & path);
 
     /**
      * Allow access to a store path. Note that this gets remapped to
@@ -730,8 +737,7 @@ public:
      *
      * If it is not found, return `nullptr`.
      */
-    std::shared_ptr<LookupPathResolvedState>
-    resolveLookupPathPath(const LookupPath::Path & elem, bool initAccessControl = false);
+    std::shared_ptr<LookupPathResolvedState> resolveLookupPathPath(const LookupPath::Path & elem);
 
     /**
      * Evaluate an expression to normal form

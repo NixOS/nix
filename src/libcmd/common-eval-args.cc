@@ -106,7 +106,11 @@ MixEvalArgs::MixEvalArgs()
   )",
         .category = category,
         .labels = {"path"},
-        .handler = {[&](std::string s) { lookupPath.elements.emplace_back(LookupPath::Elem::parse(s)); }},
+        .handler = {[&](std::string s) {
+            lookupPath.elements.emplace_back(LookupPath::Elem::parse(s, [](std::string_view scheme) {
+                return evalSettings.isLookupPathHookScheme(scheme);
+            }));
+        }},
     });
 
     addFlag({
@@ -176,31 +180,34 @@ SourcePath lookupFileArg(EvalState & state, std::string_view s, const std::files
 {
     const auto & fetchSettings = state.fetchSettings;
 
-    if (EvalSettings::isPseudoUrl(s)) {
-        auto accessor = fetchers::downloadTarball(*state.store, fetchSettings, EvalSettings::resolvePseudoUrl(s));
-        auto storePath = fetchToStore(fetchSettings, *state.store, SourcePath(accessor), FetchMode::Copy);
-        return state.storePath(storePath);
-    }
+    auto path = LookupPath::Path::parse(
+        s, [&](std::string_view scheme) { return state.settings.isLookupPathHookScheme(scheme); });
 
-    else if (hasPrefix(s, "flake:")) {
-        experimentalFeatureSettings.require(Xp::Flakes);
-        auto flakeRef = parseFlakeRef(std::string(s.substr(6)), {}, true, false);
-        auto [accessor, lockedRef] =
-            flakeRef.resolve(state.fetchSettings, *state.store).lazyFetch(state.fetchSettings, *state.store);
-        auto storePath = nix::fetchToStore(
-            fetchSettings, *state.store, SourcePath(accessor), FetchMode::Copy, lockedRef.input.getName());
-        state.allowPath(storePath);
-        return state.storePath(storePath);
-    }
+    return std::visit(
+        overloaded{
+            [&](const LookupPath::Path::PseudoUrl & pseudoUrl) -> SourcePath {
+                auto accessor = fetchers::downloadTarball(*state.store, fetchSettings, pseudoUrl.url().to_string());
+                auto storePath = fetchToStore(fetchSettings, *state.store, SourcePath(accessor), FetchMode::Copy);
+                return state.storePath(storePath);
+            },
+            [&](const LookupPath::Path::Hooked & hooked) -> SourcePath {
+                auto * hook = get(state.settings.lookupPathHooks, hooked.scheme);
+                assert(hook);
+                if (auto res = (*hook)(state, hooked.rest))
+                    return *res;
+                throw Error("cannot resolve '%s'", s);
+            },
+            [&](const LookupPath::Path::PlainPath &) -> SourcePath {
+                if (s.size() > 2 && s.at(0) == '<' && s.at(s.size() - 1) == '>') {
+                    // Should perhaps be a `CanonPath`?
+                    std::string p(s.substr(1, s.size() - 2));
+                    return state.findFile(p);
+                }
 
-    else if (s.size() > 2 && s.at(0) == '<' && s.at(s.size() - 1) == '>') {
-        // Should perhaps be a `CanonPath`?
-        std::string p(s.substr(1, s.size() - 2));
-        return state.findFile(p);
-    }
-
-    else
-        return state.rootPath(absPath(std::filesystem::path{s}, baseDir).string());
+                return state.rootPath(absPath(std::filesystem::path{s}, baseDir).string());
+            },
+        },
+        path.raw);
 }
 
 } // namespace nix

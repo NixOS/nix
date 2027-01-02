@@ -72,3 +72,9 @@ echo "$output" | grep "is forbidden"
 echo "$output" | grepInverse -F restricted-secret
 
 expectStderr 1 nix-instantiate --restrict-eval true ./dependencies.nix | grepQuiet "forbidden in restricted mode"
+
+# Lookup path entries other than plain paths are only resolved when
+# looked up, in restricted mode too, so a pseudo-URL entry that is never
+# used is never downloaded.
+nix-instantiate --restrict-eval --eval -E 1 -I "foo=file://$TEST_ROOT/does-not-exist.tar.gz" 2>&1 \
+    | grepQuietInverse "Nix search path entry"

@@ -2253,7 +2253,8 @@ static void prim_findFile(EvalState & state, CallSite callSite, Value * const * 
         lookupPath.elements.emplace_back(
             LookupPath::Elem{
                 .prefix = LookupPath::Prefix{.s = std::move(prefix)},
-                .path = LookupPath::Path{.s = std::move(path)},
+                .path = LookupPath::Path::parse(
+                    path, [&](std::string_view scheme) { return state.settings.isLookupPathHookScheme(scheme); }),
             });
     }
 
@@ -5334,7 +5335,7 @@ void EvalState::createBaseEnv(const EvalSettings & evalSettings)
     auto list = buildList(lookupPath.elements.size());
     for (const auto & [n, i] : enumerate(lookupPath.elements)) {
         auto attrs = buildBindings(2);
-        attrs.alloc("path").mkString(i.path.s, mem);
+        attrs.alloc("path").mkString(i.path.to_string(), mem);
         attrs.alloc("prefix").mkString(i.prefix.s, mem);
         (list[n] = allocValue())->mkAttrs(attrs);
     }

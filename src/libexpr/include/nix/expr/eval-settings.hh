@@ -3,6 +3,7 @@
 
 #include "nix/expr/diagnose.hh"
 #include "nix/expr/eval-profiler-settings.hh"
+#include "nix/expr/search-path.hh"
 #include "nix/util/configuration.hh"
 #include "nix/util/source-path.hh"
 
@@ -46,6 +47,48 @@ public:
     }
 };
 
+template<>
+struct BaseSetting<LookupPath>::trait
+{
+    static constexpr bool appendable = true;
+};
+
+template<>
+void BaseSetting<LookupPath>::appendOrSet(LookupPath newValue, bool append);
+
+NIX_DECLARE_CONFIG_SERIALISER(LookupPath)
+
+extern template class BaseSetting<LookupPath>;
+
+/**
+ * A `LookupPath` setting, whose entries are parsed as they are set,
+ * with the schemes of the lookup path hooks of the `EvalSettings` it is
+ * part of.
+ */
+class LookupPathSetting : public BaseSetting<LookupPath>
+{
+    fun<bool(std::string_view)> isHookScheme;
+
+public:
+    LookupPathSetting(
+        Config * options,
+        fun<bool(std::string_view)> isHookScheme,
+        const std::string & name,
+        const std::string & description)
+        : BaseSetting({}, false, name, description)
+        , isHookScheme(std::move(isHookScheme))
+    {
+        options->addSetting(this);
+    }
+
+    LookupPath parse(const std::string & str) const override;
+
+    void operator=(const LookupPath & v)
+    {
+        assign(v);
+    }
+};
+
 struct EvalSettings : Config
 {
 private:
@@ -59,7 +102,10 @@ public:
      * `LookupPathHooks` below).
      *
      * The return value is (a) whether the entry was valid, and, if so,
-     * what does it map to.
+     * what does it map to. That must be a path on the evaluator's
+     * `rootFS` (e.g. from `EvalState::rootPath()` or
+     * `EvalState::storePath()`), so that restricted mode's access
+     * control applies to it.
      */
     using LookupPathHook = std::optional<SourcePath>(EvalState & state, std::string_view);
 
@@ -76,7 +122,7 @@ public:
      * if `<scheme>` is a key in this map, then `<arbitrary string>` is
      * passed to the hook that is the value in this map.
      */
-    using LookupPathHooks = std::map<std::string, fun<LookupPathHook>>;
+    using LookupPathHooks = std::map<std::string, fun<LookupPathHook>, std::less<>>;
 
     EvalSettings(bool & readOnlyMode, LookupPathHooks lookupPathHooks = {});
 
@@ -91,13 +137,29 @@ public:
 
     static Strings getDefaultNixPath();
 
-    static bool isPseudoUrl(std::string_view s);
+    /**
+     * Split `$NIX_PATH` into its entries.
+     *
+     * @param hookSchemes The schemes of the lookup path hooks (see
+     * `LookupPathHooks`). Like pseudo-URLs, entries with these schemes
+     * may contain `:` themselves. For when the actual `EvalSettings`
+     * aren't available.
+     */
+    static Strings parseNixPath(const std::string & s, std::initializer_list<std::string_view> hookSchemes);
 
-    static Strings parseNixPath(const std::string & s);
-
-    static std::string resolvePseudoUrl(std::string_view url);
+    /**
+     * Split `$NIX_PATH` into its entries, with the schemes of this
+     * `lookupPathHooks`.
+     */
+    Strings parseNixPath(const std::string & s) const;
 
     LookupPathHooks lookupPathHooks;
+
+    /**
+     * Whether `scheme` has a hook in `lookupPathHooks`, for parsing
+     * lookup path entries (see `LookupPath::Path::parse()`).
+     */
+    bool isLookupPathHookScheme(std::string_view scheme) const;
 
     std::vector<PrimOp> extraPrimOps;
 
@@ -120,9 +182,9 @@ public:
           Execute a program, where *arguments* are specified as a list of strings, and parse its output as a Nix expression.
     )"};
 
-    Setting<Strings> nixPath{
+    LookupPathSetting nixPath{
         this,
-        {},
+        [this](std::string_view scheme) { return isLookupPathHookScheme(scheme); },
         "nix-path",
         R"(
           List of search paths to use for [lookup path](@docroot@/language/constructs/lookup-path.md) resolution.
@@ -157,9 +219,7 @@ public:
           > If [restricted evaluation](@docroot@/command-ref/conf-file.md#conf-restrict-eval) is enabled, the default value is empty.
           >
           > If [pure evaluation](#conf-pure-eval) is enabled, `builtins.nixPath` *always* evaluates to the empty list `[ ]`.
-        )",
-        {},
-        false};
+        )"};
 
     Setting<std::string> currentSystem{
         this,
