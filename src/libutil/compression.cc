@@ -8,11 +8,17 @@
 #include <archive_entry.h>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <limits>
 
 #include <brotli/decode.h>
 #include <brotli/encode.h>
 
+/* `ZSTD_getCParams` is needed to know the default window log for a
+   compression level. It is exported by shared libzstd builds. */
+#define ZSTD_STATIC_LINKING_ONLY
 #include <zstd.h>
+#undef ZSTD_STATIC_LINKING_ONLY
 #include <thread>
 
 namespace nix {
@@ -22,6 +28,42 @@ void CompressionError::anchor() {}
 void CompressionSink::anchor() {}
 
 static const int COMPRESSION_LEVEL_DEFAULT = -1;
+
+uint32_t zstdDefaultWindowLog(int level)
+{
+    auto effectiveLevel = level == COMPRESSION_LEVEL_DEFAULT ? ZSTD_CLEVEL_DEFAULT : level;
+    return ZSTD_getCParams(effectiveLevel, 0, 0).windowLog;
+}
+
+void warnIfZstdFrameSizeSmallerThanWindow(uint64_t frameSize, uint32_t windowLog)
+{
+    static std::atomic<bool> warned{false};
+    if (windowLog == 0 || frameSize == 0)
+        return;
+    auto windowSize = uint64_t{1} << windowLog;
+    if (frameSize < windowSize && !warned.exchange(true))
+        warn(
+            "zstd frame size (%d bytes) is smaller than the long-distance matching window (%d bytes), "
+            "so the window cannot be fully used; consider using a frame size of 0 or at least the window size",
+            frameSize,
+            windowSize);
+}
+
+void warnIfZstdWindowLogSmallerThanDefault(uint32_t windowLog, int level)
+{
+    static std::atomic<bool> warned{false};
+    if (windowLog == 0)
+        return;
+    auto effectiveLevel = level == COMPRESSION_LEVEL_DEFAULT ? ZSTD_CLEVEL_DEFAULT : level;
+    auto defaultWindowLog = zstdDefaultWindowLog(effectiveLevel);
+    if (windowLog < defaultWindowLog && !warned.exchange(true))
+        warn(
+            "zstd-long value %u is smaller than the default window log (%u) for compression level %d "
+            "and will reduce the compression window",
+            windowLog,
+            defaultWindowLog,
+            effectiveLevel);
+}
 
 namespace {
 
@@ -375,20 +417,25 @@ struct BrotliCompressionSink : ChunkedCompressionSink
 };
 
 /**
- * Zstd compression that cuts a new frame every `bytesPerFrame` of
- * uncompressed input.  The result is a concatenation of independent
+ * Zstd compression that cuts a new frame every `zstdFrameSize` bytes
+ * of uncompressed input.  The result is a concatenation of independent
  * frames, which any conformant zstd decoder (RFC 8878 §3.1) handles
  * transparently — including libarchive's, which is what the nix
  * substituter path uses for decompression.  Because each frame is
  * independent and carries its decompressed size, a parallel decoder
  * can split work across them.
  *
- * Frame size is fixed at 16 MiB of input.  zstd's window size is
+ * The default frame size is 16 MiB of input.  zstd's window size is
  * level-dependent (~2 MiB at the default level 3, up to 8 MiB at
  * higher levels), so the ratio loss from not being able to reference
  * across a frame boundary is small.  16 MiB gives ~700 frames for the
  * biggest NARs, which is ample parallelism and lets a decoder start
  * work before the whole blob is downloaded.
+ *
+ * A frame size of 0 encodes the entire input as a single frame.  In
+ * that case input is streamed through the encoder instead of being
+ * buffered, because buffering an entire NAR in memory is not viable.
+ * Frames produced this way do not carry a `Frame_Content_Size` field.
  */
 struct ZstdMultiFrameCompressionSink : CompressionSink
 {
@@ -404,19 +451,47 @@ struct ZstdMultiFrameCompressionSink : CompressionSink
      */
     std::vector<char> inbuf;
     bool emittedAnyFrame = false;
-    static constexpr uint64_t bytesPerFrame = 16 * 1024 * 1024;
+    uint64_t bytesPerFrame;
 
-    ZstdMultiFrameCompressionSink(Sink & nextSink, bool parallel, int level)
+    ZstdMultiFrameCompressionSink(Sink & nextSink, const CompressionOptions & options)
         : nextSink(nextSink)
         , outbuf(ZSTD_CStreamOutSize())
+        , bytesPerFrame(options.zstdFrameSize)
     {
-        inbuf.reserve(bytesPerFrame);
+        if constexpr (sizeof(size_t) < sizeof(uint64_t)) {
+            if (bytesPerFrame > static_cast<uint64_t>(std::numeric_limits<size_t>::max()))
+                throw CompressionError("zstd frame size is too large for this platform");
+        }
+        if (bytesPerFrame > 0)
+            inbuf.reserve(std::min<uint64_t>(bytesPerFrame, zstdDefaultFrameSize));
         cctx.reset(ZSTD_createCCtx());
         if (!cctx)
             throw CompressionError("unable to initialise zstd encoder");
-        if (level != COMPRESSION_LEVEL_DEFAULT)
-            checkZstd(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_compressionLevel, level));
-        if (parallel) {
+        if (options.level != COMPRESSION_LEVEL_DEFAULT)
+            checkZstd(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_compressionLevel, options.level));
+        if (options.zstdLong != 0) {
+            if (options.zstdLong < zstdMinWindowLog)
+                throw CompressionError(
+                    "zstd long-distance matching window log must be at least %u (got %u)",
+                    zstdMinWindowLog,
+                    options.zstdLong);
+            auto windowLog = options.zstdLong;
+            if (windowLog > zstdMaxWindowLog) {
+                static std::atomic<bool> warned{false};
+                if (!warned.exchange(true))
+                    warn(
+                        "zstd-long value %u exceeds the maximum window log accepted by stock zstd decoders; "
+                        "clamping to %u",
+                        options.zstdLong,
+                        zstdMaxWindowLog);
+                windowLog = zstdMaxWindowLog;
+            }
+            warnIfZstdWindowLogSmallerThanDefault(windowLog, options.level);
+            warnIfZstdFrameSizeSmallerThanWindow(bytesPerFrame, windowLog);
+            checkZstd(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_enableLongDistanceMatching, 1));
+            checkZstd(ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_windowLog, (int) windowLog));
+        }
+        if (options.parallel) {
             unsigned ncpu = getMaxCPU();
             if (ncpu == 0)
                 ncpu = std::thread::hardware_concurrency();
@@ -443,6 +518,27 @@ struct ZstdMultiFrameCompressionSink : CompressionSink
     }
 
     /**
+     * Feed `data` to the compressor, looping until the compressor has
+     * consumed all of it (and, when ending a frame, flushed all output).
+     */
+    void compressStream(std::string_view data, ZSTD_EndDirective directive)
+    {
+        ZSTD_inBuffer in = {data.data(), data.size(), 0};
+        for (;;) {
+            checkInterrupt();
+            ZSTD_outBuffer out = {outbuf.data(), outbuf.size(), 0};
+            size_t remaining = ZSTD_compressStream2(cctx.get(), &out, &in, directive);
+            checkZstd(remaining);
+            if (out.pos > 0)
+                nextSink({outbuf.data(), out.pos});
+            if (in.pos < in.size)
+                continue;
+            if (directive == ZSTD_e_continue || remaining == 0)
+                break;
+        }
+    }
+
+    /**
      * Compress all of `inbuf` as one complete frame, pledged at its
      * exact size so `Frame_Content_Size` lands in the header.
      */
@@ -450,24 +546,18 @@ struct ZstdMultiFrameCompressionSink : CompressionSink
     {
         checkZstd(ZSTD_CCtx_reset(cctx.get(), ZSTD_reset_session_only));
         checkZstd(ZSTD_CCtx_setPledgedSrcSize(cctx.get(), inbuf.size()));
-
-        ZSTD_inBuffer in = {inbuf.data(), inbuf.size(), 0};
-        for (;;) {
-            checkInterrupt();
-            ZSTD_outBuffer out = {outbuf.data(), outbuf.size(), 0};
-            size_t remaining = ZSTD_compressStream2(cctx.get(), &out, &in, ZSTD_e_end);
-            checkZstd(remaining);
-            if (out.pos > 0)
-                nextSink({outbuf.data(), out.pos});
-            if (remaining == 0)
-                break;
-        }
+        compressStream(std::string_view{inbuf.data(), inbuf.size()}, ZSTD_e_end);
         inbuf.clear();
         emittedAnyFrame = true;
     }
 
     void writeUnbuffered(std::string_view data) override
     {
+        if (bytesPerFrame == 0) {
+            compressStream(data, ZSTD_e_continue);
+            return;
+        }
+
         while (!data.empty()) {
             uint64_t room = bytesPerFrame - inbuf.size();
             size_t n = (room < data.size()) ? room : data.size();
@@ -483,6 +573,12 @@ struct ZstdMultiFrameCompressionSink : CompressionSink
     void finish() override
     {
         flush();
+        if (bytesPerFrame == 0) {
+            /* End the single frame. This also emits a valid empty frame
+               if we never wrote anything. */
+            compressStream({}, ZSTD_e_end);
+            return;
+        }
         /* Emit the trailing partial frame, or an empty frame if we
            never wrote anything — the output must contain at least one
            frame header to be valid zstd (otherwise the libarchive
@@ -494,7 +590,7 @@ struct ZstdMultiFrameCompressionSink : CompressionSink
 
 } // namespace
 
-ref<CompressionSink> makeCompressionSink(CompressionAlgo method, Sink & nextSink, const bool parallel, int level)
+ref<CompressionSink> makeCompressionSink(CompressionAlgo method, Sink & nextSink, CompressionOptions options)
 {
     switch (method) {
     case CompressionAlgo::none:
@@ -502,29 +598,44 @@ ref<CompressionSink> makeCompressionSink(CompressionAlgo method, Sink & nextSink
     case CompressionAlgo::brotli:
         return make_ref<BrotliCompressionSink>(nextSink);
     case CompressionAlgo::zstd:
-        return make_ref<ZstdMultiFrameCompressionSink>(nextSink, parallel, level);
+        return make_ref<ZstdMultiFrameCompressionSink>(nextSink, options);
         /* Everything else is supported via libarchive. */
 #define NIX_DEF_LA_ALGO_CASE(algo) case CompressionAlgo::algo:
         NIX_FOR_EACH_LA_ALGO(NIX_DEF_LA_ALGO_CASE)
-        return make_ref<ArchiveCompressionSink>(nextSink, method, parallel, level);
+        return make_ref<ArchiveCompressionSink>(nextSink, method, options.parallel, options.level);
 #undef NIX_DEF_LA_ALGO_CASE
     }
     unreachable();
 }
 
-std::string compress(CompressionAlgo method, std::string_view in, const bool parallel, int level)
+ref<CompressionSink> makeCompressionSink(CompressionAlgo method, Sink & nextSink, const bool parallel, int level)
+{
+    return makeCompressionSink(method, nextSink, CompressionOptions{.parallel = parallel, .level = level});
+}
+
+std::string compress(CompressionAlgo method, std::string_view in, CompressionOptions options)
 {
     StringSource source(in);
-    return compress(method, source, parallel, level);
+    return compress(method, source, options);
+}
+
+std::string compress(CompressionAlgo method, std::string_view in, const bool parallel, int level)
+{
+    return compress(method, in, CompressionOptions{.parallel = parallel, .level = level});
+}
+
+std::string compress(CompressionAlgo method, Source & in, CompressionOptions options)
+{
+    StringSink ssink;
+    auto sink = makeCompressionSink(method, ssink, options);
+    in.drainInto(*sink);
+    sink->finish();
+    return std::move(ssink.s);
 }
 
 std::string compress(CompressionAlgo method, Source & in, const bool parallel, int level)
 {
-    StringSink ssink;
-    auto sink = makeCompressionSink(method, ssink, parallel, level);
-    in.drainInto(*sink);
-    sink->finish();
-    return std::move(ssink.s);
+    return compress(method, in, CompressionOptions{.parallel = parallel, .level = level});
 }
 
 } // namespace nix
