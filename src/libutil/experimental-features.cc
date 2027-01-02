@@ -220,6 +220,14 @@ constexpr std::array<ExperimentalFeatureDetails, numXpFeatures> xpFeatureDetails
         .trackingUrl = "https://github.com/NixOS/nix/milestone/50",
     },
     {
+        .tag = Xp::OciStore,
+        .name = "oci-store",
+        .description = R"(
+            Allow the use of the [oci store](@docroot@/command-ref/new-cli/nix3-help-stores.md#experimental-oci-store).
+        )",
+        .trackingUrl = "<tbd>",
+    },
+    {
         .tag = Xp::ConfigurableImpureEnv,
         .name = "configurable-impure-env",
         .description = R"(

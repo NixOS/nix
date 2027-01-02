@@ -30,6 +30,7 @@ enum struct ExperimentalFeature {
     DynamicDerivations,
     ReadOnlyLocalStore,
     LocalOverlayStore,
+    OciStore,
     ConfigurableImpureEnv,
     MountedSSHStore,
     VerifiedFetches,
