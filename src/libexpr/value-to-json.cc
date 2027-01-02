@@ -130,13 +130,13 @@ json printValueAsJSON(
                 // Quirk: builtins.toJSON { outPath.foo = true; } == "{\"foo\":true}"
                 // All that remains is to return a JSON object.
                 json obj = json::object();
-                for (auto & a : peeled->attrs()->lexicographicOrder(state.symbols)) {
+                for (auto & a : *peeled->attrs()) {
                     try {
                         obj.emplace(
-                            state.symbols[a->name],
-                            printValueAsJSON(state, strict, *a->value, a->pos, context, copyToStore));
+                            state.symbols[a.name],
+                            printValueAsJSON(state, strict, *a.value, a.pos, context, copyToStore));
                     } catch (Error & e) {
-                        addAttrTrace(state, e, *a);
+                        addAttrTrace(state, e, a);
                         throw;
                     }
                 }
