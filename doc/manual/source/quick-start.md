@@ -6,7 +6,11 @@ For more in-depth information you are kindly referred to subsequent chapters.
 1. Install Nix:
 
    ```console
-   $ curl -sSfL https://channels.nixos.org/nix-latest/nix-installer | sh -s -- install
+   # For multi-user install
+   $ bash <(curl -L https://channels.nixos.org/nix-latest/nix-installer) --daemon install
+
+   # For single-user install
+   $ bash <(curl -L https://channels.nixos.org/nix-latest/nix-installer) --no-daemon install
    ```
 
    The installer will use `sudo`, so make sure you have sufficient rights.
