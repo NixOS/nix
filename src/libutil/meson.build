@@ -104,10 +104,11 @@ boost = dependency(
 # boost is a public dependency, but not a pkg-config dependency unfortunately.
 deps_public_no_pkgconfig += boost
 
+# 3.5 is the first version with ML-DSA.
 openssl = dependency(
   'libcrypto',
   'openssl',
-  version : '>= 1.1.1',
+  version : '>= 3.5',
 )
 deps_private += openssl
 

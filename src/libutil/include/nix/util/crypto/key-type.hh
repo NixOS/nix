@@ -14,6 +14,24 @@ namespace nix::crypto {
  */
 enum struct KeyType {
     Ed25519,
+    ///@{
+    /**
+     * ML-DSA, a post-quantum signature algorithm
+     * ([FIPS 204](https://doi.org/10.6028/NIST.FIPS.204)), with its
+     * three parameter sets.
+     */
+    MLDSA44,
+    MLDSA65,
+    MLDSA87,
+    ///@}
+    ///@{
+    /**
+     * ECDSA ([FIPS 186-5](https://doi.org/10.6028/NIST.FIPS.186-5)), with
+     * the P-384 curve and SHA-384, or the P-521 curve and SHA-512.
+     */
+    ECDSAP384,
+    ECDSAP521,
+    ///@}
 };
 
 /**
@@ -21,6 +39,11 @@ enum struct KeyType {
  */
 inline constexpr std::array allKeyTypes{
     KeyType::Ed25519,
+    KeyType::MLDSA44,
+    KeyType::MLDSA65,
+    KeyType::MLDSA87,
+    KeyType::ECDSAP384,
+    KeyType::ECDSAP521,
 };
 
 namespace key_type {

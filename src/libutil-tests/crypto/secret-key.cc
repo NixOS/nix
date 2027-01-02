@@ -1,5 +1,7 @@
 #include "nix/util/crypto/secret-key.hh"
 #include "nix/util/base-n.hh"
+#include "nix/util/file-system.hh"
+#include "nix/util/tests/test-data.hh"
 
 #include <algorithm>
 
@@ -12,7 +14,9 @@ struct SecretKeyTest : ::testing::TestWithParam<crypto::KeyType>
 
 TEST_P(SecretKeyTest, signAndVerify)
 {
-    auto signer = crypto::SecretKey::generate(GetParam());
+    using namespace nix::crypto;
+
+    auto signer = SecretKey::generate(GetParam());
     auto pk = signer->getPublicKey();
 
     auto sig = signer->signDetached("hello world");
@@ -99,6 +103,128 @@ TEST(secret_key, ed25519Forms)
         to_owned(as_bytes(base16::decode("302e020100300506032b657004220420"))));
     auto pkDer = sk->getPublicKey()->toDER();
     EXPECT_EQ(Bytes(pkDer.begin(), pkDer.begin() + 12), to_owned(as_bytes(base16::decode("302a300506032b6570032100"))));
+}
+
+static std::string readTestVector(crypto::KeyType type, std::string_view part)
+{
+    return base16::decode(
+        chomp(readFile(getUnitTestData() / "crypto" / fmt("%s-%s.hex", crypto::key_type::print(type), part))));
+}
+
+/**
+ * Test vectors from NIST's
+ * [ACVP](https://github.com/usnistgov/ACVP-Server/blob/15c0f3deeefbfa8cb6cd32a99e1ca3b738c66bf0/gen-val/json-files/ML-DSA-sigGen-FIPS204/internalProjection.json),
+ * for the external interface with pure, deterministic signing and an
+ * empty context.
+ */
+struct MlDsaTestVector : ::testing::TestWithParam<crypto::KeyType>
+{
+    std::string read(std::string_view part)
+    {
+        return readTestVector(GetParam(), part);
+    }
+};
+
+TEST_P(MlDsaTestVector, sign)
+{
+    using namespace nix::crypto;
+
+    auto message = read("message");
+    auto sk = SecretKey::make(GetParam(), as_bytes(read("sk")));
+    auto sig = sk->signDetached(message);
+    EXPECT_EQ(sig.sig, to_owned(as_bytes(read("signature"))));
+    EXPECT_TRUE(sk->getPublicKey()->verifyDetached(message, sig));
+
+    /* Only the expanded key is known here, and not its seed. */
+    EXPECT_EQ(SecretKey::parse(sk->toDER())->signDetached(message), sig);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    secret_key,
+    MlDsaTestVector,
+    ::testing::Values(crypto::KeyType::MLDSA44, crypto::KeyType::MLDSA65, crypto::KeyType::MLDSA87),
+    [](const ::testing::TestParamInfo<crypto::KeyType> & info) {
+        std::string name{crypto::key_type::print(info.param)};
+        std::ranges::replace(name, '-', '_');
+        return name;
+    });
+
+/**
+ * Test vectors from [RFC 6979 §A.2](https://www.rfc-editor.org/rfc/rfc6979#appendix-A.2),
+ * with the message "sample", and SHA-384 for P-384 or SHA-512 for P-521.
+ */
+struct EcdsaTestVector : ::testing::TestWithParam<crypto::KeyType>
+{
+    std::string read(std::string_view part)
+    {
+        return readTestVector(GetParam(), part);
+    }
+};
+
+TEST_P(EcdsaTestVector, sign)
+{
+    using namespace nix::crypto;
+
+    /* `ECPrivateKey`, which is how Determinate Nix writes P-384 ones too. */
+    auto der = to_owned(as_bytes(read("sk")));
+    auto sk = SecretKey::parse(der);
+    EXPECT_EQ(sk->getKeyType(), GetParam());
+    EXPECT_EQ(sk->render(), der);
+
+    auto message = read("message");
+    auto pk = sk->getPublicKey();
+    auto sig = sk->signDetached(message);
+    EXPECT_TRUE(pk->verifyDetached(message, sig));
+    EXPECT_TRUE(pk->isNormalised(sig));
+
+    auto fromRFC = Signature{.sig = to_owned(as_bytes(read("signature")))};
+    EXPECT_TRUE(pk->verifyDetached(message, fromRFC));
+    if (GetParam() == KeyType::ECDSAP384) {
+        /* This one happens to have a high `s`. */
+        EXPECT_FALSE(pk->isNormalised(fromRFC));
+        EXPECT_EQ(sig.sig, to_owned(as_bytes(read("signature-low-s"))));
+    } else
+        EXPECT_EQ(sig, fromRFC);
+
+    /* Not a signature at all. */
+    Signature bad{.sig = Bytes(10, std::byte{0x2a})};
+    EXPECT_FALSE(pk->verifyDetached(message, bad));
+    EXPECT_FALSE(pk->isNormalised(bad));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    secret_key,
+    EcdsaTestVector,
+    ::testing::Values(crypto::KeyType::ECDSAP384, crypto::KeyType::ECDSAP521),
+    [](const ::testing::TestParamInfo<crypto::KeyType> & info) {
+        std::string name{crypto::key_type::print(info.param)};
+        std::ranges::replace(name, '-', '_');
+        return name;
+    });
+
+TEST_P(EcdsaTestVector, compressedPoint)
+{
+    using namespace nix::crypto;
+
+    /* The same key with a compressed point would have another hash, so it
+       is not accepted. */
+    auto der = SecretKey::parse(as_bytes(read("sk")))->getPublicKey()->toDER();
+    ASSERT_NO_THROW(PublicKey::parse(der));
+
+    /* The `AlgorithmIdentifier` is followed by the BIT STRING, whose
+       contents are 0x04 and then both coordinates. */
+    std::size_t coordinate = GetParam() == KeyType::ECDSAP384 ? 48 : 66;
+    auto point = der.end() - (1 + 2 * coordinate);
+    ASSERT_EQ(*point, std::byte{4});
+    Bytes algorithm(
+        der.begin() + (GetParam() == KeyType::ECDSAP384 ? 2 : 3),
+        der.begin() + (GetParam() == KeyType::ECDSAP384 ? 20 : 21));
+    Bytes compressed{std::byte{0x30}, std::byte(algorithm.size() + 2 + 1 + 1 + coordinate)};
+    compressed.insert(compressed.end(), algorithm.begin(), algorithm.end());
+    compressed.insert(compressed.end(), {std::byte{3}, std::byte(1 + 1 + coordinate), std::byte{0}});
+    compressed.push_back((der.back() & std::byte{1}) == std::byte{0} ? std::byte{2} : std::byte{3});
+    compressed.insert(compressed.end(), point + 1, point + 1 + coordinate);
+    EXPECT_THROW(PublicKey::parse(compressed), Error);
 }
 
 TEST(secret_key, invalid)

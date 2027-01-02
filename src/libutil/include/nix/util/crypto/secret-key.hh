@@ -22,7 +22,10 @@ private:
 
 public:
     /**
-     * @return the key as a DER PKCS#8 `PrivateKeyInfo`.
+     * @return the key in DER: an `ECPrivateKey`
+     * ([RFC 5915](https://www.rfc-editor.org/rfc/rfc5915), also known as
+     * SEC1) for ECDSA, and a PKCS#8 `PrivateKeyInfo` otherwise. This is
+     * what OpenSSL writes, and also Determinate Nix.
      */
     virtual Bytes toDER() const = 0;
 
@@ -31,14 +34,17 @@ public:
      *
      * @param secretKey the raw bytes of a secret key of the given type.
      * For Ed25519, that is the 32-byte seed followed by the 32-byte
-     * public key.
+     * public key. For ML-DSA, that is the expanded secret key of
+     * [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204), not the seed. Not
+     * supported for ECDSA, which has several raw forms and no use for
+     * them here: `parse` reads its DER form.
      */
     static std::unique_ptr<SecretKey> make(KeyType type, BytesView secretKey);
 
     /**
      * Parse a secret key in either of its forms: the libsodium-style
-     * bytes of an Ed25519 key (the legacy form), or a DER PKCS#8
-     * `PrivateKeyInfo`.
+     * bytes of an Ed25519 key (the legacy form), or the DER form of
+     * `toDER`.
      *
      * Both forms are tried, and exactly one of them must parse correctly
      * for this function to succeed.

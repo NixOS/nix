@@ -37,6 +37,10 @@ namespace nix::crypto {
  * - ECDSA: [RFC 5480 §2](https://www.rfc-editor.org/rfc/rfc5480#section-2),
  *   with the curve as a parameter, and the key as an uncompressed point.
  *
+ * - ML-DSA: [RFC 9881 §4](https://www.rfc-editor.org/rfc/rfc9881#section-4),
+ *   with the raw public key of
+ *   [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204) as the key.
+ *
  * Legacy Ed25519 public keys are just the raw 32 bytes, without the
  * `SubjectPublicKeyInfo`.
  */
@@ -65,6 +69,16 @@ public:
      * this key.
      */
     virtual bool verifyDetached(std::string_view data, const Signature & sig) const = 0;
+
+    /**
+     * @return whether `sig`, if it is correct, is the only correct one that
+     * can be made from it without the secret key.
+     *
+     * This only matters for ECDSA, where one can negate `s`. The one with
+     * the lower `s` is the normalised one, and the one we make. All
+     * correct signatures of other algorithms are normalised.
+     */
+    virtual bool isNormalised(const Signature & sig) const = 0;
 
     /**
      * Public keys are equal when they are for the same algorithm, and

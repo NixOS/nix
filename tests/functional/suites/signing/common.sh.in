@@ -7,4 +7,9 @@ keyType=@KEY_TYPE@
 
 source "$_NIX_TEST_SOURCE_DIR"/common.sh
 
+# Older daemons only know Ed25519.
+if [[ "$keyType" != ed25519 ]]; then
+    requireDaemonNewerThan "2.37.0pre"
+fi
+
 set -x

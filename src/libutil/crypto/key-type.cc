@@ -24,6 +24,16 @@ std::string_view key_type::print(KeyType type)
     switch (type) {
     case KeyType::Ed25519:
         return "ed25519";
+    case KeyType::MLDSA44:
+        return "ml-dsa-44";
+    case KeyType::MLDSA65:
+        return "ml-dsa-65";
+    case KeyType::MLDSA87:
+        return "ml-dsa-87";
+    case KeyType::ECDSAP384:
+        return "ecdsa-p384";
+    case KeyType::ECDSAP521:
+        return "ecdsa-p521";
     default:
         unreachable();
     }
