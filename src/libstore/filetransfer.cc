@@ -49,6 +49,7 @@ enum struct HttpStatus : long {
     ProxyAuthRequired = 407,
     RequestTimeout = 408,
     Gone = 410,
+    RangeNotSatisfiable = 416,
     TooManyRequests = 429,
     NotImplemented = 501,
     ServiceUnavailable = 503,
@@ -84,6 +85,35 @@ std::chrono::milliseconds computeRetryDelayMs(const RetryDelayParams & p, std::m
         return std::chrono::milliseconds(floor);
 
     return std::chrono::milliseconds(std::uniform_int_distribution<uint32_t>(floor, ceiling)(rng));
+}
+
+std::optional<uint64_t> parseUnsatisfiedContentRange(std::string_view value)
+{
+    auto trimmed = trim(value);
+    // RFC 9110 §14.4: Content-Range = range-unit SP ( range-resp / unsatisfied-range )
+    //                 unsatisfied-range = "*/" complete-length
+    //                 complete-length   = 1*DIGIT
+    auto sp = trimmed.find(' ');
+    if (sp == std::string_view::npos)
+        return std::nullopt;
+
+    if (toLower(trimmed.substr(0, sp)) != "bytes")
+        return std::nullopt;
+
+    auto rest = std::string_view(trimmed).substr(sp + 1);
+    if (!rest.starts_with("*/"))
+        return std::nullopt;
+
+    auto lenStr = rest.substr(2);
+    if (lenStr.empty())
+        return std::nullopt;
+
+    for (unsigned char c : lenStr) {
+        if (c < '0' || c > '9')
+            return std::nullopt;
+    }
+
+    return string2Int<uint64_t>(lenStr);
 }
 
 std::optional<std::filesystem::path> FileTransferSettings::getDefaultSSLCertFile()
@@ -247,6 +277,20 @@ struct curlFileTransfer : public FileTransfer
          * (cleared) by maybeRetry() so it applies to at most one retry attempt.
          */
         std::optional<uint32_t> retryAfterMs;
+
+        // Complete length parsed from `Content-Range: bytes */<length>` on a 416 response.
+        // Reset on each new HTTP status line.
+        std::optional<uint64_t> unsatisfiedContentRangeLength;
+        bool sawContentRange:1 = false;
+
+        // Full representation length from an uncompressed 200 OK `Content-Length`
+        // header (before any bytes are streamed), used as a fallback if a resumed
+        // attempt receives HTTP 416 without a `Content-Range` header.
+        std::optional<uint64_t> expectedContentLength;
+
+        // ETag from the initial 200 OK response whose bytes were streamed, used to
+        // preserve result.etag and detect representation changes on HTTP 416.
+        std::string streamedEtag;
 
         /**
          * When dataCallback is specified, this tracks the amount of bytes funneled to it.
@@ -451,6 +495,12 @@ struct curlFileTransfer : public FileTransfer
                 acceptRanges = false;
                 hasContentEncoding = false;
                 retryAfterMs = std::nullopt;
+                unsatisfiedContentRangeLength = std::nullopt;
+                sawContentRange = false;
+                if (writtenToSink == 0) {
+                    expectedContentLength = std::nullopt;
+                    streamedEtag.clear();
+                }
                 appendCurrentUrl();
             } else {
 
@@ -460,11 +510,35 @@ struct curlFileTransfer : public FileTransfer
 
                     if (name == "etag") {
                         result.etag = trim(line.substr(i + 1));
+                        if (getHTTPStatus() == HttpStatus::Ok && writtenToSink == 0)
+                            streamedEtag = result.etag;
                     }
 
                     else if (name == "content-encoding") {
                         auto value = toLower(trim(line.substr(i + 1)));
                         hasContentEncoding = !value.empty() && value != "identity";
+                        if (hasContentEncoding)
+                            expectedContentLength = std::nullopt;
+                    }
+
+                    else if (
+                        name == "content-length" && getHTTPStatus() == HttpStatus::Ok && writtenToSink == 0
+                        && !hasContentEncoding) {
+                        auto value = trim(line.substr(i + 1));
+                        bool allDigits = !value.empty();
+                        for (unsigned char c : value) {
+                            if (c < '0' || c > '9') {
+                                allDigits = false;
+                                break;
+                            }
+                        }
+                        if (allDigits)
+                            expectedContentLength = string2Int<uint64_t>(value);
+                    }
+
+                    else if (name == "content-range" && getHTTPStatus() == HttpStatus::RangeNotSatisfiable) {
+                        sawContentRange = true;
+                        unsatisfiedContentRangeLength = parseUnsatisfiedContentRange(line.substr(i + 1));
                     }
 
                     else if (name == "accept-ranges" && toLower(trim(line.substr(i + 1))) == "bytes")
@@ -897,8 +971,30 @@ struct curlFileTransfer : public FileTransfer
                 httpStatus = std::to_underlying(HttpStatus::NotModified);
             }
 
+            auto isCompleteOnRangeNotSatisfiable = [&]() {
+                if (code != CURLE_OK || httpStatus != HttpStatus::RangeNotSatisfiable || writtenToSink <= 0)
+                    return false;
+                if (!streamedEtag.empty() && !result.etag.empty() && result.etag != streamedEtag)
+                    return false;
+                auto expected = sawContentRange ? unsatisfiedContentRangeLength : expectedContentLength;
+                return expected && *expected == static_cast<uint64_t>(writtenToSink);
+            };
+
             if (callbackException)
                 failEx(callbackException);
+
+            else if (isCompleteOnRangeNotSatisfiable()) {
+                debug(
+                    "treating HTTP 416 as complete for '%s' (already received %d bytes)",
+                    request.displayUri(),
+                    writtenToSink);
+                if (result.etag.empty())
+                    result.etag = streamedEtag;
+                result.bodySize = 0;
+                act().progress(writtenToSink, writtenToSink);
+                done = true;
+                callback(std::move(result));
+            }
 
             else if (code == CURLE_OK && successfulStatuses.count(httpStatus)) {
                 result.cached = (httpStatus == HttpStatus::NotModified);
