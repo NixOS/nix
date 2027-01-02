@@ -26,9 +26,9 @@ namespace rc {
  * under one name.
  */
 template<>
-struct Arbitrary<nix::NamedSignatures>
+struct Arbitrary<nix::Signatures>
 {
-    static Gen<nix::NamedSignatures> arbitrary();
+    static Gen<nix::Signatures> arbitrary();
 };
 
 } // namespace rc

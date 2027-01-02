@@ -25,7 +25,17 @@ UnkeyedRealisation unkeyedWithSignature{
     .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
     .signatures =
         {
-            {"asdf", crypto::Signature::fromEd25519(std::string(64, '\0'))},
+            {"asdf", crypto::Signature{.sig = Bytes(64, std::byte{'\0'})}},
+        },
+};
+
+UnkeyedRealisation unkeyedWithContentAddressedKey{
+    .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo.drv"},
+    .signatures =
+        {
+            {"asdf", crypto::Signature{.sig = Bytes(64, std::byte{'\0'})}},
+            {"sha256-BuP9j9opu2CrWVV95h7bCuzbIxE0vjDnW0Vfjht5L6k=",
+             crypto::Signature{.sig = Bytes(64, std::byte{'\0'})}},
         },
 };
 
@@ -44,6 +54,11 @@ Realisation simple{
 
 Realisation withSignature{
     unkeyedWithSignature,
+    testDrvOutput,
+};
+
+Realisation withContentAddressedKey{
+    unkeyedWithContentAddressedKey,
     testDrvOutput,
 };
 
@@ -89,6 +104,10 @@ INSTANTIATE_TEST_SUITE_P(
         std::pair{
             "with-signature",
             withSignature,
+        },
+        std::pair{
+            "with-content-addressed-key",
+            withContentAddressedKey,
         }));
 
 /**
@@ -187,7 +206,7 @@ TEST_P(RealisationSigningTest, sign)
         *this,
         std::string{name} + "-sig",
         TestNamedSignature{
-            .keyName = testKeyName,
+            .keyName = testKeyName.to_string(),
             .sig = std::move(sig),
         });
 }
@@ -196,8 +215,8 @@ TEST_P(RealisationSigningTest, verify)
 {
     const auto & [name, realisation] = GetParam();
 
-    NamedPublicKeys publicKeys;
-    publicKeys.emplace(testKeyName, testSecretKey->getPublicKey());
+    PublicKeys publicKeys;
+    publicKeys.insert(testKeyName, testSecretKey->getPublicKey());
 
     readTest(std::string{name} + "-sig.json", [&](const auto & encoded) {
         auto j = json::parse(encoded);
@@ -211,14 +230,16 @@ TEST_P(RealisationSigningTest, verify)
 
 TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
 {
+    using namespace nix::crypto;
+
     const auto & [name, realisation] = GetParam();
 
-    NamedPublicKeys publicKeys;
-    publicKeys.emplace("wrong-key", crypto::SecretKey::generate()->getPublicKey());
+    PublicKeys publicKeys;
+    publicKeys.insert("wrong-key", SecretKey::generate(KeyType::Ed25519)->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
-    std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, crypto::SecretKey::make(testSecretKey->rawSecretKey()));
+    std::vector<std::pair<KeyId, std::unique_ptr<Signer>>> signerList;
+    signerList.emplace_back(testKeyName, SecretKey::make(KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 
@@ -227,14 +248,16 @@ TEST_P(RealisationSigningTest, verify_rejects_wrong_key)
 
 TEST_P(RealisationSigningTest, verify_rejects_tampered_outpath)
 {
+    using namespace nix::crypto;
+
     const auto & [name, realisation] = GetParam();
 
-    NamedPublicKeys publicKeys;
-    publicKeys.emplace(testKeyName, testSecretKey->getPublicKey());
+    PublicKeys publicKeys;
+    publicKeys.insert(testKeyName, testSecretKey->getPublicKey());
 
     auto r = static_cast<const UnkeyedRealisation &>(realisation);
-    std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signerList;
-    signerList.emplace_back(testKeyName, crypto::SecretKey::make(testSecretKey->rawSecretKey()));
+    std::vector<std::pair<KeyId, std::unique_ptr<Signer>>> signerList;
+    signerList.emplace_back(testKeyName, SecretKey::make(KeyType::Ed25519, testSecretKey->render()));
     NamedSigners signers{std::move(signerList)};
     r.sign(realisation.id, signers);
 
@@ -268,5 +291,26 @@ INSTANTIATE_TEST_SUITE_P(
             "with-signature",
             withSignature,
         }));
+
+TEST(Realisation_content_addressed_key, signaturesAreNotFingerprinted)
+{
+    using namespace nix::crypto;
+
+    auto sk = SecretKey::generate(KeyType::Ed25519);
+    auto name = KeyId::hashOf(*sk->getPublicKey());
+    PublicKeys publicKeys;
+    publicKeys.insert(name, sk->getPublicKey());
+    std::vector<std::pair<KeyId, std::unique_ptr<Signer>>> signerList;
+    signerList.emplace_back(name, std::move(sk));
+    NamedSigners signers{std::move(signerList)};
+
+    UnkeyedRealisation r = unkeyedSimple;
+    auto before = r.fingerprint(testDrvOutput);
+    r.sign(testDrvOutput, signers);
+    EXPECT_EQ(r.fingerprint(testDrvOutput), before);
+    EXPECT_EQ(r.checkSignatures(testDrvOutput, publicKeys), 1);
+    /* So signing again makes the same signature, not a conflicting one. */
+    EXPECT_NO_THROW(r.sign(testDrvOutput, signers));
+}
 
 } // namespace nix

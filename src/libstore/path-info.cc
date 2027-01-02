@@ -59,8 +59,8 @@ std::string ValidPathInfo::fingerprint(const StoreDirConfig & store) const
 void ValidPathInfo::sign(const Store & store, const NamedSigners & signers)
 {
     auto fingerprint = this->fingerprint(store);
-    for (auto & [keyName, signer] : signers.get()) {
-        sigs.insert(keyName, signer->signDetached(fingerprint));
+    for (auto & [keyId, signer] : signers.get()) {
+        sigs.insert(keyId, signer->signDetached(fingerprint));
     }
 }
 
@@ -118,26 +118,26 @@ bool ValidPathInfo::isContentAddressed(const StoreDirConfig & store) const
     return res;
 }
 
-size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const NamedPublicKeys & publicKeys) const
+size_t ValidPathInfo::checkSignatures(const StoreDirConfig & store, const PublicKeys & publicKeys) const
 {
     if (isContentAddressed(store))
         return maxSigs;
 
     auto fingerprint = this->fingerprint(store);
     size_t good = 0;
-    for (const auto & [keyName, sig] : sigs.entries())
-        if (verifyDetached(fingerprint, keyName, sig, publicKeys))
+    for (const auto & [keyId, sig] : sigs.entries())
+        if (verifyDetached(fingerprint, keyId, sig, publicKeys))
             good++;
     return good;
 }
 
 bool ValidPathInfo::checkSignature(
     const StoreDirConfig & store,
-    const NamedPublicKeys & publicKeys,
-    const KeyName & keyName,
+    const PublicKeys & publicKeys,
+    const KeyId & keyId,
     const crypto::Signature & sig) const
 {
-    return verifyDetached(fingerprint(store), keyName, sig, publicKeys);
+    return verifyDetached(fingerprint(store), keyId, sig, publicKeys);
 }
 
 Strings ValidPathInfo::shortRefs() const
@@ -218,7 +218,7 @@ UnkeyedValidPathInfo::toJSON(const StoreDirConfig * store, bool includeImpureInf
         jsonObject["ultimate"] = ultimate;
 
         if (format == PathInfoJsonFormat::V3) {
-            jsonObject["signatures"] = sigs;
+            jsonObject.update(static_cast<nlohmann::json>(sigs));
         } else {
             auto & sigsObj = jsonObject["signatures"] = json::array();
             for (auto & sig : sigs.toStrings())
@@ -296,8 +296,7 @@ UnkeyedValidPathInfo UnkeyedValidPathInfo::fromJSON(const StoreDirConfig * store
     if (auto * rawUltimate = optionalValueAt(json, "ultimate"))
         res.ultimate = getBoolean(*rawUltimate);
 
-    if (auto * rawSignatures = optionalValueAt(json, "signatures"))
-        res.sigs = *rawSignatures;
+    res.sigs = _json;
 
     return res;
 }

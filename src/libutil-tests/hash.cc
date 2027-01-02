@@ -39,6 +39,52 @@ TEST_F(BLAKE3HashTest, comparisonWorks)
 }
 
 /* ----------------------------------------------------------------------------
+ * parseSRI, maybeParseSRI
+ * --------------------------------------------------------------------------*/
+
+TEST(parseSRI, valid)
+{
+    for (auto algo : {HashAlgorithm::MD5, HashAlgorithm::SHA1, HashAlgorithm::SHA256, HashAlgorithm::SHA512}) {
+        auto hash = hashString(algo, "asdf");
+        auto s = hash.to_string(HashFormat::SRI, true);
+        EXPECT_EQ(Hash::parseSRI(s), hash);
+        EXPECT_EQ(Hash::maybeParseSRI(s), hash);
+    }
+}
+
+TEST(parseSRI, invalid)
+{
+    for (std::string_view s : {
+             "",
+             "sha256",
+             "sha256-",
+             "cache.nixos.org-1",
+             /* Not Base64 */
+             "sha256-FePFYIlMuycIXPZbWi7LGEiMmZSX9FMbaQenWBzm1S_=",
+             /* Too short, and too long */
+             "sha256-FePFYIlMuycIXPZbWi7LGEiMmZSX9FMbaQenWBzm",
+             "sha256-FePFYIlMuycIXPZbWi7LGEiMmZSX9FMbaQenWBzm1ScAAAAA",
+             /* Not SRI */
+             "sha256:FePFYIlMuycIXPZbWi7LGEiMmZSX9FMbaQenWBzm1Sc=",
+         }) {
+        EXPECT_THROW(Hash::parseSRI(s), Error) << s;
+        EXPECT_EQ(Hash::maybeParseSRI(s), std::nullopt) << s;
+    }
+}
+
+TEST_F(BLAKE3HashTest, parseSRI)
+{
+    auto hash = hashString(HashAlgorithm::BLAKE3, "asdf", mockXpSettings);
+    auto s = hash.to_string(HashFormat::SRI, true);
+    EXPECT_EQ(Hash::parseSRI(s, mockXpSettings), hash);
+    EXPECT_EQ(Hash::maybeParseSRI(s, mockXpSettings), hash);
+
+    ExperimentalFeatureSettings disabled;
+    EXPECT_THROW(Hash::parseSRI(s, disabled), MissingExperimentalFeature);
+    EXPECT_EQ(Hash::maybeParseSRI(s, disabled), std::nullopt);
+}
+
+/* ----------------------------------------------------------------------------
  * hashString
  * --------------------------------------------------------------------------*/
 

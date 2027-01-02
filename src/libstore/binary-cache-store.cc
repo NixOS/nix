@@ -35,11 +35,11 @@ void NoSuchBinaryCacheFile::anchor() {}
 BinaryCacheStore::BinaryCacheStore(Config & config)
     : config{config}
 {
-    std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> localSigners;
+    std::vector<std::pair<KeyId, std::unique_ptr<crypto::Signer>>> localSigners;
 
     auto addLocalSigner = [&](const auto & secretKeyFile) {
-        auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
-        localSigners.emplace_back(std::move(keyName), std::move(signer));
+        auto [keyId, signer] = named_secret_key::parse(readFile(secretKeyFile));
+        localSigners.emplace_back(std::move(keyId), std::move(signer));
     };
 
     if (auto & skf = config.secretKeyFile.get())
@@ -715,7 +715,7 @@ std::shared_ptr<SourceAccessor> BinaryCacheStore::getFSAccessor(const StorePath 
     return getRemoteFSAccessor(requireValidPath)->accessObject(storePath);
 }
 
-void BinaryCacheStore::addSignatures(const StorePath & storePath, const NamedSignatures & sigs)
+void BinaryCacheStore::addSignatures(const StorePath & storePath, const Signatures & sigs)
 {
     /* Note: this is inherently racy since there is no locking on
        binary caches. In particular, with S3 this unreliable, even
@@ -724,7 +724,12 @@ void BinaryCacheStore::addSignatures(const StorePath & storePath, const NamedSig
 
     auto narInfo = make_ref<NarInfo>((NarInfo &) *queryPathInfo(storePath));
 
-    narInfo->sigs.insert(sigs);
+    try {
+        narInfo->sigs.insert(sigs);
+    } catch (Error & e) {
+        e.addTrace({}, "while adding signatures to path '%s'", printStorePath(storePath));
+        throw;
+    }
 
     writeNarInfo(narInfo);
 }

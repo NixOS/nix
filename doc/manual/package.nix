@@ -54,6 +54,7 @@ mkMesonDerivation (finalAttrs: {
         ../../src/libstore-tests/data/nar-info
         ../../src/libstore-tests/data/build-result
         ../../src/libstore-tests/data/dummy-store
+        ../../src/libstore-tests/data/signature
         # For derivation examples referenced by symlinks in doc/manual/source/protocols/json/schema/
         ../../tests/functional/derivation
         # Too many different types of files to filter for now

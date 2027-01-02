@@ -1,6 +1,7 @@
 #pragma once
 ///@file
 
+#include <optional>
 #include <string>
 #include <span>
 
@@ -45,8 +46,15 @@ std::string encode(std::span<const std::byte> b);
 
 /**
  * Decode arbitrary Base64 string to bytes.
+ *
+ * @throws FormatError if there is an invalid character.
  */
 std::string decode(std::string_view s);
+
+/**
+ * Non-throwing variant of `decode`.
+ */
+std::optional<std::string> maybeDecode(std::string_view s);
 
 } // namespace base64
 

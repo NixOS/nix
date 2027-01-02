@@ -242,7 +242,10 @@ public:
         {"cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="},
         "trusted-public-keys",
         R"(
-          A whitespace-separated list of public keys.
+          A whitespace-separated list of public keys, each in the format `<key-name>:<Base64>`.
+
+          If the key name is a SHA-256 hash in SRI form (`sha256-<Base64>`), it must be the hash of the key, or else the key is ignored.
+          See [`nix key generate-secret`](@docroot@/command-ref/new-cli/nix3-key-generate-secret.md) for details.
 
           At least one of the following condition must be met
           for Nix to accept copying a store object from another

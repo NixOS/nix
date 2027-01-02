@@ -12,10 +12,13 @@
 #include "nix/util/base-nix-32.hh"
 #include "nix/util/json-utils.hh"
 #include "nix/util/logging.hh"
+#include "nix/util/result.hh"
+#include "nix/util/util.hh"
 
 #include "openssl-private.hh"
 
 #include <cstring>
+#include <variant>
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -170,17 +173,92 @@ static Hash parseLowLevel(
     return res;
 }
 
-Hash Hash::parseSRI(std::string_view original, const ExperimentalFeatureSettings & xpSettings)
+namespace {
+
+struct SRIError
+{
+    struct MissingSeparator
+    {};
+
+    /** Unknown, or needs an experimental feature that is not enabled. */
+    struct BadAlgorithm
+    {
+        std::string_view algo;
+    };
+
+    struct InvalidBase64
+    {
+        std::string_view rest;
+    };
+
+    struct WrongLength
+    {
+        std::string_view rest;
+        size_t actual;
+        size_t expected;
+    };
+
+    using Raw = std::variant<MissingSeparator, BadAlgorithm, InvalidBase64, WrongLength>;
+    Raw raw;
+
+    [[noreturn]] void throwException(std::string_view original, const ExperimentalFeatureSettings & xpSettings) const
+    {
+        std::visit(
+            overloaded{
+                [&](MissingSeparator) { throw BadHash("hash '%s' is not SRI", original); },
+                [&](BadAlgorithm e) {
+                    /* Throws the right exception for either reason. */
+                    parseHashAlgo(e.algo, xpSettings);
+                },
+                [&](InvalidBase64 e) { throw BadHash("invalid SRI hash '%s': not valid Base64", e.rest); },
+                [&](WrongLength e) {
+                    throw BadHash(
+                        "invalid SRI hash '%s', length %d != expected length %d", e.rest, e.actual, e.expected);
+                },
+            },
+            raw);
+        unreachable();
+    }
+};
+
+} // namespace
+
+static Result<Hash, SRIError> parseSRIHelper(std::string_view original, const ExperimentalFeatureSettings & xpSettings)
 {
     auto rest = original;
 
-    // Parse the has type before the separator, if there was one.
+    // Parse the hash type before the separator, if there was one.
     auto hashRaw = splitPrefixTo(rest, '-');
     if (!hashRaw)
-        throw BadHash("hash '%s' is not SRI", original);
-    HashAlgorithm parsedType = parseHashAlgo(*hashRaw, xpSettings);
+        return SRIError{SRIError::MissingSeparator{}};
+    /* `parseHashAlgoOpt` throws if the feature is not enabled. */
+    if (*hashRaw == "blake3" && !xpSettings.isEnabled(Xp::BLAKE3Hashes))
+        return SRIError{SRIError::BadAlgorithm{*hashRaw}};
+    auto algo = parseHashAlgoOpt(*hashRaw, xpSettings);
+    if (!algo)
+        return SRIError{SRIError::BadAlgorithm{*hashRaw}};
 
-    return parseLowLevel(rest, parsedType, {base64::decode, "SRI"}, xpSettings);
+    auto decoded = base64::maybeDecode(rest);
+    if (!decoded)
+        return SRIError{SRIError::InvalidBase64{rest}};
+
+    Hash res{*algo, xpSettings};
+    if (decoded->size() != res.hashSize)
+        return SRIError{SRIError::WrongLength{rest, decoded->size(), res.hashSize}};
+    memcpy(res.hash, decoded->data(), res.hashSize);
+    return res;
+}
+
+Hash Hash::parseSRI(std::string_view original, const ExperimentalFeatureSettings & xpSettings)
+{
+    return valueOr(parseSRIHelper(original, xpSettings), [&](SRIError e) { e.throwException(original, xpSettings); });
+}
+
+std::optional<Hash> Hash::maybeParseSRI(std::string_view original, const ExperimentalFeatureSettings & xpSettings)
+{
+    if (auto res = parseSRIHelper(original, xpSettings))
+        return std::move(res).value();
+    return std::nullopt;
 }
 
 /**

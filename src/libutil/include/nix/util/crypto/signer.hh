@@ -24,6 +24,11 @@ public:
     virtual ~Signer() = default;
 
     /**
+     * @return which algorithm the key is for.
+     */
+    virtual KeyType getKeyType() const = 0;
+
+    /**
      * Sign the given data, creating a (detached) signature.
      *
      * @param data data to be signed.

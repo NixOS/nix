@@ -6,3 +6,4 @@ endif
 
 subdir('repl')
 subdir('git')
+subdir('signing')

@@ -4,6 +4,7 @@
 #include <rapidcheck/gtest.h>
 #include "nix/store/globals.hh"
 #include "nix/store/sqlite.hh"
+#include "nix/util/base-n.hh"
 #include <sqlite3.h>
 
 namespace nix {
@@ -124,6 +125,44 @@ TEST(NarInfoDiskCacheImpl, create_and_read)
         //     ASSERT_EQ(r->priority, prio + 20);
         // }
     }
+}
+
+TEST(NarInfoDiskCacheImpl, realisationSignatures)
+{
+    auto tmpDir = createTempDir();
+    AutoDelete delTmpDir(tmpDir);
+    auto dbPath(tmpDir / "test-narinfo-disk-cache.sqlite");
+    auto cache =
+        NarInfoDiskCache::getTest(settings.getNarInfoDiskCacheSettings(), {.useWAL = settings.useSQLiteWAL}, dbPath);
+    cache->createCache("http://foo", "/nix/storedir", {.wantMassQuery = true, .priority = 1});
+
+    auto sig = crypto::Signature{.sig = Bytes(64, std::byte{'a'})};
+    Realisation realisation{
+        UnkeyedRealisation{
+            .outPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-foo"},
+            .signatures =
+                {
+                    {"key", sig},
+                    {"sha256-BuP9j9opu2CrWVV95h7bCuzbIxE0vjDnW0Vfjht5L6k=", sig},
+                },
+        },
+        DrvOutput{
+            .drvPath = StorePath{"g1w7hy3qg1w7hy3qg1w7hy3qg1w7hy3q-bar.drv"},
+            .outputName = "out",
+        },
+    };
+
+    cache->upsertRealisation("http://foo", realisation);
+    auto [outcome, got] = cache->lookupRealisation("http://foo", realisation.id);
+    ASSERT_EQ(outcome, NarInfoDiskCache::oValid);
+    ASSERT_EQ(*got, realisation);
+
+    /* As written by versions 2.35 and 2.36. */
+    SQLite db(dbPath, {.useWAL = settings.useSQLiteWAL});
+    db.exec("update BuildTrace set sigs = '[{\"keyName\":\"key\",\"sig\":\"" + base64::encode(sig.sig) + "\"}]';");
+    auto [outcome2, got2] = cache->lookupRealisation("http://foo", realisation.id);
+    ASSERT_EQ(outcome2, NarInfoDiskCache::oValid);
+    ASSERT_EQ(got2->signatures, (Signatures{{"key", sig}}));
 }
 
 } // namespace nix

@@ -60,6 +60,12 @@ TEST(base64Decode, decodeAString)
     ASSERT_EQ(base64::decode("cXVvZCBlcmF0IGRlbW9uc3RyYW5kdW0="), "quod erat demonstrandum");
 }
 
+TEST(base64Decode, maybeDecode)
+{
+    EXPECT_EQ(base64::maybeDecode("cXVvZCBlcmF0IGRlbW9uc3RyYW5kdW0="), "quod erat demonstrandum");
+    EXPECT_EQ(base64::maybeDecode("cXVvZCBlcm_0IGRlbW9uc3RyYW5kdW0="), std::nullopt);
+}
+
 TEST(base64Decode, decodeThrowsOnInvalidChar)
 {
     ASSERT_THROW(base64::decode("cXVvZCBlcm_0IGRlbW9uc3RyYW5kdW0="), Error);

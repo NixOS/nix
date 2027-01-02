@@ -302,14 +302,14 @@ TEST_F(LocalStorePathInfoCacheTest, signatureUpdatesAreVisible)
 
     auto info = makeInfo(path);
     store->registerValidPaths({{path, info}});
-    EXPECT_TRUE(store->queryPathInfo(path)->sigs.get().empty());
+    EXPECT_TRUE(store->queryPathInfo(path)->sigs.empty());
 
     info.sigs.insert(sig1);
     store->registerValidPaths({{path, info}});
-    EXPECT_EQ(store->queryPathInfo(path)->sigs, NamedSignatures{sig1});
+    EXPECT_EQ(store->queryPathInfo(path)->sigs, Signatures{sig1});
 
     store->addSignatures(path, {sig2});
-    EXPECT_EQ(store->queryPathInfo(path)->sigs, (NamedSignatures{sig1, sig2}));
+    EXPECT_EQ(store->queryPathInfo(path)->sigs, (Signatures{sig1, sig2}));
 }
 
 TEST_F(LocalStorePathInfoCacheTest, addSignaturesToInvalidPath)

@@ -74,13 +74,13 @@ void CommonProto::Serialise<std::optional<ContentAddress>>::write(
     conn.to << (caOpt ? renderContentAddress(*caOpt) : "");
 }
 
-NamedSignatures CommonProto::Serialise<NamedSignatures>::read(const StoreDirConfig & store, CommonProto::ReadConn conn)
+Signatures CommonProto::Serialise<Signatures>::read(const StoreDirConfig & store, CommonProto::ReadConn conn)
 {
-    return NamedSignatures::parse(readStrings<Strings>(conn.from));
+    return Signatures::parse(readStrings<Strings>(conn.from));
 }
 
-void CommonProto::Serialise<NamedSignatures>::write(
-    const StoreDirConfig & store, CommonProto::WriteConn conn, const NamedSignatures & sigs)
+void CommonProto::Serialise<Signatures>::write(
+    const StoreDirConfig & store, CommonProto::WriteConn conn, const Signatures & sigs)
 {
     conn.to << sigs.toStrings();
 }

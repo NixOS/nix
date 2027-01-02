@@ -1300,10 +1300,10 @@ Derivation Store::readInvalidDerivation(const StorePath & drvPath)
  */
 static NamedSigners loadDefaultSigners()
 {
-    std::vector<std::pair<KeyName, std::unique_ptr<crypto::Signer>>> signers;
+    std::vector<std::pair<KeyId, std::unique_ptr<crypto::Signer>>> signers;
     for (auto & secretKeyFile : settings.secretKeyFiles.get()) {
-        auto [keyName, signer] = named_secret_key::parse(readFile(secretKeyFile));
-        signers.emplace_back(std::move(keyName), std::move(signer));
+        auto [keyId, signer] = named_secret_key::parse(readFile(secretKeyFile));
+        signers.emplace_back(std::move(keyId), std::move(signer));
     }
     return NamedSigners(std::move(signers));
 }

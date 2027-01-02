@@ -179,6 +179,21 @@ $defs:
         items:
           "$ref": "./signature-v2.yaml"
 
+      signaturesByKeyHash:
+        type: object
+        title: Signatures by Content-Addressed Keys
+        description: |
+          Like `signatures`, but by keys that are named by their hash.
+          It maps the hash of each public key to the Base64-encoded signature by that key, so there is at most one for each.
+
+          The hash is the SHA-256 of the DER X.509 `SubjectPublicKeyInfo` of the key, in [SRI](https://developer.mozilla.org/en-US/docs/Web/Security/Subresource_Integrity) form.
+
+          This field is left out if there are none.
+        patternProperties:
+          "^sha256-[A-Za-z0-9+/]{43}=$":
+            type: string
+        additionalProperties: false
+
       # Computed closure fields
       closureSize:
         type: integer
@@ -228,6 +243,7 @@ $defs:
       registrationTime: { $ref: "#/$defs/impure/properties/registrationTime" }
       ultimate: { $ref: "#/$defs/impure/properties/ultimate" }
       signatures: { $ref: "#/$defs/impure/properties/signatures" }
+      signaturesByKeyHash: { $ref: "#/$defs/impure/properties/signaturesByKeyHash" }
       closureSize: { $ref: "#/$defs/impure/properties/closureSize" }
       url:
         type: string

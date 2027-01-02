@@ -23,13 +23,14 @@ rc::Gen<KeyName> genKeyName()
 
 namespace rc {
 
-Gen<nix::NamedSignatures> Arbitrary<nix::NamedSignatures>::arbitrary()
+Gen<nix::Signatures> Arbitrary<nix::Signatures>::arbitrary()
 {
+    using namespace nix::crypto;
+
     return gen::map(
-        gen::container<std::map<nix::KeyName, nix::crypto::Signature>>(
-            nix::genKeyName(), gen::arbitrary<nix::crypto::Signature>()),
+        gen::container<std::map<nix::KeyName, Signature>>(nix::genKeyName(), gen::arbitrary<Signature>()),
         [](const auto & entries) {
-            nix::NamedSignatures sigs;
+            nix::Signatures sigs;
             for (auto & [keyName, sig] : entries)
                 sigs.insert(keyName, sig);
             return sigs;

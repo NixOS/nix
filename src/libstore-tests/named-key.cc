@@ -1,8 +1,12 @@
 #include "nix/store/named-key.hh"
 #include "nix/store/tests/named-key.hh"
 #include "nix/util/tests/characterization.hh"
+#include "nix/util/base-n.hh"
+#include "nix/util/file-system.hh"
 #include "nix/util/strings.hh"
 #include "nix/util/util.hh"
+
+#include <nlohmann/json.hpp>
 
 #include <gtest/gtest.h>
 #include <rapidcheck/gtest.h>
@@ -48,7 +52,7 @@ TEST(key_name, unicode)
 TEST(key_name, unicodeRoundTrip)
 {
     auto keyName = "🔑-1";
-    auto sig = crypto::Signature::fromEd25519(std::string(64, 'a'));
+    auto sig = crypto::Signature{.sig = Bytes(64, std::byte{'a'})};
 
     auto [parsedName, parsedSig] = named_signature::parse(named_signature::render(keyName, sig));
     ASSERT_EQ(parsedName, keyName);
@@ -64,9 +68,11 @@ TEST(key_name, parsedKeysAndSignaturesAreChecked)
 
 TEST(named_keys, verify)
 {
-    auto signer = crypto::SecretKey::generate();
-    NamedPublicKeys publicKeys;
-    publicKeys.emplace("test-key-1", signer->getPublicKey());
+    using namespace nix::crypto;
+
+    auto signer = SecretKey::generate(KeyType::Ed25519);
+    PublicKeys publicKeys;
+    publicKeys.insert("test-key-1", signer->getPublicKey());
 
     auto sig = signer->signDetached("hello world");
     ASSERT_TRUE(verifyDetached("hello world", "test-key-1", sig, publicKeys));
@@ -75,24 +81,28 @@ TEST(named_keys, verify)
 
 TEST(named_keys, roundTrip)
 {
-    auto sk = crypto::SecretKey::generate();
+    using namespace nix::crypto;
+
+    auto sk = SecretKey::generate(KeyType::Ed25519);
     auto pk = sk->getPublicKey();
 
     auto [skName, sk2] = named_secret_key::parse(named_secret_key::render("test-key-1", *sk));
     ASSERT_EQ(skName, "test-key-1");
-    ASSERT_EQ(sk2->rawSecretKey(), sk->rawSecretKey());
+    ASSERT_EQ(sk2->render(), sk->render());
 
     auto [pkName, pk2] = named_public_key::parse(named_public_key::render("test-key-1", *pk));
     ASSERT_EQ(pkName, "test-key-1");
-    ASSERT_EQ(pk2->rawPublicKey(), pk->rawPublicKey());
+    ASSERT_TRUE(*pk2 == *pk);
 }
 
 TEST(signatures, insertDeduplicates)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    using namespace nix::crypto;
 
-    NamedSignatures sigs;
+    auto a = Signature{.sig = Bytes(64, std::byte{'a'})};
+    auto b = Signature{.sig = Bytes(64, std::byte{'b'})};
+
+    Signatures sigs;
     ASSERT_TRUE(sigs.insert("key", a));
     ASSERT_FALSE(sigs.insert("key", a));
     ASSERT_TRUE(sigs.insert("key", b));
@@ -106,21 +116,191 @@ TEST(signatures, insertDeduplicates)
 
 TEST(signatures, equalityIgnoresInsertionOrder)
 {
-    auto a = crypto::Signature::fromEd25519(std::string(64, 'a'));
-    auto b = crypto::Signature::fromEd25519(std::string(64, 'b'));
+    using namespace nix::crypto;
 
-    ASSERT_EQ((NamedSignatures{{"key", a}, {"key", b}}), (NamedSignatures{{"key", b}, {"key", a}}));
+    auto a = Signature{.sig = Bytes(64, std::byte{'a'})};
+    auto b = Signature{.sig = Bytes(64, std::byte{'b'})};
+
+    ASSERT_EQ((Signatures{{"key", a}, {"key", b}}), (Signatures{{"key", b}, {"key", a}}));
 }
 
 TEST(signatures, stringRoundTrip)
 {
-    NamedSignatures sigs{
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
-        {"key", crypto::Signature::fromEd25519(std::string(64, 'b'))},
-        {"other-key", crypto::Signature::fromEd25519(std::string(64, 'a'))},
+    using namespace nix::crypto;
+
+    Signatures sigs{
+        {"key", Signature{.sig = Bytes(64, std::byte{'a'})}},
+        {"key", Signature{.sig = Bytes(64, std::byte{'b'})}},
+        {"other-key", Signature{.sig = Bytes(64, std::byte{'a'})}},
     };
 
-    ASSERT_EQ(NamedSignatures::parse(sigs.toStrings()), sigs);
+    ASSERT_EQ(Signatures::parse(sigs.toStrings()), sigs);
+}
+
+TEST(signatures, anyLengthRoundTrips)
+{
+    using namespace nix::crypto;
+
+    /* Not an Ed25519 signature, so perhaps for an algorithm this version
+       does not support. It can still be passed on. */
+    Signatures sigs{{"key", Signature{.sig = Bytes(3, std::byte{'x'})}}};
+    ASSERT_EQ(Signatures::parse(sigs.toStrings()), sigs);
+    ASSERT_EQ(nlohmann::json(sigs).get<Signatures>(), sigs);
+}
+
+TEST(signatures, wrongLengthDoesNotVerify)
+{
+    using namespace nix::crypto;
+
+    auto signer = SecretKey::generate(KeyType::Ed25519);
+    auto sig = signer->signDetached("hello world");
+    ASSERT_TRUE(signer->getPublicKey()->verifyDetached("hello world", sig));
+    sig.sig.push_back(std::byte{0});
+    ASSERT_FALSE(signer->getPublicKey()->verifyDetached("hello world", sig));
+}
+
+/**
+ * The public key of the first test vector in RFC 8032, section 7.1.
+ */
+static ref<const crypto::PublicKey> rfc8032PublicKey()
+{
+    using namespace nix::crypto;
+
+    return PublicKey::make(
+        KeyType::Ed25519, as_bytes(base16::decode("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")));
+}
+
+TEST(content_addressed_keys, hashIsOfSubjectPublicKeyInfo)
+{
+    /* The preimage starts with the OID, even though the key is written
+       without it. */
+    auto preimage = base16::decode(
+        "302a300506032b6570032100"
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    auto keyId = KeyId::hashOf(*rfc8032PublicKey());
+    EXPECT_EQ(keyId.get(), KeyId::Raw{hashString(HashAlgorithm::SHA256, preimage)});
+}
+
+TEST(content_addressed_keys, keyId)
+{
+    auto hash = hashString(HashAlgorithm::SHA256, "foo");
+    auto sri = hash.to_string(HashFormat::SRI, true);
+    KeyId keyId{sri};
+    EXPECT_EQ(keyId.get(), KeyId::Raw{hash});
+    EXPECT_EQ(keyId.to_string(), sri);
+
+    for (auto name : std::initializer_list<KeyName>{
+             "cache.nixos.org-1",
+             "sha256-1",
+             /* Without its padding. */
+             sri.substr(0, sri.size() - 1),
+             /* Not SRI. */
+             hash.to_string(HashFormat::Base16, false),
+             /* Other algorithms. */
+             hashString(HashAlgorithm::SHA1, "foo").to_string(HashFormat::SRI, true),
+             hashString(HashAlgorithm::SHA512, "foo").to_string(HashFormat::SRI, true),
+         }) {
+        KeyId keyId{name};
+        EXPECT_EQ(keyId.get(), KeyId::Raw{name});
+        EXPECT_EQ(keyId.to_string(), name);
+    }
+
+    EXPECT_THROW(KeyId{"a b"}, FormatError);
+}
+
+TEST(content_addressed_keys, nameMustMatchKey)
+{
+    using namespace nix::crypto;
+
+    auto sk = SecretKey::generate(KeyType::Ed25519);
+    auto pk = sk->getPublicKey();
+    auto name = KeyId::hashOf(*pk);
+
+    EXPECT_EQ(named_public_key::parse(named_public_key::render(name, *pk)).first, name);
+    EXPECT_EQ(named_secret_key::parse(named_secret_key::render(name, *sk)).first, name);
+
+    for (auto bad : std::initializer_list<KeyId>{
+             KeyId::hashOf(*rfc8032PublicKey()),
+             /* The right key, but not the hash algorithm we use. */
+             hashString(HashAlgorithm::SHA512, as_str(pk->toDER())).to_string(HashFormat::SRI, true),
+         }) {
+        EXPECT_THROW(named_public_key::parse(named_public_key::render(bad, *pk)), Error) << bad.to_string();
+        EXPECT_THROW(named_secret_key::parse(named_secret_key::render(bad, *sk)), Error) << bad.to_string();
+    }
+
+    PublicKeys publicKeys;
+    EXPECT_THROW(publicKeys.insert(KeyId::hashOf(*rfc8032PublicKey()), pk), Error);
+}
+
+TEST(content_addressed_keys, verify)
+{
+    using namespace nix::crypto;
+
+    auto sk = SecretKey::generate(KeyType::Ed25519);
+    auto name = KeyId::hashOf(*sk->getPublicKey());
+    PublicKeys publicKeys;
+    EXPECT_TRUE(publicKeys.insert(name, sk->getPublicKey()));
+    EXPECT_TRUE(publicKeys.insert(name, sk->getPublicKey()));
+
+    auto sig = sk->signDetached("hello world");
+    EXPECT_TRUE(verifyDetached("hello world", name, sig, publicKeys));
+    EXPECT_FALSE(verifyDetached("goodbye world", name, sig, publicKeys));
+    /* Only trusted under the hash. */
+    EXPECT_FALSE(verifyDetached("hello world", "key", sig, publicKeys));
+}
+
+TEST(content_addressed_keys, oneSignaturePerKey)
+{
+    using namespace nix::crypto;
+
+    auto name = KeyId::hashOf(*rfc8032PublicKey());
+    auto a = Signature{.sig = Bytes(64, std::byte{'a'})};
+    auto b = Signature{.sig = Bytes(64, std::byte{'b'})};
+
+    Signatures sigs{{"key", a}};
+    EXPECT_TRUE(sigs.insert(name, a));
+    EXPECT_FALSE(sigs.insert(name, a));
+    EXPECT_THROW(sigs.insert(name, b), Error);
+    EXPECT_THROW(sigs.insert(Signatures{{name, b}}), Error);
+
+    EXPECT_TRUE(sigs.contains(name, a));
+    EXPECT_FALSE(sigs.contains(name, b));
+    EXPECT_EQ(sigs.total_size(), 2);
+    EXPECT_EQ(sigs.getNamed().size(), 1);
+    EXPECT_EQ(sigs.getContentAddressed().size(), 1);
+    EXPECT_EQ(Signatures::parse(sigs.toStrings()), sigs);
+}
+
+TEST(content_addressed_keys, json)
+{
+    using namespace nix::crypto;
+    using nlohmann::json;
+
+    auto name = KeyId::hashOf(*rfc8032PublicKey());
+    auto a = Signature{.sig = Bytes(64, std::byte{'a'})};
+    auto b = Signature{.sig = Bytes(64, std::byte{'b'})};
+    Signatures sigs{{"key", a}, {name, b}};
+
+    json obj = sigs;
+    EXPECT_EQ(
+        obj,
+        (json{
+            {"signatures", json::array({{{"keyName", "key"}, {"sig", a}}})},
+            {"signaturesByKeyHash", {{name.to_string(), b}}},
+        }));
+    EXPECT_EQ(obj.get<Signatures>(), sigs);
+
+    /* It is flattened into other objects. */
+    obj["narSize"] = 1;
+    EXPECT_EQ(obj.get<Signatures>(), sigs);
+    EXPECT_EQ(json::object().get<Signatures>(), Signatures{});
+
+    /* The same key in both fields, but not with the same signature. */
+    obj["signatures"].push_back({{"keyName", name.to_string()}, {"sig", a}});
+    EXPECT_THROW(obj.get<Signatures>(), Error);
+
+    /* Not a hash. */
+    EXPECT_THROW((json{{"signaturesByKeyHash", {{"key", a}}}}.get<Signatures>()), Error);
 }
 
 } // namespace nix
@@ -129,17 +309,17 @@ namespace nix {
 
 /* Space-separated, as in the `sigs` database columns and the key
    settings. */
-RC_GTEST_PROP(named_signatures, spaceSeparatedRoundTrip, (const NamedSignatures & sigs))
+RC_GTEST_PROP(named_signatures, spaceSeparatedRoundTrip, (const Signatures & sigs))
 {
     auto joined = concatStringsSep(" ", sigs.toStrings());
-    RC_ASSERT(NamedSignatures::parse(tokenizeString<Strings>(joined, " ")) == sigs);
+    RC_ASSERT(Signatures::parse(tokenizeString<Strings>(joined, " ")) == sigs);
 }
 
 /* Newline-separated, as `Sig:` lines in a `.narinfo` are. */
-RC_GTEST_PROP(named_signatures, newlineSeparatedRoundTrip, (const NamedSignatures & sigs))
+RC_GTEST_PROP(named_signatures, newlineSeparatedRoundTrip, (const Signatures & sigs))
 {
     auto joined = concatStringsSep("\n", sigs.toStrings());
-    RC_ASSERT(NamedSignatures::parse(tokenizeString<Strings>(joined, "\n")) == sigs);
+    RC_ASSERT(Signatures::parse(tokenizeString<Strings>(joined, "\n")) == sigs);
 }
 
 /* So no separator can end up inside a key name. */
@@ -228,7 +408,8 @@ BAD_KEY_NAME_TEST(empty)
 #undef BAD_KEY_NAME_TEST
 
 /**
- * `<key-name>:<signature-in-Base64>`, as in a `.narinfo` `Sig:` line.
+ * `<key-name>:<signature-in-Base64>`, as in a `.narinfo` `Sig:` line, or
+ * JSON.
  */
 class SignatureTest : public CharacterizationTest
 {
@@ -239,9 +420,32 @@ public:
     {
         return unitTestData / testStem;
     }
+
+    /* The files are one element of the `signatures` array,
+       since that is what the JSON schema is for. */
+
+    void readJsonTest(std::string_view testStem, const crypto::Signature & sig)
+    {
+        using namespace nlohmann;
+        readTest(std::string{testStem} + ".json", [&](const std::string & encoded) {
+            ASSERT_EQ(
+                (json{{"signatures", json::array({json::parse(encoded)})}}.get<Signatures>()),
+                (Signatures{{"cache.nixos.org-1", sig}}));
+        });
+    }
+
+    void writeJsonTest(std::string_view testStem, const crypto::Signature & sig)
+    {
+        using namespace nlohmann;
+        writeTest(
+            std::string{testStem} + ".json",
+            [&]() -> json { return json(Signatures{{"cache.nixos.org-1", sig}}).at("signatures").at(0); },
+            [](const auto & file) { return json::parse(readFile(file)); },
+            [](const auto & file, const auto & got) { return writeFile(file, got.dump(2) + "\n"); });
+    }
 };
 
-static const auto zeroSig = crypto::Signature::fromEd25519(std::string(64, '\0'));
+static const auto zeroSig = crypto::Signature{.sig = Bytes(64, std::byte{'\0'})};
 
 /* Just one, to pin down the format: key names on their own are covered
    above, and the property tests round-trip any of them through it. */
@@ -258,6 +462,16 @@ TEST_F(SignatureTest, ascii_from_text)
 TEST_F(SignatureTest, ascii_to_text)
 {
     writeTest("ascii.txt", [] { return named_signature::render("cache.nixos.org-1", zeroSig) + "\n"; });
+}
+
+TEST_F(SignatureTest, simple_from_json)
+{
+    readJsonTest("simple", zeroSig);
+}
+
+TEST_F(SignatureTest, simple_to_json)
+{
+    writeJsonTest("simple", zeroSig);
 }
 
 /* Signatures that are bad other than in their key name. These files are

@@ -1,6 +1,7 @@
 #pragma once
 ///@file
 
+#include "nix/util/bytes.hh"
 #include "nix/util/json-impls.hh"
 
 #include <string>
@@ -9,33 +10,24 @@
 namespace nix::crypto {
 
 /**
- * A cryptographic signature, without saying which key produced
- * it.
+ * A cryptographic signature, without saying which key produced it, or
+ * even which algorithm it is for.
+ *
+ * To make any use of a signature one needs the public key, and that does
+ * say what the algorithm is.
  */
 struct Signature
 {
     /**
-     * The raw signature bytes.
+     * The signature bytes, as the algorithm of the key defines them. For
+     * Ed25519, these are the 64 bytes of
+     * [RFC 8032 §5.1.6](https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6).
+     *
+     * Not checked: a malformed signature just fails to verify.
      */
-    std::string sig;
-
-    /**
-     * @param sig the raw bytes of an Ed25519 signature. Not checked:
-     * a malformed signature just fails to verify.
-     */
-    static Signature fromEd25519(std::string sig)
-    {
-        return Signature(std::move(sig));
-    }
+    Bytes sig;
 
     auto operator<=>(const Signature &) const = default;
-
-private:
-
-    explicit Signature(std::string sig)
-        : sig(std::move(sig))
-    {
-    }
 };
 
 } // namespace nix::crypto

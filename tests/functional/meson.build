@@ -165,7 +165,6 @@ suites = [
       'selfref-gc.sh',
       'shell.sh',
       'short-path-literals.sh',
-      'signing.sh',
       'simple.sh',
       'ssh-relay.sh',
       'store-info.sh',
