@@ -12,23 +12,89 @@
 
 #include <ranges>
 
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <poll.h>
+#include <sys/types.h>
+
+#ifdef _WIN32
+#  include "nix/util/os-string.hh"
+
+#  include <array>
+#  include <winsock2.h>
+#  include <afunix.h>
+#  include <windows.h>
+#else
+#  include <sys/socket.h>
+#  include <sys/un.h>
+#  include <poll.h>
+#endif
 
 #if defined(__APPLE__) || defined(__FreeBSD__)
 #  include <sys/ucred.h>
 #endif
 
-namespace nix::unix {
+namespace nix {
 
 void AbortServeSocket::anchor() {}
+
+#ifdef _WIN32
+/* `DOMAIN\name` of an account, as `LookupAccountSidW` gives it. */
+static std::optional<std::string> accountName(PSID sid)
+{
+    std::array<wchar_t, 256> name, domain;
+    DWORD nameLen = name.size(), domainLen = domain.size();
+    SID_NAME_USE use;
+    if (!LookupAccountSidW(nullptr, sid, name.data(), &nameLen, domain.data(), &domainLen, &use))
+        return std::nullopt;
+    auto account = os_string_to_string(OsStringView{name.data(), nameLen});
+    if (domainLen == 0)
+        return account;
+    return os_string_to_string(OsStringView{domain.data(), domainLen}) + "\\" + account;
+}
+#endif
 
 PeerInfo getPeerInfo(Descriptor remote)
 {
     PeerInfo peer;
 
-#if defined(SO_PEERCRED)
+#if defined(_WIN32)
+
+    ULONG pid;
+    DWORD bytes;
+    if (WSAIoctl(toSocket(remote), SIO_AF_UNIX_GETPEERPID, nullptr, 0, &pid, sizeof(pid), &bytes, nullptr, nullptr)
+        != 0)
+        return peer;
+    peer.pid = pid;
+
+    /* A process that exited since it connected, its pid perhaps reused,
+       is the same race as `LOCAL_PEERPID`'s. */
+    AutoCloseFD process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return peer;
+    HANDLE tokenHandle;
+    if (!OpenProcessToken(process.get(), TOKEN_QUERY, &tokenHandle))
+        return peer;
+    AutoCloseFD token = tokenHandle;
+
+    auto tokenInfo = [&](TOKEN_INFORMATION_CLASS what) {
+        DWORD len = 0;
+        GetTokenInformation(token.get(), what, nullptr, 0, &len);
+        std::vector<std::byte> buf(len);
+        if (len == 0 || !GetTokenInformation(token.get(), what, buf.data(), len, &len))
+            buf.clear();
+        return buf;
+    };
+
+    if (auto user = tokenInfo(TokenUser); !user.empty())
+        peer.user = accountName(reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid);
+
+    if (auto groupsBuf = tokenInfo(TokenGroups); !groupsBuf.empty()) {
+        auto * groups = reinterpret_cast<TOKEN_GROUPS *>(groupsBuf.data());
+        for (DWORD i = 0; i < groups->GroupCount; ++i)
+            if (groups->Groups[i].Attributes & SE_GROUP_ENABLED)
+                if (auto name = accountName(groups->Groups[i].Sid))
+                    peer.groups.push_back(std::move(*name));
+    }
+
+#elif defined(SO_PEERCRED)
 
 #  if defined(__OpenBSD__)
     struct sockpeercred cred;
@@ -71,6 +137,7 @@ PeerInfo getPeerInfo(Descriptor remote)
 {
     std::vector<AutoCloseFD> listeningSockets;
 
+#ifndef _WIN32
     static constexpr int SD_LISTEN_FDS_START = 3;
 
     //  Handle socket-based activation by systemd.
@@ -108,22 +175,33 @@ PeerInfo getPeerInfo(Descriptor remote)
 
     //  Otherwise, create and bind to a Unix domain socket.
     else {
+#else
+    {
+#endif
         createDirs(options.socketPath.parent_path());
         listeningSockets.push_back(createUnixDomainSocket(options.socketPath.string(), options.socketMode));
+#ifdef _WIN32
+        /* Children get every inheritable handle: like `CLOEXEC`, keep this one. */
+        if (!SetHandleInformation(listeningSockets.back().get(), HANDLE_FLAG_INHERIT, 0))
+            throw windows::WinError("making the listening socket not inheritable");
+#endif
     }
 
+#ifndef _WIN32
     std::vector<struct pollfd> fds;
     for (auto & i : listeningSockets)
         fds.push_back({.fd = i.get(), .events = POLLIN});
 
     if (options.auxiliaryFd != INVALID_DESCRIPTOR)
         fds.push_back({.fd = options.auxiliaryFd, .events = POLLIN});
+#endif
 
     //  Loop accepting connections.
     while (1) {
         try {
             checkInterrupt();
 
+#ifndef _WIN32
             auto count = poll(fds.data(), fds.size(), -1);
             if (count == -1) {
                 if (errno == EINTR)
@@ -135,15 +213,26 @@ PeerInfo getPeerInfo(Descriptor remote)
                 /* Useful for reaping children. */
                 options.onAuxiliaryFdPollin();
 
-            for (auto & fd : std::views::take(fds, listeningSockets.size())) {
-                if (!fd.revents)
+            for (auto & pollfd : std::views::take(fds, listeningSockets.size())) {
+                if (!pollfd.revents)
                     continue;
+                Socket fd = toSocket(pollfd.fd);
+#else
+            assert(listeningSockets.size() == 1);
+            {
+                Socket fd = toSocket(listeningSockets[0].get());
+#endif
 
                 // Accept a connection.
                 struct sockaddr_un remoteAddr;
-                socklen_t remoteAddrLen = sizeof(remoteAddr);
+#ifndef _WIN32
+                socklen_t
+#else
+                int
+#endif
+                    remoteAddrLen = sizeof(remoteAddr);
 
-                AutoCloseFD remote = accept(fd.fd, (struct sockaddr *) &remoteAddr, &remoteAddrLen);
+                AutoCloseFD remote = fromSocket(accept(fd, (struct sockaddr *) &remoteAddr, &remoteAddrLen));
                 if (!remote) {
                     if (errno == EINTR)
                         continue;
@@ -165,4 +254,4 @@ PeerInfo getPeerInfo(Descriptor remote)
     }
 }
 
-} // namespace nix::unix
+} // namespace nix

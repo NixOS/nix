@@ -5,6 +5,8 @@
 #include "nix/util/file-descriptor.hh"
 #include "nix/util/socket.hh"
 
+#include <sys/types.h>
+
 #include <filesystem>
 #include <span>
 #include <vector>
