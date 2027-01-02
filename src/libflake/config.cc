@@ -84,7 +84,7 @@ void ConfigFile::apply(const Settings & flakeSettings)
             if (auto saved = tlname ? get(*tlname, valueS) : nullptr) {
                 trusted = *saved;
                 printInfo(
-                    "Using saved setting for '%s = %s' from ~/.local/share/nix/trusted-settings.json.", name, valueS);
+                    "Using saved setting for '%s = %s' from %s.", name, valueS, trustedListPath().string());
             } else {
                 // FIXME: filter ANSI escapes, newlines, \r, etc.
                 if (std::tolower(logger
