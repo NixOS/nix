@@ -5,7 +5,10 @@
 #include "nix/expr/eval.hh"
 #include "nix/expr/eval-error.hh"
 #include "nix/expr/eval-settings.hh"
+#include <cmath>
+#include <compare>
 #include <exception>
+#include <limits>
 
 namespace nix {
 
@@ -27,6 +30,22 @@ inline void * EvalMemory::allocBytes(size_t n)
 }
 
 namespace detail {
+
+inline std::partial_ordering compareIntFloat(NixInt i, NixFloat f)
+{
+    constexpr NixFloat minInt = std::numeric_limits<NixInt::Inner>::min();
+    if (std::isnan(f))
+        return std::partial_ordering::unordered;
+    if (f < minInt)
+        return std::partial_ordering::greater;
+    if (f >= -minInt)
+        return std::partial_ordering::less;
+
+    auto whole = static_cast<NixInt::Inner>(f);
+    if (auto cmp = i.value <=> whole; cmp != 0)
+        return cmp;
+    return static_cast<NixFloat>(whole) <=> f;
+}
 
 /**
  * @return count * sizeof(T) + N
