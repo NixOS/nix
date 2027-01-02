@@ -107,6 +107,11 @@ mkMesonExecutable (finalAttrs: {
             + lib.optionalString (withUnitTests && !stdenv.hostPlatform.isWindows) ''
               export NIX_REMOTE=$HOME/store
             ''
+            # The IPC iterators pass a command to sysctl, which the Darwin build
+            # sandbox disallows. CI runs this suite separately outside the sandbox.
+            + lib.optionalString (withUnitTests && stdenv.hostPlatform.isDarwin) ''
+              export GTEST_FILTER='-DarwinSysVIPC.*'
+            ''
             # The builder's `NIX_STORE` (`/nix/store`) is passed through
             # Wine, and would become the default store directory, which
             # isn't an absolute path on Windows.

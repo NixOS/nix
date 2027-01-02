@@ -1,5 +1,6 @@
 #include "unix-derivation-builder-impl.hh"
 #include "darwin-derivation-builder.hh"
+#include "nix/store/darwin-ipc-impl.hh"
 #include "nix/util/system-error.hh"
 #include "nix/util/logging.hh"
 
@@ -263,96 +264,52 @@ void DarwinDerivationBuilder::execBuilder(const Strings & args, const Strings & 
         NULL, drv.builder.c_str(), NULL, &attrp, stringsToCharPtrs(args).data(), stringsToCharPtrs(envStrs).data());
 }
 
-void DarwinDerivationBuilder::cleanupSysVIPCForUser(uid_t uid)
+template<typename Descriptor>
+static std::vector<int>
+sysVIPCIdsForUser(uid_t uid, const char * name, uint32_t operation, ipc_perm Descriptor::* permissions)
 {
-    struct IpcsCommand ic;
-    size_t ic_size = sizeof(ic);
-    // IPC ids to cleanup
-    std::vector<int> shm_ids, msg_ids, sem_ids;
+    std::vector<int> ids;
+    Descriptor entry{};
+    IpcsCommand command{IPCS_MAGIC, operation, 0, sizeof(entry), &entry};
+    while (true) {
+        size_t size = sizeof(command);
+        if (sysctlbyname(name, &command, &size, &command, sizeof(command)) != 0)
+            break;
 
-    {
-        struct shmid_ds shm_ds;
-        ic.ipcs_magic = IPCS_MAGIC;
-        ic.ipcs_op = IPCS_SHM_ITER;
-        ic.ipcs_cursor = 0;
-        ic.ipcs_data = &shm_ds;
-        ic.ipcs_datalen = sizeof(shm_ds);
-
-        while (true) {
-            memset(&shm_ds, 0, sizeof(shm_ds));
-
-            if (sysctlbyname(IPCS_SHM_SYSCTL, &ic, &ic_size, &ic, ic_size) != 0) {
-                break;
-            }
-
-            if (shm_ds.shm_perm.uid == uid) {
-                int shmid = shmget(shm_ds.shm_perm._key, 0, 0);
-                if (shmid != -1) {
-                    shm_ids.push_back(shmid);
-                }
-            }
+        const auto & perm = entry.*permissions;
+        if (perm.uid == uid) {
+            const uint32_t index = command.ipcs_cursor - 1;
+            const uint32_t sequence = perm._seq;
+            ids.push_back(static_cast<int>((sequence << 16) | (index & 0xffff)));
         }
     }
+    return ids;
+}
 
-    for (auto id : shm_ids) {
+DarwinSysVIPCIds getDarwinSysVIPCIds(uid_t uid)
+{
+    return {
+        .sharedMemory = sysVIPCIdsForUser(uid, IPCS_SHM_SYSCTL, IPCS_SHM_ITER, &shmid_ds::shm_perm),
+        .messageQueues = sysVIPCIdsForUser(uid, IPCS_MSG_SYSCTL, IPCS_MSG_ITER, &msqid_ds::msg_perm),
+        .semaphores = sysVIPCIdsForUser(uid, IPCS_SEM_SYSCTL, IPCS_SEM_ITER, &semid_ds::sem_perm),
+    };
+}
+
+void DarwinDerivationBuilder::cleanupSysVIPCForUser(uid_t uid)
+{
+    auto ids = getDarwinSysVIPCIds(uid);
+
+    for (auto id : ids.sharedMemory) {
         if (shmctl(id, IPC_RMID, NULL) == 0)
             debug("removed shared memory segment with shmid %d", id);
     }
 
-    {
-        struct msqid_ds msg_ds;
-        ic.ipcs_magic = IPCS_MAGIC;
-        ic.ipcs_op = IPCS_MSG_ITER;
-        ic.ipcs_cursor = 0;
-        ic.ipcs_data = &msg_ds;
-        ic.ipcs_datalen = sizeof(msg_ds);
-
-        while (true) {
-            memset(&msg_ds, 0, sizeof(msg_ds));
-
-            if (sysctlbyname(IPCS_MSG_SYSCTL, &ic, &ic_size, &ic, ic_size) != 0) {
-                break;
-            }
-
-            if (msg_ds.msg_perm.uid == uid) {
-                int msgid = msgget(msg_ds.msg_perm._key, 0);
-                if (msgid != -1) {
-                    msg_ids.push_back(msgid);
-                }
-            }
-        }
-    }
-
-    for (auto id : msg_ids) {
+    for (auto id : ids.messageQueues) {
         if (msgctl(id, IPC_RMID, NULL) == 0)
             debug("removed message queue with msgid %d", id);
     }
 
-    {
-        struct semid_ds sem_ds;
-        ic.ipcs_magic = IPCS_MAGIC;
-        ic.ipcs_op = IPCS_SEM_ITER;
-        ic.ipcs_cursor = 0;
-        ic.ipcs_data = &sem_ds;
-        ic.ipcs_datalen = sizeof(sem_ds);
-
-        while (true) {
-            memset(&sem_ds, 0, sizeof(sem_ds));
-
-            if (sysctlbyname(IPCS_SEM_SYSCTL, &ic, &ic_size, &ic, ic_size) != 0) {
-                break;
-            }
-
-            if (sem_ds.sem_perm.uid == uid) {
-                int semid = semget(sem_ds.sem_perm._key, 0, 0);
-                if (semid != -1) {
-                    sem_ids.push_back(semid);
-                }
-            }
-        }
-    }
-
-    for (auto id : sem_ids) {
+    for (auto id : ids.semaphores) {
         if (semctl(id, 0, IPC_RMID) == 0)
             debug("removed semaphore with semid %d", id);
     }
